@@ -527,9 +527,13 @@ void showControllers() {
 
 void showAlbum() {
 #ifdef NXS_QLAUNCH
-    Result rc = albumLaShowAllAlbumFilesForHomeMenu();
-    log("album (home menu): 0x%X", rc);
-    if (R_FAILED(rc)) { rc = albumLaShowAllAlbumFiles(); log("album: 0x%X", rc); }
+    LibAppletArgs args;
+    libappletArgsCreate(&args, 0x10000);
+    libappletArgsSetPlayStartupSound(&args, true);
+    u8 mode = AlbumLaArg_ShowAllAlbumFilesForHomeMenu;
+    Result rc = libappletLaunch(AppletId_LibraryAppletPhotoViewer, &args, &mode, sizeof mode, nullptr, 0, nullptr);
+    log("album (photo viewer, home menu): 0x%X", rc);
+    if (R_FAILED(rc)) { rc = albumLaShowAllAlbumFiles(); log("album (fallback): 0x%X", rc); }
 #else
     Result rc = albumLaShowAllAlbumFiles();
     log("album: 0x%X", rc);
@@ -537,24 +541,29 @@ void showAlbum() {
 }
 
 // ---------- системні вікна й HOME ----------
-// libnx показує кожне системне вікно через appletHolderJoin; компоновщик підміняє її цією обгорткою (-Wl,--wrap).
+// libnx чекає на кожне системне вікно, питаючи appletHolderCheckFinished (клавіатура — у власному циклі),
+// а наприкінці викликає appletHolderJoin. Обидві підміняє компоновщик (-Wl,--wrap): на кожне «вікно вже закрилось?»
+// ми слухаємо систему і по HOME просимо вікно закритися (як стандартне меню й uLaunch, таймаут 15 с).
 static std::function<bool()> g_pump;
+static AppletHolder* g_asked = nullptr;               // вікно, яке вже попросили закритися
 void setAppletPump(std::function<bool()> pump) { g_pump = std::move(pump); }
+
+extern "C" bool __real_appletHolderCheckFinished(AppletHolder* h);
+extern "C" bool __wrap_appletHolderCheckFinished(AppletHolder* h) {
+    bool done = __real_appletHolderCheckFinished(h);
+    if (!done && g_pump && g_asked != h && g_pump()) {
+        Result rc = appletHolderRequestExitOrTerminate(h, 15000000000ULL);
+        log("HOME while applet open: request exit 0x%X", rc);
+        g_asked = h;
+    }
+    return done;
+}
 
 extern "C" void __real_appletHolderJoin(AppletHolder* h);
 extern "C" void __wrap_appletHolderJoin(AppletHolder* h) {
-    if (g_pump) {
-        bool asked = false;
-        while (!appletHolderCheckFinished(h)) {
-            if (!asked && g_pump()) {
-                Result rc = appletHolderRequestExitOrTerminate(h, 15000000000ULL);
-                log("HOME while applet open: request exit 0x%X", rc);
-                asked = true;
-            }
-            svcSleepThread(10000000ULL);
-        }
-    }
+    if (g_pump) while (!appletHolderCheckFinished(h)) svcSleepThread(10000000ULL);   // поки чекаємо — слухаємо HOME
     __real_appletHolderJoin(h);
+    if (g_asked == h) g_asked = nullptr;
 }
 
 // ---------- вібрація ----------
@@ -650,6 +659,7 @@ int start(u64 appId, u8 startupUser) {
             log("push preselected user: 0x%X", rc);
         }
     }
+    appletUnlockForeground();                                  // як стандартне меню/uLaunch: дозволити грі забрати екран
     rc = appletApplicationStart(&app);
     log("start: 0x%X", rc);
     if (R_FAILED(rc)) { appletApplicationClose(&app); return -1; }
@@ -670,6 +680,7 @@ void toForeground() {
 
 void close() {
     if (!has) return;
+    appletApplicationTerminateAllLibraryApplets(&app);         // спершу вікна, відкриті грою
     Result rc = appletApplicationRequestExit(&app);
     log("request exit: 0x%X", rc);
     for (int i = 0; i < 150 && !appletApplicationCheckFinished(&app); i++) svcSleepThread(20000000ULL);   // до 3 с

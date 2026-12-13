@@ -1785,7 +1785,10 @@ int App::run() {
             appletProcessMessage(m);
         }
         for (int gm; (gm = sys::popGeneralChannel()) >= 0;) if (gm == 2) home = true;
-        if (home) { zone = ZRow; setInItems = false; homeAt = nowSec(); }
+        if (sys::homeButtonPressed()) home = true;
+        static u64 beat = 0;                                 // діагностика: вікно відкрите, меню слухає
+        if (armTicksToNs(armGetSystemTick() - beat) > 3000000000ULL) { beat = armGetSystemTick(); sys::log("applet open, listening"); }
+        if (home) { zone = ZRow; setInItems = false; homeAt = nowSec(); sys::log("HOME -> close applet"); }
         return home;
     });
     {   // скільки пам'яті система дала процесу HOME-меню і скільки з неї взяла купа
