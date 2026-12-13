@@ -1,0 +1,17 @@
+# проміжні файли збірки
+/build/
+/build_qlaunch/
+*.elf
+*.map
+*.nro
+*.nacp
+*.nso
+*.npdm
+*.nsp
+
+# локальне
+__pycache__/
+*.pyc
+
+# сирі знімки з консолі; у репозиторій ідуть лише обрані docs/*.png
+/docs/raw/

@@ -1,0 +1,155 @@
+#include "i18n.hpp"
+#include <unordered_map>
+#include <string_view>
+#include <cstdarg>
+#include <cstdio>
+
+namespace i18n {
+
+static int cur = Uk;
+
+// { український рядок, англійський }. Ключі мають збігатися з текстом у коді літера в літеру.
+static const char* const EN[][2] = {
+    // кольори, фони
+    { "Синій", "Blue" }, { "Бірюзовий", "Teal" }, { "Бурштин", "Amber" }, { "Корал", "Coral" }, { "Білий", "White" },
+    { "Чорний", "Black" }, { "Хвилі", "Waves" }, { "Зорі", "Stars" }, { "Туман", "Fog" },
+    // час
+    { "%u хв", "%u min" }, { "%u год %u хв", "%u h %u min" }, { "%u год", "%u h" },
+    { "Ще не запускалась", "Never played" }, { "Сьогодні", "Today" }, { "Вчора", "Yesterday" }, { "%lld дн. тому", "%lld days ago" },
+    { "1 хв", "1 min" }, { "3 хв", "3 min" }, { "5 хв", "5 min" }, { "10 хв", "10 min" }, { "30 хв", "30 min" }, { "Ніколи", "Never" },
+    { "1 год", "1 hour" }, { "2 год", "2 hours" }, { "3 год", "3 hours" }, { "6 год", "6 hours" }, { "12 год", "12 hours" },
+    // док
+    { "Альбом", "Album" }, { "Пошук", "Search" }, { "Контролери", "Controllers" }, { "Налаштування", "Settings" }, { "Живлення", "Power" },
+    { " · утримуй %s", " · hold %s" },
+    // статус і сповіщення
+    { "Зарядку під'єднано · %d%%", "Charger connected · %d%%" }, { "Зарядку від'єднано", "Charger disconnected" },
+    { "Низький заряд: %d%%. Під'єднай зарядку", "Low battery: %d%%. Connect the charger" },
+    { "Контролер під'єднано", "Controller connected" }, { "Контролер від'єднано", "Controller disconnected" },
+    { "Знімок екрана збережено в Альбом", "Screenshot saved to Album" },
+    { "SD-карту вийнято", "SD card removed" },
+    { "Зараз стоїть оригінальне HOME-меню. Повернути onyxshell: Налаштування → HOME-меню",
+      "The original HOME menu is active. To bring back onyxshell: Settings → HOME menu" },
+    // ігри
+    { "гру", "the game" }, { "Гравець", "Player" },
+    { "Закрити «%s»?", "Close “%s”?" }, { "Закрити «%s»", "Close “%s”" },
+    { "Щоб запустити іншу гру, цю треба закрити. Незбережений прогрес буде втрачено.",
+      "To start another game, this one has to be closed. Unsaved progress will be lost." },
+    { "Незбережений прогрес буде втрачено.", "Unsaved progress will be lost." },
+    { "Скасувати", "Cancel" }, { "Закрити й запустити", "Close and start" }, { "Закрити", "Close" },
+    { "Не вдалося запустити «%s»", "Couldn't start “%s”" }, { "Запуск: %s…", "Starting %s…" },
+    { "«%s» закрито", "“%s” closed" }, { "«%s» завершилась з помилкою", "“%s” closed with an error" },
+    { "Запуск ігор недоступний", "Games can't be started here" },
+    { "Програму відкрито як аплет. Відкрий hbmenu через будь-яку гру з утриманням R — тоді ігри запускатимуться.",
+      "The app is running as an applet. Open hbmenu through any game while holding R, and games will start." },
+    { "Зрозуміло", "Got it" },
+    { "Версія %s", "Version %s" }, { "Продовжити", "Resume" }, { "Запустити", "Start" }, { "Закрити гру", "Close game" },
+    { "Інформація", "Info" }, { "Награно", "Played" }, { "Награно %s", "Played %s" }, { "Запусків", "Launches" },
+    { "Завантаження ігор…", "Loading games…" }, { "Результати для «%s» · B, щоб скинути", "Results for “%s” · B to clear" },
+    { "Ігор не знайдено", "No games found" }, { "Нічого не знайдено", "Nothing found" }, { "Призупинено", "Paused" },
+    { "Назва гри", "Game title" }, { "Нічого не знайдено за «%s»", "Nothing found for “%s”" },
+    // живлення, профілі
+    { "Режим сну", "Sleep" }, { "Перезавантажити", "Restart" }, { "у Hekate", "to Hekate" }, { "Вимкнути", "Power off" },
+    { "Хто грає?", "Who's playing?" }, { "Час у грі показується для вибраного профілю", "Play time is shown for the selected profile" },
+    { "поточний", "current" }, { "Профіль: %s", "Profile: %s" }, { "Профілів не знайдено", "No profiles found" },
+    // hbmenu і Альбом
+    { "Так налаштовано в Atmosphère: без утриманої %s Альбом відкриває hbmenu. Утримуй %s і відкрий Альбом ще раз.",
+      "Atmosphère is set up so that without holding %s the Album opens hbmenu. Hold %s and open the Album again." },
+    { "Так налаштовано в Atmosphère: hbmenu відкривається лише з утриманою %s. Утримуй %s і натисни Homebrew ще раз — інакше відкриється звичайний Альбом.",
+      "Atmosphère is set up to open hbmenu only while %s is held. Hold %s and press Homebrew again, otherwise the regular Album opens." },
+    { "Відкрити hbmenu", "Open hbmenu" }, { "Відкрити Альбом", "Open Album" },
+    // швидкі налаштування
+    { "Яскравість", "Brightness" }, { "Гучність", "Volume" }, { "Режим польоту", "Airplane mode" },
+    { "Сповіщення", "Notifications" }, { "Сповіщень немає", "No notifications" }, { "Очистити все", "Clear all" },
+    { "Швидкі налаштування", "Quick settings" }, { "Панель керування", "Control center" }, { "Увімкнено", "On" }, { "Вимкнено", "Off" }, { "ОЗП %lu МБ", "RAM %lu MB" }, { "Свої фони: sd:/config/onyxshell/backgrounds", "Custom backgrounds: sd:/config/onyxshell/backgrounds" },
+    { "Прошивка", "Firmware" }, { "Температура", "Temperature" }, { "SD-карта", "SD card" }, { "Пам'ять консолі", "System memory" },
+    { " ГБ", " GB" }, { "ОЗП оболонки", "Shell RAM" }, { "%lu МБ · пік %lu МБ", "%lu MB · peak %lu MB" },
+    // HOME-меню
+    { "Після перезавантаження запуститься стандартне HOME-меню з усіма системними налаштуваннями. Щоб повернути onyxshell, відкрий його з hbmenu (через Альбом) і вибери «Повернути onyxshell».",
+      "After a restart the standard HOME menu starts, with all system settings. To bring back onyxshell, open it from hbmenu (through the Album) and choose “Bring back onyxshell”." },
+    { "Після перезавантаження замість стандартного HOME-меню знову запуститься onyxshell.",
+      "After a restart onyxshell starts again instead of the standard HOME menu." },
+    { " Запущену гру буде закрито.", " The running game will be closed." },
+    { " Перезавантаження йде через Hekate: там знову вибери Atmosphère.", " The restart goes through Hekate: choose Atmosphère there again." },
+    { "Перезавантажити в оригінальне меню?", "Restart to the original menu?" }, { "Повернути onyxshell?", "Bring back onyxshell?" },
+    { "Не вдалося змінити HOME-меню: файл на SD-карті недоступний", "Couldn't switch the HOME menu: the file on the SD card isn't accessible" },
+    { "HOME-меню", "HOME menu" }, { "Після перезавантаження", "After restart" }, { "оригінальне меню", "original menu" },
+    { "Перезавантажити в оригінальне меню", "Restart to the original menu" }, { "Повернути onyxshell", "Bring back onyxshell" },
+    { "У стандартному меню є всі системні налаштування, яких тут немає. Повернення — з hbmenu, теж із перезавантаженням.",
+      "The standard menu has every system setting missing here. Coming back is done from hbmenu, also with a restart." },
+    { "Зараз вимкнено: після перезавантаження стартує стандартне меню.", "Currently off: the standard menu starts after a restart." },
+    { "onyxshell ще не встановлено як HOME-меню (немає atmosphere/contents/0100000000001000/exefs.nsp).",
+      "onyxshell isn't installed as the HOME menu yet (no atmosphere/contents/0100000000001000/exefs.nsp)." },
+    // налаштування: оболонка
+    { "Оболонка", "Shell" }, { "Мова оболонки", "Shell language" },
+    { "Свої фони — картинки й відео в sd:/config/onyxshell/backgrounds. Панель керування: кнопка −, утримання HOME або свайп униз від верхнього краю екрана.",
+      "Custom backgrounds are images and videos in sd:/config/onyxshell/backgrounds. Control center: the − button, holding HOME, or a swipe down from the top edge of the screen." },
+    { "Колір акценту", "Accent color" }, { "Фон", "Background" }, { "Затемнення фону", "Background dimming" },
+    { "Вібрація при навігації", "Vibration on navigation" }, { "Звуки інтерфейсу", "Interface sounds" },
+    // налаштування: інтернет
+    { "Інтернет", "Internet" },
+    { "Пошук мереж і введення пароля — стандартне системне вікно. Воно відкривається, лише коли консоль не підключена.",
+      "Network search and password entry use the standard system window. It only opens when the console isn't connected." },
+    { "Підключитися до мережі", "Connect to a network" }, { "Спершу ввімкни Wi-Fi", "Turn on Wi-Fi first" },
+    { "Уже підключено: %s", "Already connected: %s" }, { "Не вдалося відкрити вікно підключення", "Couldn't open the connection window" },
+    { "Мережа", "Network" }, { "Не підключено", "Not connected" }, { "IP-адреса", "IP address" }, { "MAC-адреса", "MAC address" },
+    { "Дротова мережа", "Wired network" },
+    // налаштування: профілі, контролери, amiibo
+    { "Профілі", "Profiles" }, { "Ім'я, аватар і новий профіль — стандартні системні вікна.", "Name, avatar and new profile use the standard system windows." },
+    { "Змінити", "Change" }, { "Змінити ім'я", "Change name" }, { "Змінити аватар", "Change avatar" }, { "Додати профіль", "Add profile" },
+    { "Під'єднати або змінити порядок", "Connect or change order" }, { "Оновити контролери", "Update controllers" },
+    { "Кожен пункт відкриває стандартне вікно: прикладіть amiibo до правого стіка.", "Each item opens the standard window: hold the amiibo to the right stick." },
+    { "Власник і ім'я", "Owner and nickname" }, { "Видалити дані гри", "Delete game data" }, { "Відновити дані", "Restore data" }, { "Скинути amiibo", "Reset amiibo" },
+    // налаштування: сон, система
+    { "Сон", "Sleep" }, { "Автосон у руках", "Auto-sleep in handheld" }, { "Автосон на телевізорі", "Auto-sleep on TV" },
+    { "Засинати під час відео", "Sleep while playing video" }, { "Прокидатися, коли під'єднано живлення", "Wake when power is connected" },
+    { "Система", "System" },
+    { "Мова — для ігор і системних вікон, діє після перезавантаження. Мова самої оболонки — у розділі «Оболонка».",
+      "Language is for games and system windows and applies after a restart. The shell's own language is under “Shell”." },
+    { "Ім'я консолі", "Console name" }, { "Ім'я консолі: %s", "Console name: %s" }, { "Мова", "Language" }, { "Мова системи", "System language" },
+    { "Японська", "Japanese" }, { "Англійська (США)", "English (US)" }, { "Французька", "French" }, { "Німецька", "German" },
+    { "Італійська", "Italian" }, { "Іспанська", "Spanish" }, { "Китайська (спрощена)", "Chinese (Simplified)" }, { "Корейська", "Korean" },
+    { "Нідерландська", "Dutch" }, { "Португальська", "Portuguese" }, { "Російська", "Russian" }, { "Китайська (традиційна)", "Chinese (Traditional)" },
+    { "Англійська (Британія)", "English (UK)" }, { "Французька (Канада)", "French (Canada)" }, { "Іспанська (Латинська Америка)", "Spanish (Latin America)" },
+    { "Португальська (Бразилія)", "Portuguese (Brazil)" },
+    { "Зберігати знімки", "Save screenshots to" }, { "USB 3.0 у доку", "USB 3.0 in dock" }, { "Автооновлення ігор", "Auto-update games" },
+    { "Автозавантаження куплених ігор", "Auto-download purchased games" }, { "Надсилати дані про консоль", "Send console data" },
+    { "Регіон", "Region" }, { "Серійний номер", "Serial number" },
+    { "Японія", "Japan" }, { "Америка", "Americas" }, { "Європа", "Europe" }, { "Австралія", "Australia" },
+    { "Гонконг / Тайвань / Корея", "Hong Kong / Taiwan / Korea" }, { "Китай", "China" },
+    // підказки внизу
+    { "Скинути пошук", "Clear search" }, { "Опції", "Options" }, { "Назад", "Back" }, { "Відкрити", "Open" },
+    { "Змінити профіль", "Change profile" }, { "Вкладки", "Tabs" }, { "Вибрати", "Select" },
+    // екран блокування
+    { "Натисни будь-яку кнопку тричі", "Press any button three times" },
+};
+
+static const std::unordered_map<std::string_view, const char*>& table() {
+    static std::unordered_map<std::string_view, const char*> m = [] {
+        std::unordered_map<std::string_view, const char*> t;
+        for (auto& e : EN) t.emplace(e[0], e[1]);
+        return t;
+    }();
+    return m;
+}
+
+void set(int lang) { cur = (lang >= 0 && lang < Count) ? lang : Uk; }
+int get() { return cur; }
+
+const char* tr(const char* uk) {
+    if (cur == Uk || !uk) return uk;
+    auto& t = table();
+    auto it = t.find(uk);
+    return it == t.end() ? uk : it->second;
+}
+
+std::string fmt(const char* uk, ...) {
+    char buf[512];
+    va_list ap; va_start(ap, uk);
+    vsnprintf(buf, sizeof buf, tr(uk), ap);
+    va_end(ap);
+    return buf;
+}
+
+const char* name(int lang) { return lang == En ? "English" : "Українська"; }
+
+} // namespace i18n

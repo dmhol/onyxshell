@@ -1,0 +1,64 @@
+#pragma once
+#include <SDL.h>
+#include <string>
+#include <cstdint>
+#include <algorithm>
+#include "nanovg/nanovg.h"
+
+// Шрифти й іконки. У .nro вони вбудовані в romfs; HOME-збірка (qlaunch) бере їх з SD,
+// щоб нічого не підкладати в romfs стандартного меню (воно лишається чистим, коли повертаємось до нього).
+#ifdef NXS_QLAUNCH
+#define NXS_RES "sdmc:/config/onyxshell/res/"
+#else
+#define NXS_RES "romfs:/"
+#endif
+
+struct Color { Uint8 r, g, b, a; };
+inline Color rgb(uint32_t hex, Uint8 a = 255) { return { Uint8(hex >> 16), Uint8(hex >> 8), Uint8(hex), a }; }
+inline Color withA(Color c, float a) { c.a = Uint8(std::clamp(a, 0.f, 1.f) * c.a); return c; }
+inline Color mix(Color a, Color b, float t) {
+    auto l = [t](Uint8 x, Uint8 y) { return Uint8(x + (y - x) * t); };
+    return { l(a.r, b.r), l(a.g, b.g), l(a.b, b.b), l(a.a, b.a) };
+}
+
+// Графіка на NanoVG поверх OpenGL: усе векторне згладжене, рух на частки пікселя.
+namespace gfx {
+    extern NVGcontext* vg;
+    constexpr int W = 1280, H = 720;
+
+    bool init();
+    void shutdown();
+    void beginFrame();
+    void endFrame();
+
+    enum Weight { Regular = 0, Medium = 1, Semi = 2 };
+    enum Align { Left = 0, Center = 1, Right = 2 };
+
+    int  textWidth(const std::string& s, int size, Weight w);
+    void text(const std::string& s, int size, Weight w, float x, float y, Color c, Align a = Left, int maxw = 0);
+    std::string ellipsize(const std::string& s, int size, Weight w, int maxw);
+    void textMid(const std::string& s, int size, Weight w, float x, float cy, Color c, Align a = Left, int maxw = 0);   // cy — центр рядка
+    void textCentered(const std::string& s, int size, Weight w, float cx, float cy, Color c);   // точно по центру видимих літер
+
+    void fillRect(float x, float y, float w, float h, Color c);
+    void fillRound(float x, float y, float w, float h, float r, Color c);
+    void strokeRound(float x, float y, float w, float h, float r, float t, Color c);   // лінія всередину
+    void fillCircle(float cx, float cy, float r, Color c);
+    void strokeCircle(float cx, float cy, float r, float t, Color c);
+    void line(float x1, float y1, float x2, float y2, float t, Color c);
+    void polyline(const float* xy, int n, float t, Color c);
+    void polygon(const float* xy, int n, Color c);
+    void radial(float cx, float cy, float r, Color inner, bool additive);
+    void scissor(float x, float y, float w, float h);
+    void resetScissor();
+
+    struct Image { int id = 0, w = 0, h = 0; explicit operator bool() const { return id != 0; } };
+    Image imageFromMemory(const void* data, size_t size, bool nearest = false);
+    Image imageFromFile(const char* path, bool nearest = false);
+    Image imageRGBA(int w, int h, const uint8_t* rgba, bool nearest);
+    void  updateImage(const Image& img, const uint8_t* rgba);
+    void  freeImage(Image& img);
+    void  image(const Image& img, float x, float y, float w, float h, float radius = 0, float alpha = 1);
+    void  imageTint(const Image& img, float x, float y, float w, float h, Color tint);   // для білих іконок
+    void  imageCover(const Image& img, float alpha = 1);                                   // на весь екран
+}
