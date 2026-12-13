@@ -1,6 +1,7 @@
 #pragma once
 #include <SDL.h>
 #include <string>
+#include <functional>
 #include <cstdint>
 #include <algorithm>
 #include "nanovg/nanovg.h"
@@ -29,6 +30,9 @@ namespace gfx {
     bool init();
     void shutdown();
     void beginFrame();
+    void setUnderlay(std::function<void()> f);   // малювати до NanoVG (шейдерний фон)
+    void drawTopo(float t);                       // фон «Топографія» шейдером
+    bool topoAvailable();
     void endFrame();
 
     enum Weight { Regular = 0, Medium = 1, Semi = 2 };
@@ -55,6 +59,7 @@ namespace gfx {
     struct Image { int id = 0, w = 0, h = 0; uint32_t tone = 0; explicit operator bool() const { return id != 0; } };   // tone — яскравий колір картинки (для акценту від гри)
     Image imageFromMemory(const void* data, size_t size, bool nearest = false);
     Image imageFromFile(const char* path, bool nearest = false);
+    Image imageBlurredFromMemory(const void* data, size_t size);   // розмита копія (16×16, плавно розтягується)
     Image imageRGBA(int w, int h, const uint8_t* rgba, bool nearest);
     void  updateImage(const Image& img, const uint8_t* rgba);
     void  freeImage(Image& img);
