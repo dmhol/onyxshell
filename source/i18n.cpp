@@ -45,7 +45,7 @@ static const char* const EN[][2] = {
     { "Версія %s", "Version %s" }, { "Продовжити", "Resume" }, { "Запустити", "Start" }, { "Закрити гру", "Close game" },
     { "Інформація", "Info" }, { "Награно", "Played" }, { "Награно %s", "Played %s" }, { "Запусків", "Launches" },
     { "Завантаження ігор…", "Loading games…" }, { "Результати для «%s» · B, щоб скинути", "Results for “%s” · B to clear" },
-    { "Ігор не знайдено", "No games found" }, { "Нічого не знайдено", "Nothing found" }, { "Призупинено", "Paused" },
+    { "Ігор не знайдено", "No games found" }, { "Нічого не знайдено", "Nothing found" }, { "Призупинено", "Paused" }, { "Запуск…", "Starting…" },
     { "Назва гри", "Game title" }, { "Нічого не знайдено за «%s»", "Nothing found for “%s”" },
     // живлення, профілі
     { "Режим сну", "Sleep" }, { "Перезавантажити", "Restart" }, { "у Hekate", "to Hekate" }, { "Вимкнути", "Power off" },

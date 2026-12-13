@@ -222,7 +222,17 @@ private:
     float setA = 0, setScroll = 0, setRing = 0;
     std::vector<float> setKnob;
     // сумісність з утилітами на SD
-    bool bootMarked = false;   // HOME-меню: запобіжник від циклу падінь уже скинуто
+    bool bootMarked = false;
+    bool gameShown = false;
+    // Сон: перед ним малювання повністю зупиняється — інакше програма може застрягти на виводі кадру,
+    // коли система вимикає екран, і консоль не прокинеться. Знову малюємо після «прокинулись» (26) або першого вводу.
+    bool asleep = false;
+    void goSleep() {
+#ifdef NXS_QLAUNCH
+        asleep = true; sys::log("sleep requested"); sys::sleepNow();
+#endif
+    }    // гра вже побувала на екрані: до того — «Запуск…», після — «Призупинено»
+    float homeAt = -10;        // час останньої дії HOME: повідомлення системи й подія hid можуть прийти обидва   // HOME-меню: запобіжник від циклу падінь уже скинуто
     u64 ovlCombo = 0; sys::HblKey hbl; u64 memMB = 0, memPeakMB = 0, memResMB = 0;
     bool keyHeld(u64 k) { return k && (padGetButtons(&pad) & k); }
     void openSettings();
@@ -345,6 +355,7 @@ void App::launch(int idx) {
             { T("Закрити й запустити"), "", true, [this, idx] { closeModal(); sys::game::close(); launch(idx); } } } });
         return;
     }
+    gameShown = false;
     int r = sys::game::start(g.id, g.startupUser);
     if (r < 0) { snd::play(snd::Error); notify(i18n::fmt("Не вдалося запустити «%s»", g.name.c_str())); }
 #else
@@ -397,7 +408,7 @@ void App::openPower() {
     bool payload = sys::rebootGoesToPayload();
     openModal({ T("Живлення"), "", {
 #ifdef NXS_QLAUNCH
-        { T("Режим сну"), "", false, [this] { closeModal(); sys::sleepNow(); } },
+        { T("Режим сну"), "", false, [this] { closeModal(); goSleep(); } },
 #endif
         { T("Перезавантажити"), payload ? T("у Hekate") : "", false, [this] { cfg.save(); sys::reboot(); } },
         { T("Вимкнути"), "", true, [this] { cfg.save(); sys::shutdown(); } },
@@ -988,10 +999,11 @@ void App::drawRow(float dt) {
         strokeRound(x, y, s, s, 16 * t.scale, 1, withA(INK, .08f));
         if (isActive(i)) {
             float k = s / SMALL;
-            float bw = textWidth(T("Призупинено"), int(13 * k), Medium) + 26 * k;
+            const char* badge = gameShown ? T("Призупинено") : T("Запуск…");
+            float bw = textWidth(badge, int(13 * k), Medium) + 26 * k;
             fillRound(x + 12 * k, y + 12 * k, bw, 26 * k, 13 * k, rgb(0x000000, 170));
             fillCircle(x + 24 * k, y + 25 * k, 3 * k, INK);
-            textMid(T("Призупинено"), int(13 * k), Medium, x + 32 * k, y + 25 * k, INK);
+            textMid(badge, int(13 * k), Medium, x + 32 * k, y + 25 * k, INK);
             float cx = x + s - 28 * k, cy = y + s - 28 * k;
             fillCircle(cx, cy, 16 * k, rgb(0x000000, 170));
             line(cx - 5 * k, cy - 5 * k, cx + 5 * k, cy + 5 * k, 2 * k, INK);
@@ -1104,12 +1116,13 @@ void App::drawToast(float dt) {
     toastLeft -= dt;
     toastA = approach(toastA, toastLeft > 0 ? 1.f : 0.f, dt, 16);
     if (toastA < .01f || toastMsg.empty()) return;
-    int tw = std::min(textWidth(toastMsg, 14, Regular), 420);
-    float w = 16 + 28 + 12 + tw + 16, h = 52, x = 1280 - EDGE - w, y = DOCK_Y - DOCK_R - 24 - h + (1 - toastA) * 6;
-    fillRound(x, y, w, h, 12, withA(RAISE, toastA));
-    strokeRound(x, y, w, h, 12, 1, withA(LINE2, toastA * .2f / .2f));
-    fillRound(x + 16, y + 12, 28, 28, 8, withA(toastHasColor ? toastColor : RAISE2, toastA));
-    textMid(toastMsg, 14, Regular, x + 56, y + h / 2, withA(INK, toastA), Left, 420);
+    // угорі по центру, між профілем і значками стану; виїжджає згори
+    int tw = std::min(textWidth(toastMsg, 15, Regular), 520);
+    float h = 44, w = 22 + 8 + 12 + tw + 24, x = 640 - w / 2, y = 30 - (1 - toastA) * 18;
+    fillRound(x, y, w, h, h / 2, withA(rgb(0x000000), toastA));
+    strokeRound(x, y, w, h, h / 2, 1, withA(LINE2, toastA));
+    fillCircle(x + 26, y + h / 2, 4, withA(toastHasColor ? toastColor : INK2, toastA));
+    textMid(toastMsg, 15, Regular, x + 42, y + h / 2, withA(INK, toastA), Left, 520);
 }
 
 void App::drawModal() {
@@ -1195,7 +1208,7 @@ void App::ccTile(int t) {
     case CPlane: planeOn = !planeOn; sys::setWifi(!planeOn); sys::setBluetooth(!planeOn); wifiOn = btOn = !planeOn; break;
     case CPads:  closeQS(); later([] { sys::showControllers(); }, .2f); return;
 #ifdef NXS_QLAUNCH
-    case CSleep: closeQS(); later([] { sys::sleepNow(); }, .25f); return;
+    case CSleep: closeQS(); later([this] { goSleep(); }, .25f); return;
     case CCloseGame: quickClose(); return;
 #endif
     default: return;
@@ -1558,6 +1571,8 @@ void App::onMessage(u32 msg) {
     bool front = appletGetFocusState() == AppletFocusState_InFocus;
     switch (msg) {
     case 20:   // коротке натискання HOME
+        if (time - homeAt < .4f) break;                     // уже оброблено іншим каналом
+        homeAt = time;
         if (zone == ZLock) { lockPress(1ULL << 62); break; }
         if (!front) {                                        // гра на екрані -> у меню, гра призупиняється
             sys::menuToForeground();
@@ -1569,12 +1584,13 @@ void App::onMessage(u32 msg) {
         if (!front) sys::menuToForeground();
         if (zone != ZLock) openQS();
         break;
-    case 22: sys::sleepNow(); break;                         // коротке натискання живлення — сон
+    case 22: goSleep(); break;                               // коротке натискання живлення — сон
     case 23: case 24:                                        // утримання живлення — меню живлення
         if (!front) sys::menuToForeground();
         if (zone != ZLock) openPower();
         break;
     case 26:   // прокинулись — екран блокування
+        asleep = false;
         resumeAfterUnlock = !front && sys::game::active();
         if (!front) sys::menuToForeground();
         zone = ZLock; lockN = 0; lockKey = 0;
@@ -1656,6 +1672,7 @@ int App::run() {
 #ifdef NXS_QLAUNCH
     zone = ZLock;                         // як у стандартного меню: після ввімкнення — екран блокування
     sys::log("onyxshell " NXS_VERSION " started as HOME menu");
+    sys::homeButtonInit();
     {   // скільки пам'яті система дала процесу HOME-меню і скільки з неї взяла купа
         u64 total = 0, used = 0;
         svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
@@ -1668,6 +1685,8 @@ int App::run() {
         u32 msg;
         while (R_SUCCEEDED(appletGetMessage(&msg))) { sys::log("message %u", msg); onMessage(msg); appletProcessMessage(msg); }
         for (int gm; (gm = sys::popGeneralChannel()) >= 0;) if (gm == 2) onMessage(20);   // RequestHomeMenu
+        if (sys::homeButtonPressed()) onMessage(20);
+        if (sys::game::active() && appletGetFocusState() != AppletFocusState_InFocus) gameShown = true;
         u64 gid = sys::game::id();
         int reason = sys::game::poll();
         if (reason >= 0) {
@@ -1675,7 +1694,16 @@ int App::run() {
             notify(reason == 0 ? i18n::fmt("«%s» закрито", name.c_str()) : i18n::fmt("«%s» завершилась з помилкою", name.c_str()));
             for (auto& t : tiles) if (t.g.id == gid) { std::vector<sys::Game> one{ t.g }; sys::refreshStats(one, curUser >= 0 ? users[curUser].uid : AccountUid{}); t.g = one[0]; }
             rebuildView(gid);
+            gameShown = false;
             sys::menuToForeground();                                  // гра закрилась — екран явно повертаємо меню
+        }
+        if (asleep) {                                                // сон: жодних кадрів, лише повідомлення системи
+            padUpdate(&pad);
+            HidTouchScreenState st{}; hidGetTouchScreenStates(&st, 1);
+            if (padGetButtonsDown(&pad) || st.count) { asleep = false; sys::log("wake by input"); }
+            svcSleepThread(16000000ULL);
+            prev = armGetSystemTick();
+            continue;
         }
         if (appletGetFocusState() != AppletFocusState_InFocus) {      // на екрані гра чи системне вікно — не малюємо
             svcSleepThread(16000000ULL);

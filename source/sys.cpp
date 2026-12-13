@@ -638,6 +638,29 @@ int poll() {
 }
 } // namespace game
 
+// HOME у грі: am на цій прошивці не надсилає системному меню ні повідомлення, ні запису в загальний канал,
+// тому слухаємо саму кнопку через hid:sys (так робить і Tesla/Ultrahand)
+static Event homeEv;
+static bool homeOk = false, homeWasDown = false;
+
+bool homeButtonInit() {
+    Result rc = hidsysInitialize();
+    if (R_SUCCEEDED(rc)) { hidsysActivateHomeButton(); rc = hidsysAcquireHomeButtonEventHandle(&homeEv, true); }
+    homeOk = R_SUCCEEDED(rc);
+    log("home button event: 0x%X", rc);
+    return homeOk;
+}
+
+bool homeButtonPressed() {
+    if (!homeOk || R_FAILED(eventWait(&homeEv, 0))) return false;
+    HidHomeButtonState st[1];
+    bool down = hidGetHomeButtonStates(st, 1) > 0 && st[0].buttons != 0;
+    bool press = down && !homeWasDown;                     // реагуємо на натискання, не на відпускання
+    homeWasDown = down;
+    if (press) log("home button pressed");
+    return press;
+}
+
 void menuToForeground() { Result rc = appletRequestToGetForeground(); log("menu to foreground: 0x%X", rc); }
 void sleepNow() { Result rc = appletStartSleepSequence(true); log("sleep: 0x%X", rc); }
 

@@ -127,6 +127,8 @@ namespace game {
     int  poll();                          // -1 — нічого; інакше гра завершилась (код причини)
 }
 void menuToForeground();
+bool homeButtonInit();                    // подія кнопки HOME від hid:sys — приходить і тоді, коли на екрані гра
+bool homeButtonPressed();                 // true один раз на кожне натискання
 void sleepNow();
 int  popGeneralChannel();                 // id повідомлення від системи (2 — HOME), -1 — нічого
 #endif
