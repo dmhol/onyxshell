@@ -399,9 +399,6 @@ void App::launch(int idx) {
     {
         splashFrom = idx < int(tileRects.size()) ? tileRects[idx] : Rect{ EDGE, BOTTOM - BIGS, BIGS, BIGS };
         splashTile = view[idx]; splashOn = true; splashSp = { 0.f, 0.f }; splashA = 0;
-        freeImage(splashBlur);                                     // фон екрана запуску — розмита обкладинка гри
-        const auto& jpg = tiles[view[idx]].g.iconJpg;
-        if (!jpg.empty()) splashBlur = imageBlurredFromMemory(jpg.data(), jpg.size());
     }
     later([this, idx] { startGame(idx); }, .34f);
 #else
@@ -435,10 +432,6 @@ void App::drawSplash(float dt) {
     const float k = splashSp.x;
     const Tile& t = tiles[splashTile];
     fillRect(0, 0, 1280, 720, rgb(0x000000, Uint8(255 * std::clamp(splashA, 0.f, 1.f))));
-    if (splashBlur) {                                              // розмита обкладинка на весь екран, притемнена
-        imageCover(splashBlur, splashA);
-        fillRect(0, 0, 1280, 720, rgb(0x000000, Uint8(110 * std::clamp(splashA, 0.f, 1.f))));
-    }
     const float S = 200, ex = 640 - S / 2, ey = 300 - S / 2;
     const float x = splashFrom.x + (ex - splashFrom.x) * k, y = splashFrom.y + (ey - splashFrom.y) * k;
     const float sz = splashFrom.w + (S - splashFrom.w) * k, rad = 16 + 30 * std::clamp(k, 0.f, 1.f);
