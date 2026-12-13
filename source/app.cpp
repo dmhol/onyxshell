@@ -1411,8 +1411,8 @@ void App::drawQS(float dt) {
             for (int c = 0; c < 2; c++) {
                 float bw = textWidth(lb[c], 15, Medium) + 36.f, ps = pressScale("qsgame" + std::to_string(c));
                 float by = ny + 58;
-                fillRound(bx + bw * (1 - ps) / 2, by, bw * ps, 34, 17, c == 0 ? PASTEL : mix(SURF, DANGER, .25f));
-                textMid(lb[c], 15, Medium, bx + bw / 2, by + 17, c == 0 ? DARK : DANGER, Center);
+                fillRound(bx + bw * (1 - ps) / 2, by, bw * ps, 34, 17, rgb(0x2e2c2a));   // нейтрально, як на Xbox: без акценту й червоного
+                textMid(lb[c], 15, Medium, bx + bw / 2, by + 17, INK, Center);
                 if (focused(RGame) && ccCol == c) target(bx, by, bw, 34, 17);
                 hits.push_back({ { bx - 6, by - 8, bw + 12, 50 }, HQsItem, RGame, c });
                 bx += bw + 12;
