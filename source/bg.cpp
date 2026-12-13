@@ -28,6 +28,7 @@ std::vector<Option> scan() {
     std::vector<Option> v = {
         // OLED: на чистому чорному пікселі вимкнені — зерна немає. Суцільні сірі фони прибрано:
         // темні й середні сірі на OLED-панелі виглядають «зернистими»
+        { "topo",     "Топографія", Topo, 0x0c1720, "" },
         { "oled",     "Чорний", Solid, 0x000000, "" },
         { "waves",    "Хвилі", Waves, 0x000000, "" },
         { "stars",    "Зорі",  Stars, 0x000000, "" },
@@ -133,6 +134,65 @@ namespace video {
     }
 }
 
+// ---------------- топографія ----------------
+// Свій фон у дусі дашборду Xbox: темне синьо-сіре тло, тонкі ізолінії (як на топографічній мапі), розсип крапок.
+// Генерується один раз у текстуру 1280×720, у роботі процесор не навантажує.
+static gfx::Image topo;
+
+static float th01(int x, int y, int s) {
+    uint32_t h = uint32_t(x) * 374761393u + uint32_t(y) * 668265263u + uint32_t(s) * 2246822519u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return float((h ^ (h >> 16)) & 0xFFFF) / 65535.f;
+}
+static float tnoise(float x, float y, int s) {
+    int xi = int(std::floor(x)), yi = int(std::floor(y));
+    float fx = x - xi, fy = y - yi;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    float a = th01(xi, yi, s), b = th01(xi + 1, yi, s), c = th01(xi, yi + 1, s), d = th01(xi + 1, yi + 1, s);
+    float t = a + (b - a) * fx, u = c + (d - c) * fx;
+    return t + (u - t) * fy;
+}
+static float tfield(float x, float y) {
+    return tnoise(x / 330.f, y / 330.f, 7) * .62f + tnoise(x / 150.f, y / 150.f, 11) * .28f + tnoise(x / 70.f, y / 70.f, 13) * .10f;
+}
+
+static void makeTopo() {
+    if (topo) return;
+    constexpr int W = 1280, H = 720;
+    constexpr float LEVELS = 14.f;                           // скільки ізоліній на весь діапазон висот
+    std::vector<uint8_t> px(size_t(W) * H * 4);
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            float v = tfield(float(x), float(y));
+            float gx = tfield(x + 1.f, float(y)) - v, gy = tfield(float(x), y + 1.f) - v;
+            float g = std::sqrt(gx * gx + gy * gy) * LEVELS + 1e-5f;
+            float f = v * LEVELS - std::floor(v * LEVELS);
+            float dpx = std::min(f, 1 - f) / g;               // відстань до найближчої ізолінії в пікселях
+            float lineA = std::clamp(1.2f - dpx, 0.f, 1.f) * .30f;
+            // тло: темний синьо-сірий з легким градієнтом і затемненням до країв
+            float nx = (x - W / 2.f) / (W / 2.f), ny = (y - H / 2.f) / (H / 2.f);
+            float vig = std::clamp(1.f - .35f * (nx * nx * .6f + ny * ny), .55f, 1.f);
+            float br = (.92f + .08f * (1 - float(y) / H)) * vig;
+            float r = 19 * br, gg = 33 * br, b = 45 * br;      // синьо-сіре тло, світліше за чорне
+            r += (159 - r) * lineA; gg += (179 - gg) * lineA; b += (189 - b) * lineA;
+            uint8_t* p = &px[(size_t(y) * W + x) * 4];
+            p[0] = uint8_t(r); p[1] = uint8_t(gg); p[2] = uint8_t(b); p[3] = 255;
+        }
+    for (int i = 0; i < 260; i++) {                           // розсип дрібних крапок
+        int cx = int(th01(i, 1, 99) * W), cy = int(th01(i, 2, 99) * H);
+        float rad = .8f + th01(i, 3, 99) * 1.6f, a = .25f + th01(i, 4, 99) * .35f;
+        for (int yy = int(cy - rad - 1); yy <= int(cy + rad + 1); yy++)
+            for (int xx = int(cx - rad - 1); xx <= int(cx + rad + 1); xx++) {
+                if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+                float d = std::sqrt(float((xx - cx) * (xx - cx) + (yy - cy) * (yy - cy)));
+                float k = std::clamp(rad + .5f - d, 0.f, 1.f) * a;
+                uint8_t* p = &px[(size_t(yy) * W + xx) * 4];
+                p[0] = uint8_t(p[0] + (200 - p[0]) * k); p[1] = uint8_t(p[1] + (212 - p[1]) * k); p[2] = uint8_t(p[2] + (218 - p[2]) * k);
+            }
+    }
+    topo = gfx::imageRGBA(W, H, px.data(), false);
+}
+
 // ---------------- вбудовані анімації ----------------
 struct Star { float x, y, r, s, p; };
 static std::vector<Star> stars;
@@ -149,6 +209,9 @@ void apply(const Option& o) {
         if (!image) kind = Solid;
     } else if (kind == Video) {
         video::open(o.path);
+    } else if (kind == Topo) {
+        makeTopo();
+        if (!topo) kind = Solid;
     } else if (kind == Stars && stars.empty()) {
         for (int i = 0; i < 150; i++)
             stars.push_back({ float(rand() % 1280), float(rand() % 720), (rand() % 100) / 70.f + .3f, (rand() % 100) / 16.f + 2, (rand() % 628) / 100.f });
@@ -156,6 +219,7 @@ void apply(const Option& o) {
 }
 
 bool active() { return kind != Solid; }
+bool dimmable() { return kind != Solid && kind != Topo; }   // «Топографія» вже темна — затемнення її не чіпає
 
 void draw(float t, Color ground, Color accent, Color ink, bool paused) {
     video::paused = paused;
@@ -194,6 +258,7 @@ void draw(float t, Color ground, Color accent, Color ink, bool paused) {
         }
         break;
     }
+    case Topo: gfx::imageCover(topo); break;
     case Image: gfx::imageCover(image); break;
     case Video: video::draw(1.f); break;
     default: break;
@@ -203,6 +268,7 @@ void draw(float t, Color ground, Color accent, Color ink, bool paused) {
 void shutdown() {
     video::close();
     gfx::freeImage(image);
+    gfx::freeImage(topo);
 }
 
 } // namespace bg

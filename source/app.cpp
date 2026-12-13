@@ -22,11 +22,13 @@ const Color INK = rgb(0xece8e1), INK2 = rgb(0xa8a39b), INK3 = rgb(0x77726b);
 const Color RAISE = rgb(0x000000), RAISE2 = rgb(0x46423e), DANGER = rgb(0xf09a8f);
 const Color LINE = withA(INK, .12f), LINE2 = withA(INK, .2f);
 const uint32_t ACCENTS[5] = { 0x6b9bff, 0x4fc7b0, 0xf0a95e, 0xf2827a, 0xece8e1 };
-const char* ACCENT_NAMES[5] = { "Синій", "Бірюзовий", "Бурштин", "Корал", "Білий" };
+const char* ACCENT_NAMES[6] = { "Синій", "Бірюзовий", "Бурштин", "Корал", "Білий", "Від гри" };
+constexpr int ACCENT_GAME = 5;   // колір береться з обкладинки вибраної гри (як на Xbox)
 const uint32_t PLACEHOLDER[6] = { 0x7a3b34, 0x2f6f5b, 0xa55a36, 0x35658f, 0x8f6a2c, 0x94485a };
 
-constexpr float SMALL = 232, BIG = 272.f / 232.f, GAP = 44, STEP = SMALL + GAP, EDGE = 64, BOTTOM = 420;
-constexpr float DOCK_Y = 592, DOCK_R = 32;
+// Розкладка як на Xbox: ряд ігор унизу, вибрана плитка більша і стоїть першою зліва; меню — значками вгорі по центру
+constexpr float SMALL = 168, BIGS = 232, GAP = 16, STEP = SMALL + GAP, EDGE = 64, BOTTOM = 640;
+constexpr float DOCK_Y = 52, DOCK_R = 22;
 
 // Пружина (як у системному меню): швидко доходить до цілі з легким перельотом і відскоком.
 struct Spring {
@@ -117,6 +119,7 @@ private:
     std::vector<std::pair<Rect, u64>> hintHits;
 
     // анімації
+    std::vector<Rect> tileRects; Spring rowRing[4];   // прямокутники плиток у ряду (для екрана запуску) і рамка фокуса
     float scroll = 0, ringX = 0, ringA = 0, capA = 0, qsA = 0, modalA = 0, toastA = 0;
     bool ringInit = false;
     Spring ringSp;
@@ -174,7 +177,16 @@ private:
     bool freeRow = false; float freeTarget = 0;   // ряд прокручено пальцем незалежно від вибору
     float velX = 0, lastTx = 0, flingT = 0;   // швидкість пальця для «вжуху» і час плавного гальмування
 
-    Color accent() const { return rgb(ACCENTS[std::clamp(cfg.accent, 0, 4)]); }
+    Color accCur = rgb(0xece8e1);                     // поточний акцент (плавно перетікає до цільового)
+    Color accent() const { return accCur; }
+    void updateAccent(float dt) {
+        Color tgt = rgb(ACCENTS[std::clamp(cfg.accent, 0, 4)]);
+        if (cfg.accent == ACCENT_GAME) {
+            tgt = rgb(0xece8e1);
+            if (!view.empty() && gi >= 0 && gi < int(view.size())) { const Tile& t = tiles[view[gi]]; if (t.icon && t.icon.tone) tgt = rgb(t.icon.tone); }
+        }
+        accCur = mix(accCur, tgt, 1.f - std::exp(-dt * 7.f));
+    }
     Color ground() const { return rgb(bgs.empty() ? 0x000000 : bgs[bgIndex].ground); }
 
     // --- логіка ---
@@ -379,9 +391,7 @@ void App::launch(int idx) {
     gameShown = false;
     // екран запуску (як в Android 17): іконка «виростає» з плитки в центр, далі стартує гра
     {
-        float vs = scroll - dragOff, slot = EDGE + idx * STEP - vs;
-        float sz = SMALL * tiles[view[idx]].scale;
-        splashFrom = { slot + SMALL / 2 - sz / 2, BOTTOM - sz, sz, sz };
+        splashFrom = idx < int(tileRects.size()) ? tileRects[idx] : Rect{ EDGE, BOTTOM - BIGS, BIGS, BIGS };
         splashTile = view[idx]; splashOn = true; splashSp = { 0.f, 0.f }; splashA = 0;
     }
     later([this, idx] { startGame(idx); }, .34f);
@@ -586,7 +596,7 @@ void App::buildSettings() {
         SetSection s{ T("Оболонка"), T("Свої фони — картинки (PNG, JPG) і анімовані WebP у sd:/config/onyxshell/backgrounds. Панель керування: кнопка −, утримання HOME або свайп униз від верхнього краю екрана."), {} };
         s.items.push_back(choice(T("Мова оболонки"), i18n::name(cfg.lang), [this](int d) {
             cfg.lang = (cfg.lang + d + i18n::Count) % i18n::Count; i18n::set(cfg.lang); markDirty(); }));
-        s.items.push_back(choice(T("Колір акценту"), T(ACCENT_NAMES[std::clamp(cfg.accent, 0, 4)]), [this](int d) { cfg.accent = (cfg.accent + d + 5) % 5; markDirty(); }));
+        s.items.push_back(choice(T("Колір акценту"), T(ACCENT_NAMES[std::clamp(cfg.accent, 0, 5)]), [this](int d) { cfg.accent = (cfg.accent + d + 6) % 6; markDirty(); }));
         if (!bgs.empty())
             s.items.push_back(choice(T("Фон"), T(bgs[bgIndex].name.c_str()), [this](int d) { bgIndex = (bgIndex + d + int(bgs.size())) % int(bgs.size()); applyBg(); }));
         s.items.push_back(choice(T("Затемнення фону"), std::to_string(cfg.dim) + "%", [this](int d) { cfg.dim = std::clamp(cfg.dim + 10 * d, 0, 90); markDirty(); }));
@@ -796,22 +806,23 @@ void App::press(u64 k) {
     if (k & HidNpadButton_Minus) { openQS(); return; }
     if (zone == ZTop) {
         if (k & (HidNpadButton_AnyDown | HidNpadButton_B)) zone = ZRow;
+        if (k & HidNpadButton_AnyRight) { zone = ZDock; di = 0; }
         if (k & HidNpadButton_A) { pressFx("top"); later([this] { openProfiles(); }); }
     } else if (zone == ZRow) {
         if ((k & HidNpadButton_AnyLeft) && gi == 0) snd::play(snd::Limit);
         if ((k & HidNpadButton_AnyRight) && gi >= n - 1) snd::play(snd::Limit);
         if (k & HidNpadButton_AnyLeft) gi = std::max(0, gi - 1);
         if (k & HidNpadButton_AnyRight) gi = std::min(n - 1, gi + 1);
-        if (k & HidNpadButton_AnyUp) zone = ZTop;
-        if (k & HidNpadButton_AnyDown) zone = ZDock;
+        if (k & HidNpadButton_AnyUp) zone = ZDock;
         if ((k & HidNpadButton_A) && n) { pressFx("tile" + std::to_string(gi)); int g = gi; later([this, g] { launch(g); }, .16f); }
         if ((k & HidNpadButton_Plus) && n) openOptions(gi);
         if (k & HidNpadButton_X) quickClose();
         if ((k & HidNpadButton_B) && !query.empty()) { snd::play(snd::Back); query.clear(); rebuildView(); }
     } else if (zone == ZDock) {
-        if (k & HidNpadButton_AnyLeft) di = std::max(0, di - 1);
+        if ((k & HidNpadButton_AnyLeft) && di == 0) zone = ZTop;   // ліворуч від меню — профіль
+        else if (k & HidNpadButton_AnyLeft) di = di - 1;
         if (k & HidNpadButton_AnyRight) di = std::min(DOCK_N - 1, di + 1);
-        if (k & (HidNpadButton_AnyUp | HidNpadButton_B)) zone = ZRow;
+        if (k & (HidNpadButton_AnyDown | HidNpadButton_B)) zone = ZRow;
         if (k & HidNpadButton_A) { pressFx("dock" + std::to_string(di)); int d = di; later([this, d] { dockAction(d); }, .22f); }
     }
     if (gi < 0) gi = 0;
@@ -857,7 +868,7 @@ void App::input(float dt) {
                         drag = DSlider; ccDragRow = h.idx; ccSlideX = h.r.x; ccSlideW = h.r.w;
                     }
             } else if ((zone == ZRow || zone == ZDock || zone == ZTop) && ty < 24) drag = DTopEdge;
-            else if (zone != ZModal && zone != ZSet && ty > 100 && ty < 520 && !view.empty()) drag = DRow;
+            else if (zone != ZModal && zone != ZSet && ty > BOTTOM - BIGS - 40 && ty < BOTTOM + 20 && !view.empty()) drag = DRow;
         }
         if (std::fabs(tx - tx0) > 12 || std::fabs(ty - ty0) > 12) dragMoved = true;
         if (drag == DRow && dragMoved) dragOff = tx - tx0;
@@ -1036,105 +1047,113 @@ void App::drawTop() {
 
 void App::drawRow(float dt) {
     const int n = int(view.size());
-    // підпис над рядом
-    std::string shelf = loading ? T("Завантаження ігор…") : !query.empty() ? i18n::fmt("Результати для «%s» · B, щоб скинути", query.c_str()) : std::string();   // підпис над рядом лише для завантаження й пошуку
-    text(shelf, 14, Medium, EDGE, 112, INK2);
-
+    // підпис над рядом — лише для завантаження й пошуку
+    std::string shelf = loading ? T("Завантаження ігор…") : !query.empty() ? i18n::fmt("Результати для «%s» · B, щоб скинути", query.c_str()) : std::string();
+    text(shelf, 14, Medium, EDGE, BOTTOM - BIGS - 34, INK2);
     if (n == 0) {
         if (!loading) {
-            strokeRound(EDGE, BOTTOM - SMALL, 520, SMALL, 16, 1, LINE2);
+            strokeRound(EDGE, BOTTOM - SMALL, 520, SMALL, 14, 1, LINE2);
             text(query.empty() ? T("Ігор не знайдено") : T("Нічого не знайдено"), 16, Regular, EDGE + 260, BOTTOM - SMALL / 2, INK2, Center);
         }
         ringA = approach(ringA, 0, dt, 20);
+        tileRects.clear();
         return;
     }
     gi = std::clamp(gi, 0, n - 1);
-    // прокрутка: вибрана — третя зліва, але не далі, ніж треба, щоб остання плитка була видна повністю
-    int first = std::max(0, gi - 2);
-    float maxScroll = std::max(0.f, EDGE + (n - 1) * STEP + SMALL + 20 + EDGE - 1280.f);
+    // ряд «прилипає» лівим краєм: вибрана гра перша зліва, поки праворуч є що показати
+    const float total = n * SMALL + (n - 1) * GAP + (BIGS - SMALL);
+    const float maxScroll = std::max(0.f, total - (1280 - 2 * EDGE));
     flingT = std::max(0.f, flingT - dt);
-    // після свайпу ряд стоїть там, куди його докрутили; кнопки знову підтягують його до вибраної гри
-    float target = freeRow ? std::clamp(freeTarget, 0.f, maxScroll) : std::min(first * STEP, maxScroll);
-    scroll = approach(scroll, target, dt, flingT > 0 ? 5.f : 14.f);
-    const float vs = scroll - dragOff;   // видима прокрутка з урахуванням пальця
+    float target = freeRow ? std::clamp(freeTarget, 0.f, maxScroll) : std::min(gi * STEP, maxScroll);
+    scroll = approach(scroll, target, dt, flingT > 0 ? 5.f : 12.f);
+    const float vs = scroll - dragOff;
 
-    float targetRing = EDGE + gi * STEP - 20 - 5;
-    if (!ringInit) { ringX = targetRing; ringSp = { targetRing, 0 }; ringInit = true; }
-    ringSp.step(targetRing, dt, 5.5f, .62f);
-    ringX = ringSp.x;
+    // реальні (анімовані) розміри: вибрана плавно росте, сусіди розсуваються
+    tileRects.assign(n, Rect{});
+    std::vector<float> foc(n);
+    float x = EDGE - vs;
+    for (int i = 0; i < n; i++) {
+        Tile& t = tiles[view[i]];
+        t.sp.step(i == gi ? 1.f : 0.f, dt, 5.f, .6f);
+        foc[i] = std::clamp(t.sp.x, -.1f, 1.15f);
+        float w = SMALL + (BIGS - SMALL) * foc[i];
+        tileRects[i] = { x, BOTTOM - w, w, w };
+        x += w + GAP;
+    }
     ringA = approach(ringA, zone == ZRow ? 1.f : 0.f, dt, 20);
 
     int decodeBudget = 3;
     auto drawTile = [&](int i) {
         Tile& t = tiles[view[i]];
-        float slot = EDGE + i * STEP - vs;
-        t.sp.step(i == gi ? BIG : 1.f, dt, 5.f, .55f);
-        t.scale = t.sp.x;
-        float s = SMALL * t.scale * pressScale("tile" + std::to_string(i)), x = slot + SMALL / 2 - s / 2, y = BOTTOM - s;
+        Rect r = tileRects[i];
+        if (r.x > 1280 + 40 || r.x + r.w < -40) return;
+        const float ps = pressScale("tile" + std::to_string(i)), k = std::clamp(foc[i], 0.f, 1.f);
+        float w = r.w * ps, h = r.h * ps, tx = r.x + (r.w - w) / 2, ty = r.y + (r.h - h);
+        const float rad = 10 + 4 * k;
         if (!t.icon && !t.tried && decodeBudget > 0 && !t.g.iconJpg.empty()) {
             t.icon = imageFromMemory(t.g.iconJpg.data(), t.g.iconJpg.size());
             t.tried = true; decodeBudget--;
         }
-        if (t.icon) image(t.icon, x, y, s, s, 16 * s / SMALL);
-        else {
-            fillRound(x, y, s, s, 16 * t.scale, t.tint);
-            textCentered(firstLetter(t.g.name), int(64 * t.scale), Semi, x + s / 2, y + s / 2, withA(INK, .9f));
+        if (k > .01f) {                                       // плитка «піднімається»: м'яка тінь під нею
+            NVGpaint sh = nvgBoxGradient(vg, tx, ty + 14 * k, w, h, rad, 30, nvgRGBA(0, 0, 0, Uint8(170 * k)), nvgRGBA(0, 0, 0, 0));
+            nvgBeginPath(vg); nvgRect(vg, tx - 40, ty - 20, w + 80, h + 80); nvgFillPaint(vg, sh); nvgFill(vg);
         }
-        strokeRound(x, y, s, s, 16 * t.scale, 1, withA(INK, .08f));
-        hits.push_back({ { x, y, s, s }, HTile, i, 0 });
+        if (t.icon) image(t.icon, tx, ty, w, h, rad);
+        else {
+            fillRound(tx, ty, w, h, rad, t.tint);
+            textCentered(firstLetter(t.g.name), int(56 * w / SMALL), Semi, tx + w / 2, ty + h / 2, withA(INK, .9f));
+        }
+        if (k > .01f) {                                       // назва всередині вибраної плитки, на затемненні знизу (як на Xbox)
+            NVGpaint gr = nvgLinearGradient(vg, tx, ty + h * .5f, tx, ty + h, nvgRGBA(0, 0, 0, 0), nvgRGBA(0, 0, 0, Uint8(210 * k)));
+            nvgBeginPath(vg); nvgRoundedRect(vg, tx, ty, w, h, rad); nvgFillPaint(vg, gr); nvgFill(vg);
+            const auto& g = t.g;
+            const bool sub = g.playMinutes > 0;
+            text(g.name, 20, Regular, tx + 14, ty + h - (sub ? 52 : 36), withA(INK, k), Left, int(w - 28));
+            if (sub) text(i18n::fmt("Награно %s", fmtPlay(g.playMinutes).c_str()), 13, Regular, tx + 14, ty + h - 26, withA(INK2, k), Left, int(w - 28));
+        }
+        hits.push_back({ { tx, ty, w, h }, HTile, i, 0 });
     };
-    for (int i = 0; i < n; i++) {
-        float slot = EDGE + i * STEP - vs;
-        if (i == gi || slot < -SMALL - 60 || slot > 1280 + 60) continue;
-        drawTile(i);
-    }
-    drawTile(gi);   // вибрана — поверх сусідів
+    for (int i = 0; i < n; i++) if (i != gi) drawTile(i);
+    drawTile(gi);                                             // вибрана — поверх сусідів
 
-    if (ringA > .01f) {
-        float breathe = .82f + .18f * (.5f + .5f * std::sin(time * 3.2f));
-        float rs = 282 * tiles[view[gi]].scale / BIG * pressScale("tile" + std::to_string(gi));   // рамка йде за розміром плитки
-        float rx = ringX - vs + (282 - rs) / 2, ry = BOTTOM + 5 - rs;
-        strokeRound(rx, ry, rs, rs, 20, 2.5f, withA(INK, ringA * breathe));
+    // рамка фокуса кольору акценту (від гри), їде на пружині
+    {
+        Rect r = tileRects[gi];
+        const float ps = pressScale("tile" + std::to_string(gi)), k = std::clamp(foc[gi], 0.f, 1.f);
+        float w = r.w * ps, tx = r.x + (r.w - w) / 2, ty = r.y + (r.h - r.h * ps);
+        const float rt[4] = { tx - 5, ty - 5, w + 10, r.h * ps + 10 };
+        if (!ringInit) { for (int q = 0; q < 4; q++) rowRing[q] = { rt[q], 0 }; ringInit = true; }
+        for (int q = 0; q < 4; q++) rowRing[q].step(rt[q], dt, 5.5f, .62f);
+        if (ringA > .01f) strokeRound(rowRing[0].x, rowRing[1].x, rowRing[2].x, rowRing[3].x, 15 + 4 * k, 3, withA(accent(), ringA));
     }
-
-    // назва і час під вибраною
     capA = 1;
-    const auto& g = tiles[view[gi]].g;
-    float cx = EDGE + gi * STEP - vs - 20, cy = BOTTOM + 18;
-    // під грою — лише скільки всього награно, без дати останнього запуску
-    std::string sub = g.playMinutes ? i18n::fmt("Награно %s", fmtPlay(g.playMinutes).c_str()) : std::string();
-    text(g.name, 22, Semi, cx, cy, withA(INK, capA), Left, 600);
-    text(sub, 14, Regular, cx, cy + 32, withA(INK2, capA), Left, 600);
 }
 
 void App::drawDock(float dt) {
-    // Док: кнопка у фокусі пружинисто збільшується, біла рамка їде між кнопками на пружині,
-    // натискання стискає з відскоком, підпис плавно з'являється знизу. Звуки — системні (Focus / Decide).
+    // Меню — значками вгорі по центру, між профілем і годинником (як на Xbox). Фокус: значок пружинисто росте,
+    // кругла рамка кольору акценту їде між значками, під значком з'являється підпис. Звуки — системні.
     const bool inDock = zone == ZDock;
-    auto cxOf = [](int i) { return 640 + (i - (DOCK_N - 1) / 2.f) * 92; };
+    auto cxOf = [](int i) { return 640 + (i - (DOCK_N - 1) / 2.f) * 60; };
     dockRingA = approach(dockRingA, inDock ? 1.f : 0.f, dt, 18);
     if (!dockRingInit) { dockRing = { cxOf(di), 0 }; dockRingInit = true; }
     dockRing.step(cxOf(di), dt, 5.5f, .6f);
     for (int i = 0; i < DOCK_N; i++) {
         const float cx = cxOf(i), cy = DOCK_Y;
         const bool f = inDock && di == i;
-        dockSp[i].step(f ? 1.12f : 1.f, dt, 5.f, .45f);                       // ріст із перельотом
+        dockSp[i].step(f ? 1.15f : 1.f, dt, 5.f, .45f);
         const float r = DOCK_R * dockSp[i].x * pressScale("dock" + std::to_string(i));
         dockFoc[i] = approach(dockFoc[i], f ? 1.f : 0.f, dt, 16);
-        fillCircle(cx, cy, r, rgb(0x000000));
-        strokeCircle(cx, cy, r, 1.5f, withA(LINE2, 1 - dockFoc[i]));          // у фокусі контур замінює біла рамка
-        icon(DOCK_ICON[i], cx, cy, 28 * r / DOCK_R, mix(INK2, INK, std::max(dockFoc[i], inDock ? 0.f : .6f)));
-        hits.push_back({ { cx - r, cy - r, 2 * r, 2 * r }, HDock, i, 0 });
+        if (dockFoc[i] > .01f) fillCircle(cx, cy, r, withA(INK, .1f * dockFoc[i]));
+        icon(DOCK_ICON[i], cx, cy, 22 * r / DOCK_R, mix(INK2, INK, dockFoc[i]));
+        hits.push_back({ { cx - 28, cy - 28, 56, 56 }, HDock, i, 0 });
     }
-    if (dockRingA > .01f) {                                                    // одна рамка, що їде за фокусом
-        const float r = DOCK_R * dockSp[di].x * pressScale("dock" + std::to_string(di)) + 5;
-        strokeCircle(dockRing.x, DOCK_Y, r, 2.5f, withA(INK, dockRingA));
+    if (dockRingA > .01f) {
+        const float r = DOCK_R * dockSp[di].x * pressScale("dock" + std::to_string(di)) + 4;
+        strokeCircle(dockRing.x, DOCK_Y, r, 2.5f, withA(accent(), dockRingA));
     }
     dockLabelA = approach(dockLabelA, inDock ? 1.f : 0.f, dt, 14);
-    if (dockLabelA > .01f) {
-        std::string name = T(DOCK[di].name);
-        textMid(name, 15, Medium, 640, DOCK_Y + DOCK_R + 30 + (1 - dockLabelA) * 8, withA(INK, dockLabelA), Center);
-    }
+    if (dockLabelA > .01f)
+        textMid(T(DOCK[di].name), 14, Medium, cxOf(di), DOCK_Y + DOCK_R + 22 + (1 - dockLabelA) * 6, withA(INK, dockLabelA), Center);
 }
 
 void App::drawHints() {
@@ -1195,9 +1214,9 @@ void App::drawToast(float dt) {
     toastLeft -= dt;
     toastA = approach(toastA, toastLeft > 0 ? 1.f : 0.f, dt, 16);
     if (toastA < .01f || toastMsg.empty()) return;
-    // угорі по центру, між профілем і значками стану; виїжджає згори
-    int tw = std::min(textWidth(toastMsg, 15, Regular), 520);
-    float h = 44, w = 22 + 8 + 12 + tw + 24, x = 640 - w / 2, y = 30 - (1 - toastA) * 18;
+    // праворуч угорі, під значками стану (як на Xbox); виїжджає збоку
+    int tw = std::min(textWidth(toastMsg, 15, Regular), 420);
+    float h = 44, w = 22 + 8 + 12 + tw + 24, x = 1280 - EDGE - w + (1 - toastA) * 24, y = 86;
     fillRound(x, y, w, h, h / 2, withA(rgb(0x000000), toastA));
     strokeRound(x, y, w, h, h / 2, 1, withA(LINE2, toastA));
     fillCircle(x + 26, y + h / 2, 4, withA(toastHasColor ? toastColor : INK2, toastA));
@@ -1385,9 +1404,10 @@ void App::drawQS(float dt) {
     float rt[5] = {}; bool hasRing = false;
     auto target = [&](float x, float y, float w, float h, float r) { rt[0] = x - 5; rt[1] = y - 5; rt[2] = w + 10; rt[3] = h + 10; rt[4] = r + 5; hasRing = true; };
 
-    fillRect(0, 0, 1280, 720, rgb(0x000000, Uint8(200 * open)));
+    // напівпрозора «акрилова» шторка, як Guide на Xbox: крізь неї злегка видно фон і меню
+    fillRect(0, 0, 1280, 720, rgb(0x000000, Uint8(120 * open)));
     hits.push_back({ { 0, 0, 1280, 720 }, HShade, 1, 0 });
-    fillRound(0, -40 + off, 1280, H + 40, 28, rgb(0x000000));
+    fillRound(0, -40 + off, 1280, H + 40, 28, rgb(0x0a0e12, 214));
     hits.push_back({ { 0, 0, 1280, H + off }, HQsPanel, 0, 0 });
 
     // ліворуч: великий годинник і дата, під ними сповіщення
@@ -1635,10 +1655,11 @@ void App::drawSettings(float dt) {
 
 void App::draw(float dt) {
     hits.clear();
+    updateAccent(dt);
     if (setA > .99f && (zone == ZSet || zone == ZModal)) {   // налаштування закривають усе — ряд не малюємо
         if (si == 0) {                                        // «Оболонка»: живий фон позаду, щоб бачити, що вибираєш
             bg::draw(time, ground(), accent(), INK, false);
-            if (bg::active()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f));
+            if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f));
         }
         drawSettings(dt);
         drawHints();
@@ -1655,8 +1676,8 @@ void App::draw(float dt) {
     }
     bool paused = !onScreen() || (pw.percent <= 15 && !pw.charger);
     bg::draw(time, ground(), accent(), INK, paused);
-    if (zone == ZLock) { if (bg::active()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f)); drawLock(); drawToast(dt); return; }
-    if (bg::active()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f));
+    if (zone == ZLock) { if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f)); drawLock(); drawToast(dt); return; }
+    if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f));
 
     drawTop();
     drawRow(dt);

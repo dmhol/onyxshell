@@ -1,4 +1,5 @@
 #include "gfx.hpp"
+#include <algorithm>
 #include <string>
 #include <vector>
 #include <thread>
@@ -201,17 +202,40 @@ Image imageRGBA(int w, int h, const uint8_t* rgba, bool nearest) {
 void updateImage(const Image& img, const uint8_t* rgba) { if (img.id) nvgUpdateImage(vg, img.id, rgba); }
 void freeImage(Image& img) { if (img.id) nvgDeleteImage(vg, img.id); img = {}; }
 
+// Колір картинки для акценту: середнє з вагою за насиченістю, потім підняти яскравість і насиченість,
+// щоб колір годився для рамки фокуса на чорному тлі.
+static uint32_t vividTone(const uint8_t* px, int w, int h) {
+    double r = 0, g = 0, b = 0, wsum = 0;
+    for (int y = 0; y < h; y += 4)
+        for (int x = 0; x < w; x += 4) {
+            const uint8_t* p = px + (size_t(y) * w + x) * 4;
+            int mx = std::max({ p[0], p[1], p[2] }), mn = std::min({ p[0], p[1], p[2] });
+            double sat = mx ? double(mx - mn) / mx : 0, wt = sat * sat * (mx / 255.0) + 1e-4;
+            r += p[0] * wt; g += p[1] * wt; b += p[2] * wt; wsum += wt;
+        }
+    if (wsum <= 0) return 0xece8e1;
+    r /= wsum; g /= wsum; b /= wsum;
+    double mx = std::max({ r, g, b }), mn = std::min({ r, g, b });
+    if (mx < 1) return 0xece8e1;
+    double sat = (mx - mn) / mx;
+    if (sat < .18) return 0xece8e1;                           // майже сіра картинка — нейтральний світлий
+    double s = std::max(sat, .55), v = 235;                   // насиченість не нижче 55 %, яскравість висока
+    auto ch = [&](double c) { double t = (c - mn) / (mx - mn + 1e-6); return int(v * (1 - s) + v * s * t); };
+    return uint32_t(ch(r)) << 16 | uint32_t(ch(g)) << 8 | uint32_t(ch(b));
+}
+
 static Image fromSurface(SDL_Surface* src, bool nearest) {
     if (!src) return {};
     SDL_Surface* s = SDL_ConvertSurfaceFormat(src, SDL_PIXELFORMAT_RGBA32, 0);
     SDL_FreeSurface(src);
     if (!s) return {};
     Image img;
-    if (s->pitch == s->w * 4) img = imageRGBA(s->w, s->h, (const uint8_t*)s->pixels, nearest);
+    if (s->pitch == s->w * 4) { img = imageRGBA(s->w, s->h, (const uint8_t*)s->pixels, nearest); img.tone = vividTone((const uint8_t*)s->pixels, s->w, s->h); }
     else {
         std::string buf(size_t(s->w) * s->h * 4, '\0');
         for (int y = 0; y < s->h; y++) memcpy(&buf[size_t(y) * s->w * 4], (Uint8*)s->pixels + y * s->pitch, size_t(s->w) * 4);
         img = imageRGBA(s->w, s->h, (const uint8_t*)buf.data(), nearest);
+        img.tone = vividTone((const uint8_t*)buf.data(), s->w, s->h);
     }
     SDL_FreeSurface(s);
     return img;

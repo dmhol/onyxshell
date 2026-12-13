@@ -52,7 +52,7 @@ namespace gfx {
     void scissor(float x, float y, float w, float h);
     void resetScissor();
 
-    struct Image { int id = 0, w = 0, h = 0; explicit operator bool() const { return id != 0; } };
+    struct Image { int id = 0, w = 0, h = 0; uint32_t tone = 0; explicit operator bool() const { return id != 0; } };   // tone — яскравий колір картинки (для акценту від гри)
     Image imageFromMemory(const void* data, size_t size, bool nearest = false);
     Image imageFromFile(const char* path, bool nearest = false);
     Image imageRGBA(int w, int h, const uint8_t* rgba, bool nearest);

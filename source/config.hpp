@@ -7,8 +7,8 @@
 
 // Налаштування оболонки: sdmc:/config/onyxshell/config.ini, формат key=value.
 struct Config {
-    int accent = 0;
-    std::string background = "oled";
+    int accent = 5;        // 5 — від гри (як на Xbox)
+    std::string background = "topo";
     int dim = 50;          // затемнення фону, %
     int sort = 0;          // 0 — нещодавні, 1 — за назвою, 2 — час у грі
     bool haptics = true;
