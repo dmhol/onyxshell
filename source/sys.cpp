@@ -652,13 +652,16 @@ bool homeButtonInit() {
 }
 
 bool homeButtonPressed() {
-    if (!homeOk || R_FAILED(eventWait(&homeEv, 0))) return false;
-    HidHomeButtonState st[1];
-    bool down = hidGetHomeButtonStates(st, 1) > 0 && st[0].buttons != 0;
-    bool press = down && !homeWasDown;                     // реагуємо на натискання, не на відпускання
-    homeWasDown = down;
-    if (press) log("home button pressed");
-    return press;
+    if (!homeOk) return false;
+    // діагностика: стан кнопки з пам'яті hid — пишемо в журнал кожну зміну, навіть без події
+    HidHomeButtonState st[1] = {};
+    size_t n = hidGetHomeButtonStates(st, 1);
+    bool down = n > 0 && st[0].buttons != 0;
+    if (down != homeWasDown) { log("home state: n=%u buttons=0x%lX", unsigned(n), (unsigned long)st[0].buttons); homeWasDown = down; if (down) return true; }
+    if (R_FAILED(eventWait(&homeEv, 0))) return false;
+    // подія прийшла: вважаємо натисканням, навіть якщо стан не читається (пауза від повтору — у викликача)
+    log("home event: n=%u buttons=0x%lX", unsigned(n), (unsigned long)st[0].buttons);
+    return true;
 }
 
 void menuToForeground() { Result rc = appletRequestToGetForeground(); log("menu to foreground: 0x%X", rc); }

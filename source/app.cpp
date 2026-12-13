@@ -39,6 +39,8 @@ struct Spring {
     }
 };
 
+float nowSec() { return float(armTicksToNs(armGetSystemTick()) / 1000000ULL) / 1000.f; }   // реальний час, с
+
 float approach(float cur, float target, float dt, float speed = 14.f) {
     return cur + (target - cur) * (1.f - std::exp(-dt * speed));
 }
@@ -222,7 +224,7 @@ private:
     float setA = 0, setScroll = 0, setRing = 0;
     std::vector<float> setKnob;
     // сумісність з утилітами на SD
-    bool bootMarked = false;
+    bool bootMarked = false; u64 bootTick = armGetSystemTick();
     bool gameShown = false;
     // Сон: перед ним малювання повністю зупиняється — інакше програма може застрягти на виводі кадру,
     // коли система вимикає екран, і консоль не прокинеться. Знову малюємо після «прокинулись» (26) або першого вводу.
@@ -232,7 +234,7 @@ private:
         asleep = true; sys::log("sleep requested"); sys::sleepNow();
 #endif
     }    // гра вже побувала на екрані: до того — «Запуск…», після — «Призупинено»
-    float homeAt = -10;        // час останньої дії HOME: повідомлення системи й подія hid можуть прийти обидва   // HOME-меню: запобіжник від циклу падінь уже скинуто
+    float homeAt = -10, homeHidAt = -10;        // час останньої дії HOME: повідомлення системи й подія hid можуть прийти обидва   // HOME-меню: запобіжник від циклу падінь уже скинуто
     u64 ovlCombo = 0; sys::HblKey hbl; u64 memMB = 0, memPeakMB = 0, memResMB = 0;
     bool keyHeld(u64 k) { return k && (padGetButtons(&pad) & k); }
     void openSettings();
@@ -1571,8 +1573,8 @@ void App::onMessage(u32 msg) {
     bool front = appletGetFocusState() == AppletFocusState_InFocus;
     switch (msg) {
     case 20:   // коротке натискання HOME
-        if (time - homeAt < .4f) break;                     // уже оброблено іншим каналом
-        homeAt = time;
+        if (nowSec() - homeAt < .4f) break;                 // уже оброблено іншим каналом (реальний час: поки йде гра, time стоїть)
+        homeAt = nowSec();
         if (zone == ZLock) { lockPress(1ULL << 62); break; }
         if (!front) {                                        // гра на екрані -> у меню, гра призупиняється
             sys::menuToForeground();
@@ -1682,10 +1684,15 @@ int App::run() {
 #endif
     for (;;) {
 #ifdef NXS_QLAUNCH
+        if (!bootMarked && armTicksToNs(armGetSystemTick() - bootTick) > 5000000000ULL) {   // 5 с реального часу — старт вдався
+            if (FILE* f = fopen("sdmc:/config/onyxshell/boot_guard", "w")) { fputs("0", f); fclose(f); }
+            bootMarked = true;
+            sys::log("boot ok");
+        }
         u32 msg;
         while (R_SUCCEEDED(appletGetMessage(&msg))) { sys::log("message %u", msg); onMessage(msg); appletProcessMessage(msg); }
         for (int gm; (gm = sys::popGeneralChannel()) >= 0;) if (gm == 2) onMessage(20);   // RequestHomeMenu
-        if (sys::homeButtonPressed()) onMessage(20);
+        if (sys::homeButtonPressed() && nowSec() - homeHidAt > .5f) { homeHidAt = nowSec(); sys::log("HOME (hid)"); onMessage(20); }
         if (sys::game::active() && appletGetFocusState() != AppletFocusState_InFocus) gameShown = true;
         u64 gid = sys::game::id();
         int reason = sys::game::poll();
@@ -1712,13 +1719,6 @@ int App::run() {
         }
 #else
         if (!running || !appletMainLoop()) break;
-#endif
-#ifdef NXS_QLAUNCH
-        if (!bootMarked && time > 5.f) {                              // меню живе 5 с — старт вдався, скидаємо запобіжник
-            if (FILE* f = fopen("sdmc:/config/onyxshell/boot_guard", "w")) { fputs("0", f); fclose(f); }
-            bootMarked = true;
-            sys::log("boot ok");
-        }
 #endif
         u64 now = armGetSystemTick();
         float dt = std::min(0.1f, float(armTicksToNs(now - prev)) / 1e9f);
