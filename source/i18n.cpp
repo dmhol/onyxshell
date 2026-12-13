@@ -83,8 +83,8 @@ static const char* const EN[][2] = {
       "onyxshell isn't installed as the HOME menu yet (no atmosphere/contents/0100000000001000/exefs.nsp)." },
     // налаштування: оболонка
     { "Оболонка", "Shell" }, { "Мова оболонки", "Shell language" },
-    { "Свої фони — картинки й відео в sd:/config/onyxshell/backgrounds. Панель керування: кнопка −, утримання HOME або свайп униз від верхнього краю екрана.",
-      "Custom backgrounds are images and videos in sd:/config/onyxshell/backgrounds. Control center: the − button, holding HOME, or a swipe down from the top edge of the screen." },
+    { "Свої фони — картинки (PNG, JPG) і анімовані WebP у sd:/config/onyxshell/backgrounds. Панель керування: кнопка −, утримання HOME або свайп униз від верхнього краю екрана.",
+      "Custom backgrounds are images (PNG, JPG) and animated WebP in sd:/config/onyxshell/backgrounds. Control center: the − button, holding HOME, or a swipe down from the top edge of the screen." },
     { "Колір акценту", "Accent color" }, { "Фон", "Background" }, { "Затемнення фону", "Background dimming" },
     { "Вібрація при навігації", "Vibration on navigation" }, { "Звуки інтерфейсу", "Interface sounds" },
     // налаштування: інтернет

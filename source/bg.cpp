@@ -7,12 +7,9 @@
 #include <cstring>
 #include <dirent.h>
 #include <algorithm>
-extern "C" {
-#include <libavformat/avformat.h>
-#include <libavcodec/avcodec.h>
-#include <libswscale/swscale.h>
-#include <libavutil/imgutils.h>
-}
+#include <cstdio>
+#include <webp/decode.h>
+#include <webp/demux.h>
 
 namespace bg {
 
@@ -41,8 +38,8 @@ std::vector<Option> scan() {
         while (dirent* e = readdir(d)) {
             std::string n = e->d_name;
             if (n.empty() || n[0] == '.') continue;
-            Kind k = hasExt(n, { ".png", ".jpg", ".jpeg", ".webp", ".bmp" }) ? Image
-                   : hasExt(n, { ".gif", ".mp4", ".webm", ".mkv", ".mov", ".m4v" }) ? Video : Solid;
+            Kind k = hasExt(n, { ".png", ".jpg", ".jpeg", ".bmp" }) ? Image
+                   : hasExt(n, { ".webp" }) ? Video : Solid;          // .webp — анімований (або звичайний) WebP
             if (k == Solid) continue;
             files.push_back({ "file:" + n, n, k, 0x000000, std::string(kDir) + "/" + n });
         }
@@ -53,7 +50,7 @@ std::vector<Option> scan() {
     return v;
 }
 
-// ---------------- відео / GIF через ffmpeg ----------------
+// ---------------- анімований WebP ----------------
 namespace video {
     static std::thread th;
     static std::atomic<bool> stop{ false }, paused{ false };
@@ -63,70 +60,52 @@ namespace video {
     static bool fresh = false, pixel = false;
     static gfx::Image img;
 
+    // Анімований WebP: кадри декодуються по одному (WebPAnimDecoder), як раніше відео. Займає менше 1 МБ коду
+    // замість ~35 МБ FFmpeg — ця пам'ять дістається Альбому та іншим системним вікнам.
     static void run(std::string path) {
         using clock = std::chrono::steady_clock;
-        while (!stop) {                                   // зовнішній цикл = петля відео (відкриваємо файл заново)
-            AVFormatContext* fmt = nullptr;
-            if (avformat_open_input(&fmt, path.c_str(), nullptr, nullptr) < 0) return;
-            if (avformat_find_stream_info(fmt, nullptr) < 0) { avformat_close_input(&fmt); return; }
-            const AVCodec* dec = nullptr;
-            int si = av_find_best_stream(fmt, AVMEDIA_TYPE_VIDEO, -1, -1, &dec, 0);
-            if (si < 0 || !dec) { avformat_close_input(&fmt); return; }
-            AVCodecContext* cc = avcodec_alloc_context3(dec);
-            avcodec_parameters_to_context(cc, fmt->streams[si]->codecpar);
-            cc->thread_count = 3;
-            if (avcodec_open2(cc, dec, nullptr) < 0) { avcodec_free_context(&cc); avformat_close_input(&fmt); return; }
-
-            // не більше 1280×720; маленьке (піксель-арт) лишаємо як є і масштабуємо «по пікселях» уже на екрані
-            int ow = cc->width, oh = cc->height;
-            if (ow > 1280 || oh > 720) { float s = std::min(1280.f / ow, 720.f / oh); ow = int(ow * s); oh = int(oh * s); }
-            ow = std::max(2, ow); oh = std::max(2, oh);
-            if (ow <= 0 || oh <= 0) { avcodec_free_context(&cc); avformat_close_input(&fmt); return; }
-            bool isPixel = cc->width <= 640;
-
-            SwsContext* sws = nullptr;
-            AVPixelFormat swsFmt = AV_PIX_FMT_NONE;
-            AVPacket* pkt = av_packet_alloc();
-            AVFrame* fr = av_frame_alloc();
-            AVFrame* out = av_frame_alloc();
-            out->format = AV_PIX_FMT_RGBA; out->width = ow; out->height = oh;
-            av_frame_get_buffer(out, 32);
-            double tb = av_q2d(fmt->streams[si]->time_base), first = -1;
-            auto start = clock::now();
-
-            while (!stop && av_read_frame(fmt, pkt) >= 0) {
-                if (pkt->stream_index == si && avcodec_send_packet(cc, pkt) >= 0) {
-                    while (!stop && avcodec_receive_frame(cc, fr) >= 0) {
-                        if (!sws || swsFmt != AVPixelFormat(fr->format)) {
-                            sws_freeContext(sws);
-                            swsFmt = AVPixelFormat(fr->format);
-                            sws = sws_getContext(fr->width, fr->height, swsFmt, ow, oh, AV_PIX_FMT_RGBA,
-                                                 isPixel ? SWS_POINT : SWS_BILINEAR, nullptr, nullptr, nullptr);
-                        }
-                        if (!sws) continue;
-                        sws_scale(sws, fr->data, fr->linesize, 0, fr->height, out->data, out->linesize);
-
-                        double pts = fr->best_effort_timestamp == AV_NOPTS_VALUE ? 0 : fr->best_effort_timestamp * tb;
-                        if (first < 0) first = pts;
-                        auto due = start + std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(pts - first));
-                        while (!stop && (paused || clock::now() < due)) {
-                            if (paused) { auto p0 = clock::now(); std::this_thread::sleep_for(std::chrono::milliseconds(50)); start += clock::now() - p0; due += clock::now() - p0; }
-                            else std::this_thread::sleep_for(std::min<clock::duration>(due - clock::now(), std::chrono::milliseconds(20)));
-                        }
-                        std::lock_guard<std::mutex> lk(mx);
-                        w = ow; h = oh; pixel = isPixel;
-                        rgba.resize(size_t(ow) * oh * 4);
-                        for (int y = 0; y < oh; y++) memcpy(&rgba[size_t(y) * ow * 4], out->data[0] + size_t(y) * out->linesize[0], size_t(ow) * 4);
-                        fresh = true;
-                    }
-                }
-                av_packet_unref(pkt);
-            }
-            sws_freeContext(sws);
-            av_frame_free(&out); av_frame_free(&fr); av_packet_free(&pkt);
-            avcodec_free_context(&cc);
-            avformat_close_input(&fmt);
+        std::vector<uint8_t> file;
+        if (FILE* f = fopen(path.c_str(), "rb")) {
+            fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+            if (n > 0 && n < (96l << 20)) { file.resize(size_t(n)); if (fread(file.data(), 1, file.size(), f) != file.size()) file.clear(); }
+            fclose(f);
         }
+        if (file.empty()) return;
+        WebPData data{ file.data(), file.size() };
+        WebPAnimDecoderOptions opt;
+        if (!WebPAnimDecoderOptionsInit(&opt)) return;
+        opt.color_mode = MODE_RGBA;
+        opt.use_threads = 1;
+        WebPAnimDecoder* dec = WebPAnimDecoderNew(&data, &opt);
+        if (!dec) return;
+        WebPAnimInfo info;
+        WebPAnimDecoderGetInfo(dec, &info);
+        const int cw = int(info.canvas_width), ch = int(info.canvas_height);
+        const bool isPixel = cw <= 640;                       // маленьке (піксель-арт) — масштабуємо «по пікселях»
+        while (!stop) {                                       // петля анімації
+            auto start = clock::now();
+            int frames = 0;
+            while (!stop && WebPAnimDecoderHasMoreFrames(dec)) {
+                uint8_t* buf = nullptr; int ts = 0;
+                if (!WebPAnimDecoderGetNext(dec, &buf, &ts)) break;
+                frames++;
+                auto due = start + std::chrono::milliseconds(ts);
+                while (!stop && (paused || clock::now() < due)) {
+                    if (paused) { auto p0 = clock::now(); std::this_thread::sleep_for(std::chrono::milliseconds(50)); start += clock::now() - p0; due += clock::now() - p0; }
+                    else std::this_thread::sleep_for(std::min<clock::duration>(due - clock::now(), std::chrono::milliseconds(20)));
+                }
+                std::lock_guard<std::mutex> lk(mx);
+                w = cw; h = ch; pixel = isPixel;
+                rgba.assign(buf, buf + size_t(cw) * ch * 4);
+                fresh = true;
+            }
+            if (frames <= 1) {                                // звичайна (не анімована) картинка — декодувати раз і чекати
+                while (!stop) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                break;
+            }
+            WebPAnimDecoderReset(dec);
+        }
+        WebPAnimDecoderDelete(dec);
     }
 
     static void close() {

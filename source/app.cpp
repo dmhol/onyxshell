@@ -576,7 +576,7 @@ void App::buildSettings() {
 
     // Оболонка: вигляд і відгук onyxshell (фон видно позаду, поки цей розділ відкритий)
     {
-        SetSection s{ T("Оболонка"), T("Свої фони — картинки й відео в sd:/config/onyxshell/backgrounds. Панель керування: кнопка −, утримання HOME або свайп униз від верхнього краю екрана."), {} };
+        SetSection s{ T("Оболонка"), T("Свої фони — картинки (PNG, JPG) і анімовані WebP у sd:/config/onyxshell/backgrounds. Панель керування: кнопка −, утримання HOME або свайп униз від верхнього краю екрана."), {} };
         s.items.push_back(choice(T("Мова оболонки"), i18n::name(cfg.lang), [this](int d) {
             cfg.lang = (cfg.lang + d + i18n::Count) % i18n::Count; i18n::set(cfg.lang); markDirty(); }));
         s.items.push_back(choice(T("Колір акценту"), T(ACCENT_NAMES[std::clamp(cfg.accent, 0, 4)]), [this](int d) { cfg.accent = (cfg.accent + d + 5) % 5; markDirty(); }));
