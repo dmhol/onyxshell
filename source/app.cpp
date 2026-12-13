@@ -68,8 +68,8 @@ struct Tile { sys::Game g; Image icon; bool tried = false; float scale = 1.f; Sp
 struct Opt { std::string label, hint; bool danger = false; std::function<void()> fn; };
 struct Modal { std::string title, sub; std::vector<Opt> opts; Image icon{}; };   // icon — у меню гри
 struct Notif { std::string msg; Color c; bool hasColor; std::string time; };
-enum Zone { ZRow, ZDock, ZTop, ZModal, ZQS, ZLock, ZSet };
-enum HitKind { HTile, HDock, HAvatar, HOpt, HShade, HQsItem, HQsPanel, HCloseGame, HSetSec, HSetItem, HTopIcon };
+enum Zone { ZRow, ZDock, ZTop, ZModal, ZQS, ZLock, ZSet, ZLib };
+enum HitKind { HTile, HDock, HAvatar, HOpt, HShade, HQsItem, HQsPanel, HCloseGame, HSetSec, HSetItem, HTopIcon, HLib };
 
 // Налаштування: розділи ліворуч, пункти праворуч.
 enum SetKind { SToggle, SChoice, SAction, SInfo };
@@ -89,13 +89,13 @@ enum CcRow { RHeader, RTiles, RBright, RVol, RClear, RGame };
 struct DockItem { const char* name; const char* icon; };
 // Швидкі налаштування в доку немає: вони відкриваються кнопкою −, утриманням HOME або свайпом від правого краю.
 // Homebrew у доку немає: hbmenu відкривається, як і в стандартному меню, через Альбом з утриманою R
-constexpr int DOCK_N = 5;
+constexpr int DOCK_N = 6;
 const DockItem DOCK[DOCK_N] = {
-    { "Альбом", "album" }, { "Пошук", "search" }, { "Контролери", "controller" },
+    { "Бібліотека", "library" }, { "Альбом", "album" }, { "Пошук", "search" }, { "Контролери", "controller" },
     { "Налаштування", "settings" }, { "Живлення", "power" } };
 // індекси іконок у icons[]: 0 альбом, 1 пошук, 2 контролер, 3 повзунки, 4 homebrew, 5 живлення, 6 дзвіночок, 7 шестірня
-constexpr int ICON_BELL = 6, ICON_GEAR = 7, DOCK_ALBUM = 0;
-const int DOCK_ICON[DOCK_N] = { 0, 1, 2, ICON_GEAR, 5 };
+constexpr int ICON_BELL = 6, ICON_GEAR = 7, ICON_LIBRARY = 8, DOCK_ALBUM = 1;
+const int DOCK_ICON[DOCK_N] = { ICON_LIBRARY, 0, 1, 2, ICON_GEAR, 5 };
 
 class App {
 public:
@@ -166,13 +166,13 @@ private:
     std::string infoFw, infoAms; float infoTemp = 0; s64 sdFree = 0, sdTotal = 0, nandFree = 0, nandTotal = 0;
 
     // ресурси
-    Image icons[8];
+    Image icons[9];
 
     // ввід
     PadState pad;
     u64 heldDir = 0; float repeatT = 0;
     bool touching = false; float tx0 = 0, ty0 = 0, tx = 0, ty = 0;
-    enum Drag { DNone, DRow, DCc, DTopEdge, DSlider } drag = DNone;
+    enum Drag { DNone, DRow, DCc, DTopEdge, DSlider, DLib } drag = DNone;
     float dragOff = 0; bool dragMoved = false;
     bool freeRow = false; float freeTarget = 0;   // ряд прокручено пальцем незалежно від вибору
     float velX = 0, lastTx = 0, flingT = 0;   // швидкість пальця для «вжуху» і час плавного гальмування
@@ -267,6 +267,11 @@ private:
     u64 ovlCombo = 0; sys::HblKey hbl; u64 memMB = 0, memPeakMB = 0, memResMB = 0;
     bool keyHeld(u64 k) { return k && (padGetButtons(&pad) & k); }
     void openSettings();
+    // бібліотека: сітка всіх ігор, як у SteamOS
+    int li = 0; float libA = 0, libScroll = 0, libDragStart = 0; Spring libRing[4]; bool libRingInit = false;
+    void openLibrary() { if (view.empty()) return; li = std::clamp(gi, 0, int(view.size()) - 1); libRingInit = false; zone = ZLib; snd::play(snd::DialogOpen); }
+    void closeLibrary() { gi = li; freeRow = false; zone = ZRow; }
+    void drawLibrary(float dt);
     void openSettingsAt(int section) { openSettings(); si = section; sj = 0; buildSettings(); }
     void buildSettings();
     void settingsChange(int dir);
@@ -295,15 +300,15 @@ private:
 
 // ======================================================================
 void App::loadResources() {
-    const char* names[8] = { "album", "search", "controller", "sliders", "homebrew", "power", "bell", "settings" };
-    for (int i = 0; i < 8; i++) {
+    const char* names[9] = { "album", "search", "controller", "sliders", "homebrew", "power", "bell", "settings", "library" };
+    for (int i = 0; i < 9; i++) {
         std::string p = std::string(NXS_RES "icons/") + names[i] + ".png";
         icons[i] = imageFromFile(p.c_str());
     }
 }
 
 void App::icon(int i, float cx, float cy, float size, Color c) {
-    if (i < 0 || i >= 8 || !icons[i]) return;
+    if (i < 0 || i >= 9 || !icons[i]) return;
     imageTint(icons[i], cx - size / 2, cy - size / 2, size, size, c);
 }
 
@@ -538,7 +543,8 @@ void App::search() {
 
 void App::dockAction(int i) {
     switch (i) {
-    case 0:
+    case 0: openLibrary(); break;
+    case 1:
         // з override_key «!R» Альбом без утриманої кнопки відкриває hbmenu, а не знімки
         if (!hbl.needHeld && hbl.key && !keyHeld(hbl.key)) {
             openModal({ T("Альбом"), i18n::fmt("Так налаштовано в Atmosphère: без утриманої %s Альбом відкриває hbmenu. Утримуй %s і відкрий Альбом ще раз.", sys::keyName(hbl.key).c_str(), sys::keyName(hbl.key).c_str()), {
@@ -547,10 +553,10 @@ void App::dockAction(int i) {
             break;
         }
         sys::showAlbum(); break;
-    case 1: search(); break;
-    case 2: sys::showControllers(); break;
-    case 3: openSettings(); break;
-    case 4: openPower(); break;
+    case 2: search(); break;
+    case 3: sys::showControllers(); break;
+    case 4: openSettings(); break;
+    case 5: openPower(); break;
     }
 }
 
@@ -811,6 +817,20 @@ void App::press(u64 k) {
         return;
     }
     if (k & HidNpadButton_Minus) { openQS(); return; }
+    if (zone == ZLib) {
+        constexpr int C = 6;
+        const int last = n - 1;
+        int prev = li;
+        if (k & HidNpadButton_AnyLeft) li = std::max(0, li - 1);
+        if (k & HidNpadButton_AnyRight) li = std::min(last, li + 1);
+        if (k & HidNpadButton_AnyUp) li = li - C >= 0 ? li - C : li;
+        if (k & HidNpadButton_AnyDown) li = std::min(last, li + C);
+        if ((k & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight | HidNpadButton_AnyUp | HidNpadButton_AnyDown)) && li == prev) snd::play(snd::Limit);
+        if ((k & HidNpadButton_A) && n) { pressFx("lib" + std::to_string(li)); int g = li; later([this, g] { gi = g; launch(g); }, .16f); }
+        if ((k & HidNpadButton_Plus) && n) openOptions(li);
+        if (k & (HidNpadButton_B | HidNpadButton_Y)) { snd::play(snd::Back); closeLibrary(); }
+        return;
+    }
     if (zone == ZTop) {
         if (k & (HidNpadButton_AnyDown | HidNpadButton_B)) zone = ZRow;
         if (k & HidNpadButton_AnyRight) { zone = ZDock; di = 0; }
@@ -824,6 +844,7 @@ void App::press(u64 k) {
         if ((k & HidNpadButton_A) && n) { pressFx("tile" + std::to_string(gi)); int g = gi; later([this, g] { launch(g); }, .16f); }
         if ((k & HidNpadButton_Plus) && n) openOptions(gi);
         if (k & HidNpadButton_X) quickClose();
+        if (k & HidNpadButton_Y) openLibrary();                // Y — бібліотека (сітка всіх ігор)
         if ((k & HidNpadButton_B) && !query.empty()) { snd::play(snd::Back); query.clear(); rebuildView(); }
     } else if (zone == ZDock) {
         if ((k & HidNpadButton_AnyLeft) && di == 0) zone = ZTop;   // ліворуч від меню — профіль
@@ -874,7 +895,8 @@ void App::input(float dt) {
                     if (h.kind == HQsItem && (h.idx == RBright || h.idx == RVol) && tx >= h.r.x && tx <= h.r.x + h.r.w && ty >= h.r.y && ty <= h.r.y + h.r.h) {
                         drag = DSlider; ccDragRow = h.idx; ccSlideX = h.r.x; ccSlideW = h.r.w;
                     }
-            } else if ((zone == ZRow || zone == ZDock || zone == ZTop) && ty < 24) drag = DTopEdge;
+            } else if (zone == ZLib && ty > 96) { drag = DLib; libDragStart = libScroll; }
+            else if ((zone == ZRow || zone == ZDock || zone == ZTop) && ty < 24) drag = DTopEdge;
             else if (zone != ZModal && zone != ZSet && ty > BOTTOM - BIGS - 40 && ty < BOTTOM + 20 && !view.empty()) drag = DRow;
         }
         if (std::fabs(tx - tx0) > 12 || std::fabs(ty - ty0) > 12) dragMoved = true;
@@ -882,6 +904,7 @@ void App::input(float dt) {
         // згладжена швидкість пальця, пікселі за секунду
         if (dt > 0) velX = velX * .6f + ((tx - lastTx) / dt) * .4f;
         lastTx = tx;
+        if (drag == DLib && dragMoved) libScroll = std::max(0.f, libDragStart - (ty - ty0));
         if (drag == DTopEdge && ty - ty0 > 50) { drag = DNone; dragMoved = true; snd::play(snd::DialogOpen); openQS(); }
         if (drag == DCc && ty0 - ty > 60) { drag = DNone; dragMoved = true; snd::play(snd::Back); closeQS(); }
         if (drag == DSlider) { dragMoved = true; ccSlide(ccDragRow, (tx - ccSlideX - 24) / std::max(1.f, ccSlideW - 48)); }
@@ -940,6 +963,11 @@ void App::handleTap(float x, float y) {
                 else sys::showControllers();
             });
             return;
+        }
+        case HLib: {
+            if (zone != ZLib) return;
+            if (li != h.idx) { li = h.idx; return; }                  // перше торкання вибирає, друге — запускає
+            pressFx("lib" + std::to_string(li)); int g = li; later([this, g] { gi = g; launch(g); }, .16f); return;
         }
         case HSetSec:
             if (h.idx != si) { si = h.idx; sj = 0; setScroll = 0; buildSettings(); }
@@ -1172,6 +1200,7 @@ void App::drawHints() {
     switch (zone) {
     case ZRow:
         if (!query.empty()) h.push_back({ "B", T("Скинути пошук") });
+        h.push_back({ "Y", T("Бібліотека") });
         h.push_back({ "−", T("Панель керування") });
         h.push_back({ "+", T("Опції") });
 #ifdef NXS_QLAUNCH
@@ -1198,6 +1227,7 @@ void App::drawHints() {
             else if (kd != SInfo) h.push_back({ "A", kd == SToggle ? T("Змінити") : "OK" });
         }
         break;
+    case ZLib: h = { { "B", T("Назад") }, { "+", T("Опції") }, { "A", isActive(li) ? T("Продовжити") : T("Запустити") } }; break;
     case ZLock: break;
     }
     const float cy = 720 - 30, gy = cy - 13;
@@ -1586,6 +1616,55 @@ void App::drawQS(float dt) {
     }
 }
 
+// Бібліотека (як у SteamOS): сітка всіх ігор по 6 у ряд, одна рамка фокуса їде на пружині, сітка прокручується.
+void App::drawLibrary(float dt) {
+    libA = approach(libA, zone == ZLib || (zone == ZModal && beforeModal == ZLib) ? 1.f : 0.f, dt, 16);
+    if (libA < .01f) return;
+    const int n = int(view.size());
+    constexpr int C = 6;
+    const float S = 168, G = 24, X0 = (1280 - (C * S + (C - 1) * G)) / 2, Y0 = 120, ROWH = S + G;
+    fillRect(0, 0, 1280, 720, rgb(0x0b0e12, Uint8(238 * libA)));
+    hits.push_back({ { 0, 96, 1280, 600 }, HQsPanel, 0, 0 });
+    if (n == 0) return;
+    li = std::clamp(li, 0, n - 1);
+    const int rows = (n + C - 1) / C, fr = li / C;
+    const float viewTop = Y0, viewBot = 720 - 96;
+    const float maxScroll = std::max(0.f, Y0 + rows * ROWH - G - viewBot);
+    if (drag != DLib) {                                           // кнопками — тримати фокус у видимій зоні
+        float top = Y0 + fr * ROWH - libScroll, want = libScroll;
+        if (top < viewTop) want -= viewTop - top;
+        if (top + S > viewBot) want += top + S - viewBot;
+        libScroll = approach(libScroll, std::clamp(want, 0.f, maxScroll), dt, 14);
+    }
+    libScroll = std::clamp(libScroll, 0.f, maxScroll);
+    const float off = (1 - libA) * 24;
+    scissor(0, 96, 1280, 720 - 96 - 70);
+    int budget = 4;
+    for (int i = 0; i < n; i++) {
+        float x = X0 + (i % C) * (S + G), y = Y0 + (i / C) * ROWH - libScroll + off;
+        if (y + S < 80 || y > 720) continue;
+        Tile& t = tiles[view[i]];
+        if (!t.icon && !t.tried && budget > 0 && !t.g.iconJpg.empty()) { t.icon = imageFromMemory(t.g.iconJpg.data(), t.g.iconJpg.size()); t.tried = true; budget--; }
+        const float ps = pressScale("lib" + std::to_string(i)), w = S * ps, tx = x + (S - w) / 2, ty = y + (S - w) / 2;
+        if (t.icon) image(t.icon, tx, ty, w, w, 10, libA);
+        else { fillRound(tx, ty, w, w, 10, withA(t.tint, libA)); textCentered(firstLetter(t.g.name), 52, Semi, tx + w / 2, ty + w / 2, withA(INK, libA)); }
+        hits.push_back({ { tx, ty, w, w }, HLib, i, 0 });
+    }
+    {   // рамка фокуса кольору акценту
+        const float x = X0 + (li % C) * (S + G), y = Y0 + fr * ROWH - libScroll + off;
+        const float rt[4] = { x - 6, y - 6, S + 12, S + 12 };
+        if (!libRingInit) { for (int q = 0; q < 4; q++) libRing[q] = { rt[q], 0 }; libRingInit = true; }
+        for (int q = 0; q < 4; q++) libRing[q].step(rt[q], dt, 5.5f, .62f);
+        if (zone == ZLib) strokeRound(libRing[0].x, libRing[1].x, libRing[2].x, libRing[3].x, 15, 3, withA(accent(), libA));
+    }
+    resetScissor();
+    // назва й час гри у фокусі — унизу ліворуч, над підказками
+    const auto& g = tiles[view[li]].g;
+    textMid(g.name, 20, Medium, EDGE, 720 - 62, withA(INK, libA), Left, 560);
+    if (g.playMinutes) textMid(i18n::fmt("Награно %s", fmtPlay(g.playMinutes).c_str()), 14, Regular, EDGE, 720 - 36, withA(INK2, libA), Left, 560);
+    text(i18n::fmt("Бібліотека · %d", n), 15, Medium, X0, 100 + off - 6, withA(INK2, libA));
+}
+
 // Екран налаштувань: чорне тло (OLED), розділи ліворуч, пункти праворуч; сірих заливок під текстом немає.
 void App::drawSettings(float dt) {
     setA = approach(setA, zone == ZSet || (zone == ZModal && beforeModal == ZSet) ? 1.f : 0.f, dt, 18);
@@ -1705,8 +1784,9 @@ void App::draw(float dt) {
     if (zone == ZLock) { if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f)); drawLock(); drawToast(dt); return; }
     if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f));
 
-    drawTop();
     drawRow(dt);
+    drawLibrary(dt);
+    drawTop();
     drawDock(dt);
     drawHints();
     if (qsA < .3f) drawToast(dt);                // під шторкою сповіщення не просвічує
