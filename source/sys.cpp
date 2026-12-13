@@ -530,9 +530,11 @@ void showAlbum() {
     LibAppletArgs args;
     libappletArgsCreate(&args, 0x10000);
     libappletArgsSetPlayStartupSound(&args, true);
-    u8 mode = AlbumLaArg_ShowAllAlbumFilesForHomeMenu;
+    // Режим «для HOME-меню» (2) на цій прошивці падає на старті (2168-0002, звернення за нульовою адресою):
+    // Альбом чекає від стандартного меню щось, чого ми не даємо. Звичайний режим «усі знімки» (1) — як у програм.
+    u8 mode = AlbumLaArg_ShowAllAlbumFiles;
     Result rc = libappletLaunch(AppletId_LibraryAppletPhotoViewer, &args, &mode, sizeof mode, nullptr, 0, nullptr);
-    log("album (photo viewer, home menu): 0x%X", rc);   // 0x5D59 — закрито примусово (наприклад, по HOME); повторно не відкриваємо
+    log("album (photo viewer, all files): 0x%X", rc);   // 0x5D59 — закрито примусово (наприклад, по HOME); повторно не відкриваємо
 #else
     Result rc = albumLaShowAllAlbumFiles();
     log("album: 0x%X", rc);
