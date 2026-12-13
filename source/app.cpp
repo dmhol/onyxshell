@@ -269,6 +269,7 @@ private:
     bool keyHeld(u64 k) { return k && (padGetButtons(&pad) & k); }
     void openSettings();
     // бібліотека: сітка всіх ігор, як у SteamOS
+    Spring libSp;   // перехід головна ↔ бібліотека: 0 — головна, 1 — бібліотека (з легким перельотом)
     int li = 0; float libA = 0, libScroll = 0, libDragStart = 0; Spring libRing[4]; bool libRingInit = false;
     void openLibrary() { if (view.empty()) return; li = std::clamp(gi, 0, int(view.size()) - 1); libRingInit = false; zone = ZLib; snd::play(snd::DialogOpen); }
     void closeLibrary() { gi = li; freeRow = false; zone = ZRow; }
@@ -1612,7 +1613,6 @@ void App::drawQS(float dt) {
 
 // Бібліотека (як у SteamOS): сітка всіх ігор по 6 у ряд, одна рамка фокуса їде на пружині, сітка прокручується.
 void App::drawLibrary(float dt) {
-    libA = approach(libA, zone == ZLib || (zone == ZModal && beforeModal == ZLib) ? 1.f : 0.f, dt, 16);
     if (libA < .01f) return;
     const int n = int(view.size());
     constexpr int C = 6;
@@ -1632,7 +1632,7 @@ void App::drawLibrary(float dt) {
     }
     libScroll = std::clamp(libScroll, 0.f, maxScroll);
     const float off = 0;                                          // вертикального зсуву немає: виїжджає збоку
-    nvgSave(vg); nvgTranslate(vg, (1 - libA) * 160, 0);           // як вкладка: справа наліво
+    nvgSave(vg); nvgTranslate(vg, (1 - libSp.x) * 220, 0);        // як вкладка: виїжджає справа
     scissor(0, 96, 1280, 720 - 96 - 70);
     int budget = 4;
     for (int i = 0; i < n; i++) {
@@ -1780,7 +1780,14 @@ void App::draw(float dt) {
     if (zone == ZLock) { if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f)); drawLock(); drawToast(dt); return; }
     if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f));
 
+    // перехід між вкладками (R / L): ряд з'їжджає вліво, бібліотека виїжджає справа
+    libSp.step(zone == ZLib || (zone == ZModal && beforeModal == ZLib) ? 1.f : 0.f, dt, 3.6f, .72f);
+    libA = std::clamp(libSp.x, 0.f, 1.f);
+    nvgSave(vg);
+    nvgTranslate(vg, -libSp.x * 220, 0);
+    nvgGlobalAlpha(vg, 1.f - .8f * libA);
     drawRow(dt);
+    nvgRestore(vg);
     drawLibrary(dt);
     drawTop();
     drawDock(dt);
