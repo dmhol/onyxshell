@@ -9,7 +9,7 @@
 Без FTP заміну прибирає Hekate: Tools -> USB Tools -> SD Card, і з ПК видалити atmosphere/contents/0100000000001000.
 Atmosphère-папка contents спільна для emuMMC і sysMMC з CFW; на цій консолі sysMMC завантажується лише стоковим.
 """
-import ftplib, os, subprocess, sys
+import ftplib, io, os, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOST = os.environ.get("SWITCH_IP", "192.168.1.206")   # IP консолі; FTP з Sphaira
@@ -94,6 +94,7 @@ def install(f):
         if size(f, p) is not None:
             f.delete(p)
     f.rename(TMP, ON)
+    f.storbinary("STOR /config/onyxshell/boot_guard", io.BytesIO(b"0"))   # запобіжник від циклу падінь — з нуля
     print("exefs.nsp на місці. Заміна ввімкнеться після перезавантаження консолі.")
 
 
