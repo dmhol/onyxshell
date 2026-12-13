@@ -1709,7 +1709,10 @@ int App::run() {
         }
         u32 msg;
         while (R_SUCCEEDED(appletGetMessage(&msg))) { sys::log("message %u", msg); onMessage(msg); appletProcessMessage(msg); }
-        for (int gm; (gm = sys::popGeneralChannel()) >= 0;) if (gm == 2) onMessage(20);   // RequestHomeMenu
+        for (int gm; (gm = sys::popGeneralChannel()) >= 0;) {     // загальний канал: запити системи до HOME-меню
+            if (gm == 2) onMessage(20);                              // HOME
+            else if (gm == 3) goSleep();                             // сон (кнопка живлення, поки на екрані гра)
+        }
         if (sys::homeButtonPressed() && nowSec() - homeHidAt > .5f) { homeHidAt = nowSec(); sys::log("HOME (hid)"); onMessage(20); }
         if (sys::game::active() && !onScreen()) gameShown = true;
         u64 gid = sys::game::id();
