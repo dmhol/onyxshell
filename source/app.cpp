@@ -447,7 +447,7 @@ void App::quickClose() {
     std::string name = nameOf(sys::game::id());
     if (zone == ZQS) zone = ZRow;
     openModal({ i18n::fmt("Закрити «%s»?", name.c_str()), T("Незбережений прогрес буде втрачено."), {
-        { T("Закрити"), "", true, [this, name] { closeModal(); sys::game::close(); notify(i18n::fmt("«%s» закрито", name.c_str())); } },
+        { T("Закрити"), "", true, [this] { closeModal(); sys::game::close(); } },   // без сповіщення «закрито»
         { T("Скасувати"), "", false, [this] { closeModal(); } } } });
 #endif
 }
@@ -1212,15 +1212,30 @@ void App::drawHints() {
 
 void App::drawToast(float dt) {
     toastLeft -= dt;
-    toastA = approach(toastA, toastLeft > 0 ? 1.f : 0.f, dt, 16);
+    toastA = approach(toastA, toastLeft > 0 ? 1.f : 0.f, dt, 14);
     if (toastA < .01f || toastMsg.empty()) return;
-    // праворуч угорі, під значками стану (як на Xbox); виїжджає збоку
-    int tw = std::min(textWidth(toastMsg, 15, Regular), 420);
-    float h = 44, w = 22 + 8 + 12 + tw + 24, x = 1280 - EDGE - w + (1 - toastA) * 24, y = 86;
-    fillRound(x, y, w, h, h / 2, withA(rgb(0x000000), toastA));
-    strokeRound(x, y, w, h, h / 2, 1, withA(LINE2, toastA));
-    fillCircle(x + 26, y + h / 2, 4, withA(toastHasColor ? toastColor : INK2, toastA));
-    textMid(toastMsg, 15, Regular, x + 42, y + h / 2, withA(INK, toastA), Left, 520);
+    // Як на Xbox: темно-сіра картка з тінню, кругла іконка кольору акценту ліворуч,
+    // заголовок і текст двома рядками («Заголовок: текст»), виїжджає справа.
+    std::string title = toastMsg, body;
+    size_t sep = toastMsg.find(": ");
+    if (sep != std::string::npos && sep > 0 && sep < 40) { title = toastMsg.substr(0, sep); body = toastMsg.substr(sep + 2); }
+    const int maxw = 360;
+    int tw = std::max(textWidth(title, 15, Semi), body.empty() ? 0 : textWidth(body, 14, Regular));
+    tw = std::min(tw, maxw);
+    const float h = body.empty() ? 60 : 72, w = 16 + 40 + 14 + tw + 22;
+    const float x = 1280 - EDGE - w + (1 - toastA) * 40, y = 84;
+    NVGpaint sh = nvgBoxGradient(vg, x, y + 6, w, h, 10, 22, nvgRGBA(0, 0, 0, Uint8(150 * toastA)), nvgRGBA(0, 0, 0, 0));
+    nvgBeginPath(vg); nvgRect(vg, x - 30, y - 20, w + 60, h + 60); nvgFillPaint(vg, sh); nvgFill(vg);
+    fillRound(x, y, w, h, 10, withA(rgb(0x24262a), .96f * toastA));
+    const Color ic = toastHasColor ? toastColor : accent();
+    fillCircle(x + 16 + 20, y + h / 2, 20, withA(ic, toastA));
+    icon(ICON_BELL, x + 36, y + h / 2, 20, withA(rgb(0x101214), toastA));
+    const float tx = x + 16 + 40 + 14;
+    if (body.empty()) textMid(title, 15, Semi, tx, y + h / 2, withA(INK, toastA), Left, maxw);
+    else {
+        textMid(title, 15, Semi, tx, y + h / 2 - 11, withA(INK, toastA), Left, maxw);
+        textMid(body, 14, Regular, tx, y + h / 2 + 12, withA(INK2, toastA), Left, maxw);
+    }
 }
 
 void App::drawModal() {
@@ -1871,7 +1886,7 @@ int App::run() {
         int reason = sys::game::poll();
         if (reason >= 0) {
             std::string name = nameOf(gid);
-            notify(reason == 0 ? i18n::fmt("«%s» закрито", name.c_str()) : i18n::fmt("«%s» завершилась з помилкою", name.c_str()));
+            if (reason != 0) notify(i18n::fmt("«%s» завершилась з помилкою", name.c_str()));   // звичайне закриття — без сповіщення
             for (auto& t : tiles) if (t.g.id == gid) { std::vector<sys::Game> one{ t.g }; sys::refreshStats(one, curUser >= 0 ? users[curUser].uid : AccountUid{}); t.g = one[0]; }
             rebuildView(gid);
             gameShown = false; splashOn = false; splashA = 0;
