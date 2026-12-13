@@ -1772,9 +1772,15 @@ int App::run() {
         while (R_SUCCEEDED(appletGetMessage(&m))) {
             sys::log("message %u (applet open)", m);
             if (m == 1) inFront = true; else if (m == 2) inFront = false; else if (m == 20) home = true;
+            else if (m == 22) goSleep();                     // кнопка живлення, поки відкрите вікно, — сон
             appletProcessMessage(m);
         }
-        for (int gm; (gm = sys::popGeneralChannel()) >= 0;) if (gm == 2) home = true;
+        for (int gm; (gm = sys::popGeneralChannel()) >= 0;) {
+            if (gm == 2) home = true;
+            else if (gm == 3) goSleep();
+            else if (gm == 5) { cfg.save(); sys::shutdown(); }
+            else if (gm == 6) { cfg.save(); sys::reboot(); }
+        }
         if (sys::homeButtonPressed()) home = true;
         static u64 beat = 0;                                 // діагностика: вікно відкрите, меню слухає
         if (armTicksToNs(armGetSystemTick() - beat) > 3000000000ULL) { beat = armGetSystemTick(); sys::log("applet open, listening"); }
@@ -1800,6 +1806,8 @@ int App::run() {
         for (int gm; (gm = sys::popGeneralChannel()) >= 0;) {     // загальний канал: запити системи до HOME-меню
             if (gm == 2) onMessage(20);                              // HOME
             else if (gm == 3) goSleep();                             // сон (кнопка живлення, поки на екрані гра)
+            else if (gm == 5) { cfg.save(); sys::log("general: shutdown"); sys::shutdown(); }   // системне меню живлення: вимкнути
+            else if (gm == 6) { cfg.save(); sys::log("general: reboot"); sys::reboot(); }       // системне меню живлення: перезавантажити
         }
         if (sys::homeButtonPressed() && nowSec() - homeHidAt > .5f) { homeHidAt = nowSec(); sys::log("HOME (hid)"); onMessage(20); }
         if (sys::game::active() && !onScreen()) gameShown = true;

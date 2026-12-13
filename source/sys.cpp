@@ -532,8 +532,7 @@ void showAlbum() {
     libappletArgsSetPlayStartupSound(&args, true);
     u8 mode = AlbumLaArg_ShowAllAlbumFilesForHomeMenu;
     Result rc = libappletLaunch(AppletId_LibraryAppletPhotoViewer, &args, &mode, sizeof mode, nullptr, 0, nullptr);
-    log("album (photo viewer, home menu): 0x%X", rc);
-    if (R_FAILED(rc)) { rc = albumLaShowAllAlbumFiles(); log("album (fallback): 0x%X", rc); }
+    log("album (photo viewer, home menu): 0x%X", rc);   // 0x5D59 — закрито примусово (наприклад, по HOME); повторно не відкриваємо
 #else
     Result rc = albumLaShowAllAlbumFiles();
     log("album: 0x%X", rc);
