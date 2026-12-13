@@ -82,7 +82,7 @@ struct Hit { Rect r; HitKind kind; int idx, sub; };
 
 // Панель керування (згори): плитки-перемикачі й рядки фокусу
 enum CcTileId { CWifi, CBt, CPlane, CPads, CSleep, CCloseGame };
-enum CcRow { RHeader, RTiles, RBright, RVol, RClear };
+enum CcRow { RHeader, RTiles, RBright, RVol, RClear, RGame };
 
 struct DockItem { const char* name; const char* icon; };
 // Швидкі налаштування в доку немає: вони відкриваються кнопкою −, утриманням HOME або свайпом від правого краю.
@@ -196,6 +196,7 @@ private:
 #endif
     }
     void quickClose();
+    void resumeGame();
     void onMessage(u32 msg);
     void lockPress(u64 key);
     void drawLock();
@@ -422,6 +423,12 @@ void App::drawSplash(float dt) {
     else { fillRound(x, y, sz, sz, rad, withA(t.tint, splashA)); textCentered(firstLetter(t.g.name), int(64 * sz / SMALL), Semi, x + sz / 2, y + sz / 2, withA(INK, splashA)); }
     const float ta = std::clamp((k - .5f) * 2, 0.f, 1.f) * splashA;
     textMid(t.g.name, 24, Semi, 640, ey + S + 44, withA(INK, ta), Center, 900);
+}
+
+void App::resumeGame() {
+#ifdef NXS_QLAUNCH
+    if (sys::game::active()) sys::game::toForeground();
+#endif
 }
 
 void App::quickClose() {
@@ -766,9 +773,9 @@ void App::press(u64 k) {
         }
         if (k & HidNpadButton_AnyUp) { if (ccRow == 0) snd::play(snd::Limit); ccRow = std::max(0, ccRow - 1); }
         if (k & HidNpadButton_AnyDown) { if (ccRow == int(rows.size()) - 1) snd::play(snd::Limit); ccRow = std::min(int(rows.size()) - 1, ccRow + 1); }
-        if (rows[ccRow] == RHeader) ccCol = std::min(ccCol, 1);
+        if (rows[ccRow] == RHeader || rows[ccRow] == RGame) ccCol = std::min(ccCol, 1);
         const int row = rows[ccRow], d = (k & HidNpadButton_AnyLeft) ? -1 : (k & HidNpadButton_AnyRight) ? 1 : 0;
-        if (d && row == RHeader) ccCol = std::clamp(ccCol + d, 0, 1);
+        if (d && (row == RHeader || row == RGame)) ccCol = std::clamp(ccCol + d, 0, 1);
         if (d && row == RTiles) {
             int nc = std::clamp(ccCol + d, 0, int(ccTiles.size()) - 1);
             if (nc == ccCol) snd::play(snd::Limit);
@@ -776,7 +783,9 @@ void App::press(u64 k) {
         }
         if (d && (row == RBright || row == RVol)) { ccSlide(row, (row == RBright ? bright : vol) + .1f * d); snd::play(snd::SliderTick); }
         if (k & HidNpadButton_A) {
-            if (row == RHeader && ccCol == 0) { pressFx("qsgear"); later([this] { closeQS(); openSettings(); }); }
+            if (row == RGame && ccCol == 0) { pressFx("qsgame0"); later([this] { closeQS(); resumeGame(); }); }
+            else if (row == RGame) { pressFx("qsgame1"); later([this] { quickClose(); }); }
+            else if (row == RHeader && ccCol == 0) { pressFx("qsgear"); later([this] { closeQS(); openSettings(); }); }
             else if (row == RHeader) { pressFx("qspower"); later([this] { closeQS(); openPower(); }); }
             else if (row == RTiles) { pressFx("qstile" + std::to_string(ccCol), false); int t = ccTiles[ccCol]; later([this, t] { ccTile(t); }, .08f); }
             else if (row == RClear) { pressFx("qsclear"); notifs.clear(); }
@@ -895,6 +904,7 @@ void App::handleTap(float x, float y) {
         case HCloseGame: quickClose(); return;
         case HQsItem: {
             for (int r = 0; r < int(rows.size()); r++) if (rows[r] == h.idx) ccRow = r;
+            if (h.idx == RGame) { ccCol = h.sub; if (h.sub == 0) { pressFx("qsgame0"); later([this] { closeQS(); resumeGame(); }); } else { pressFx("qsgame1"); later([this] { quickClose(); }); } return; }
             if (h.idx == RHeader && h.sub == 0) { pressFx("qsgear"); later([this] { closeQS(); openSettings(); }); }
             else if (h.idx == RHeader) { pressFx("qspower"); later([this] { closeQS(); openPower(); }); }
             else if (h.idx == RTiles) { ccCol = h.sub; pressFx("qstile" + std::to_string(h.sub), false); int t = ccTiles[h.sub]; later([this, t] { ccTile(t); }, .08f); }
@@ -1071,8 +1081,6 @@ void App::drawRow(float dt) {
             textCentered(firstLetter(t.g.name), int(64 * t.scale), Semi, x + s / 2, y + s / 2, withA(INK, .9f));
         }
         strokeRound(x, y, s, s, 16 * t.scale, 1, withA(INK, .08f));
-        if (isActive(i))                                      // запущена гра: лише крапка акценту під плиткою, обкладинка чиста
-            fillCircle(x + s / 2, BOTTOM + 10, 3.5f, accent());
         hits.push_back({ { x, y, s, s }, HTile, i, 0 });
     };
     for (int i = 0; i < n; i++) {
@@ -1095,9 +1103,8 @@ void App::drawRow(float dt) {
     float cx = EDGE + gi * STEP - vs - 20, cy = BOTTOM + 18;
     // під грою — лише скільки всього награно, без дати останнього запуску
     std::string sub = g.playMinutes ? i18n::fmt("Награно %s", fmtPlay(g.playMinutes).c_str()) : std::string();
-    if (isActive(gi)) sub = std::string(gameShown ? T("Призупинено") : T("Запуск…")) + (sub.empty() ? "" : " · " + sub);
     text(g.name, 22, Semi, cx, cy, withA(INK, capA), Left, 600);
-    text(sub, 14, Regular, cx, cy + 32, withA(isActive(gi) ? accent() : INK2, capA), Left, 600);   // запущена гра — статус кольором акценту
+    text(sub, 14, Regular, cx, cy + 32, withA(INK2, capA), Left, 600);
 }
 
 void App::drawDock(float dt) {
@@ -1149,7 +1156,7 @@ void App::drawHints() {
         int r = ccRow < int(rows.size()) ? rows[ccRow] : RTiles;
         h.push_back({ "B", T("Закрити") });
         if (r == RBright || r == RVol) h.push_back({ "← →", T("Змінити") });
-        else h.push_back({ "A", r == RHeader ? (ccCol == 0 ? T("Налаштування") : T("Живлення")) : r == RClear ? T("Очистити все") : T("Змінити") });
+        else h.push_back({ "A", r == RHeader ? (ccCol == 0 ? T("Налаштування") : T("Живлення")) : r == RGame ? (ccCol == 0 ? T("Продовжити") : T("Закрити")) : r == RClear ? T("Очистити все") : T("Змінити") });
         break;
     }
     case ZSet:
@@ -1249,7 +1256,7 @@ void App::openQS() {
     ccTiles.push_back(CWifi); ccTiles.push_back(CBt); ccTiles.push_back(CPlane); ccTiles.push_back(CPads);
 #ifdef NXS_QLAUNCH
     ccTiles.push_back(CSleep);
-    if (sys::game::active()) ccTiles.push_back(CCloseGame);
+    // «Закрити гру» — на картці запущеної гри (як у Guide на Xbox), не плиткою
 #endif
     ccHasBright = sys::hasBrightness(); ccHasVol = sys::hasVolume();
     bright = sys::brightness(); vol = sys::volume();
@@ -1272,6 +1279,9 @@ bool App::ccOn(int t) const {
 // рядки фокусу: повзунки, плитки (сітка по 4), кнопки внизу, «Очистити все»
 void App::ccRows() {
     rows.clear();
+#ifdef NXS_QLAUNCH
+    if (sys::game::active()) rows.push_back(RGame);  // картка запущеної гри — зверху, як у Guide на Xbox
+#endif
     if (ccHasBright) rows.push_back(RBright);
     if (ccHasVol) rows.push_back(RVol);
     rows.push_back(RTiles);
@@ -1385,6 +1395,31 @@ void App::drawQS(float dt) {
     text(dateStr, 16, Regular, NL + 2, off + 78, INK2);
     {
         float ny = off + 132 + stag(1);
+#ifdef NXS_QLAUNCH
+        if (sys::game::active()) {                            // картка запущеної гри, як у Guide на Xbox
+            const float CH = 104, cxL = NL, cw = NR - NL;
+            fillRound(cxL, ny - 8, cw, CH, 24, SURF);
+            const Tile* tg = nullptr;
+            for (auto& t : tiles) if (t.g.id == sys::game::id()) tg = &t;
+            if (tg && tg->icon) image(tg->icon, cxL + 16, ny + 8, 72, 72, 14);
+            else if (tg) { fillRound(cxL + 16, ny + 8, 72, 72, 14, tg->tint); textCentered(firstLetter(tg->g.name), 28, Semi, cxL + 52, ny + 44, INK); }
+            const std::string name = tg ? tg->g.name : nameOf(sys::game::id());
+            text(name, 18, Semi, cxL + 104, ny + 12, INK, Left, int(cw - 104 - 20));
+            text(T("Призупинено"), 14, Regular, cxL + 104, ny + 38, INK2);
+            const char* lb[2] = { T("Продовжити"), T("Закрити") };
+            float bx = cxL + 104;
+            for (int c = 0; c < 2; c++) {
+                float bw = textWidth(lb[c], 15, Medium) + 36.f, ps = pressScale("qsgame" + std::to_string(c));
+                float by = ny + 58;
+                fillRound(bx + bw * (1 - ps) / 2, by, bw * ps, 34, 17, c == 0 ? PASTEL : mix(SURF, DANGER, .25f));
+                textMid(lb[c], 15, Medium, bx + bw / 2, by + 17, c == 0 ? DARK : DANGER, Center);
+                if (focused(RGame) && ccCol == c) target(bx, by, bw, 34, 17);
+                hits.push_back({ { bx - 6, by - 8, bw + 12, 50 }, HQsItem, RGame, c });
+                bx += bw + 12;
+            }
+            ny += CH + 18;
+        }
+#endif
         text(T("Сповіщення"), 14, Medium, NL + 4, ny, INK2);
         if (!notifs.empty()) {
             const char* cl = T("Очистити все");
