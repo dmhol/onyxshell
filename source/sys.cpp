@@ -123,8 +123,14 @@ Power power() {
     psmGetBatteryChargePercentage(&pc);
     psmGetChargerType(&ct);
     p.percent = int(pc);
-    p.charger = ct != PsmChargerType_Unconnected;
+    bool enough = false;
+    psmIsEnoughPowerSupplied(&enough);                        // у доку живлення йде через док — тип зарядки може бути «не під'єднано»
+    p.charger = ct != PsmChargerType_Unconnected || enough;
     p.charging = p.charger && pc < 100;
+    // режим дока: питаємо am напряму (CommonStateGetter, cmd 5 GetOperationMode) — кеш libnx для системного меню може не оновлюватись
+    u8 mode = 0;
+    if (R_SUCCEEDED(serviceDispatchOut(appletGetServiceSession_CommonStateGetter(), 5, mode))) p.docked = mode == AppletOperationMode_Console;
+    else p.docked = appletGetOperationMode() == AppletOperationMode_Console;
     return p;
 }
 
@@ -479,6 +485,13 @@ bool useShellHome() {
     return r == 0;
 }
 
+bool deleteGame(u64 id) {
+    if (!okNs) return false;
+    Result rc = nsDeleteApplicationCompletely(id);
+    log("delete %016lX: 0x%X", id, rc);
+    return R_SUCCEEDED(rc);
+}
+
 bool canLaunch() { return appletGetAppletType() == AppletType_Application; }
 bool launch(u64 id) { return R_SUCCEEDED(appletRequestLaunchApplication(id, nullptr)); }
 void reboot() { if (okBpc) bpcRebootSystem(); }
@@ -498,14 +511,27 @@ bool keyboard(std::string& inout, const char* guide) {
     return true;
 }
 
+// Системні вікна: у HOME-меню — їхні варіанти «для системи», звичайні (як для гри) там зависають або не працюють
 void showControllers() {
     HidLaControllerSupportArg arg;
     hidLaCreateControllerSupportArg(&arg);
     HidLaControllerSupportResultInfo res;
-    hidLaShowControllerSupport(&res, &arg);
+#ifdef NXS_QLAUNCH
+    Result rc = hidLaShowControllerSupportForSystem(&res, &arg, false);
+#else
+    Result rc = hidLaShowControllerSupport(&res, &arg);
+#endif
+    log("controllers: 0x%X", rc);
 }
 
-void showAlbum() { albumLaShowAllAlbumFiles(); }
+void showAlbum() {
+#ifdef NXS_QLAUNCH
+    Result rc = albumLaShowAllAlbumFilesForHomeMenu();
+#else
+    Result rc = albumLaShowAllAlbumFiles();
+#endif
+    log("album: 0x%X", rc);
+}
 
 // ---------- вібрація ----------
 static HidVibrationDeviceHandle vhHand[2], vhDual[2], vhFull[1];

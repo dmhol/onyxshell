@@ -20,13 +20,13 @@ static const char* const EN[][2] = {
     { "1 год", "1 hour" }, { "2 год", "2 hours" }, { "3 год", "3 hours" }, { "6 год", "6 hours" }, { "12 год", "12 hours" },
     // док
     { "Альбом", "Album" }, { "Пошук", "Search" }, { "Контролери", "Controllers" }, { "Налаштування", "Settings" }, { "Живлення", "Power" },
-    { " · утримуй %s", " · hold %s" },
+    { " · утримуй %s", " · hold %s" }, { " · з %s — hbmenu", " · with %s — hbmenu" },
     // статус і сповіщення
     { "Зарядку під'єднано · %d%%", "Charger connected · %d%%" }, { "Зарядку від'єднано", "Charger disconnected" },
     { "Низький заряд: %d%%. Під'єднай зарядку", "Low battery: %d%%. Connect the charger" },
     { "Контролер під'єднано", "Controller connected" }, { "Контролер від'єднано", "Controller disconnected" },
     { "Знімок екрана збережено в Альбом", "Screenshot saved to Album" },
-    { "SD-карту вийнято", "SD card removed" },
+    { "SD-карту вийнято", "SD card removed" }, { "Консоль у доку", "Docked" }, { "Консоль знято з дока", "Undocked" },
     { "Зараз стоїть оригінальне HOME-меню. Повернути onyxshell: Налаштування → HOME-меню",
       "The original HOME menu is active. To bring back onyxshell: Settings → HOME menu" },
     // ігри
@@ -43,7 +43,9 @@ static const char* const EN[][2] = {
       "The app is running as an applet. Open hbmenu through any game while holding R, and games will start." },
     { "Зрозуміло", "Got it" },
     { "Версія %s", "Version %s" }, { "Продовжити", "Resume" }, { "Запустити", "Start" }, { "Закрити гру", "Close game" },
-    { "Інформація", "Info" }, { "Награно", "Played" }, { "Награно %s", "Played %s" }, { "Запусків", "Launches" },
+    { "Інформація", "Info" }, { "Видалити", "Delete" }, { "Видалити «%s»?", "Delete “%s”?" },
+    { "Гру буде видалено з консолі. Щоб грати знову, її доведеться встановити заново.", "The game will be removed from the console. To play it again you'll need to reinstall it." },
+    { "Не вдалося видалити «%s»", "Couldn't delete “%s”" }, { "«%s» видалено", "“%s” deleted" }, { "Награно", "Played" }, { "Награно %s", "Played %s" }, { "Запусків", "Launches" },
     { "Завантаження ігор…", "Loading games…" }, { "Результати для «%s» · B, щоб скинути", "Results for “%s” · B to clear" },
     { "Ігор не знайдено", "No games found" }, { "Нічого не знайдено", "Nothing found" }, { "Призупинено", "Paused" }, { "Запуск…", "Starting…" },
     { "Назва гри", "Game title" }, { "Нічого не знайдено за «%s»", "Nothing found for “%s”" },

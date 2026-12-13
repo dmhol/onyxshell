@@ -64,7 +64,7 @@ std::string firstLetter(const std::string& s) {
 
 struct Tile { sys::Game g; Image icon; bool tried = false; float scale = 1.f; Spring sp{ 1.f, 0.f }; Color tint{}; };
 struct Opt { std::string label, hint; bool danger = false; std::function<void()> fn; };
-struct Modal { std::string title, sub; std::vector<Opt> opts; };
+struct Modal { std::string title, sub; std::vector<Opt> opts; Image icon{}; };   // icon — у меню гри
 struct Notif { std::string msg; Color c; bool hasColor; std::string time; };
 enum Zone { ZRow, ZDock, ZTop, ZModal, ZQS, ZLock, ZSet };
 enum HitKind { HTile, HDock, HAvatar, HOpt, HShade, HQsItem, HQsPanel, HCloseGame, HSetSec, HSetItem, HTopIcon };
@@ -86,13 +86,14 @@ enum CcRow { RHeader, RTiles, RBright, RVol, RClear };
 
 struct DockItem { const char* name; const char* icon; };
 // Швидкі налаштування в доку немає: вони відкриваються кнопкою −, утриманням HOME або свайпом від правого краю.
-constexpr int DOCK_N = 6;
+// Homebrew у доку немає: hbmenu відкривається, як і в стандартному меню, через Альбом з утриманою R
+constexpr int DOCK_N = 5;
 const DockItem DOCK[DOCK_N] = {
     { "Альбом", "album" }, { "Пошук", "search" }, { "Контролери", "controller" },
-    { "Налаштування", "settings" }, { "Homebrew", "homebrew" }, { "Живлення", "power" } };
+    { "Налаштування", "settings" }, { "Живлення", "power" } };
 // індекси іконок у icons[]: 0 альбом, 1 пошук, 2 контролер, 3 повзунки, 4 homebrew, 5 живлення, 6 дзвіночок, 7 шестірня
-constexpr int ICON_BELL = 6, ICON_GEAR = 7, DOCK_HOMEBREW = 4;
-const int DOCK_ICON[DOCK_N] = { 0, 1, 2, ICON_GEAR, 4, 5 };
+constexpr int ICON_BELL = 6, ICON_GEAR = 7, DOCK_ALBUM = 0;
+const int DOCK_ICON[DOCK_N] = { 0, 1, 2, ICON_GEAR, 5 };
 
 class App {
 public:
@@ -170,6 +171,7 @@ private:
     bool touching = false; float tx0 = 0, ty0 = 0, tx = 0, ty = 0;
     enum Drag { DNone, DRow, DCc, DTopEdge, DSlider } drag = DNone;
     float dragOff = 0; bool dragMoved = false;
+    bool freeRow = false; float freeTarget = 0;   // ряд прокручено пальцем незалежно від вибору
     float velX = 0, lastTx = 0, flingT = 0;   // швидкість пальця для «вжуху» і час плавного гальмування
 
     Color accent() const { return rgb(ACCENTS[std::clamp(cfg.accent, 0, 4)]); }
@@ -205,6 +207,10 @@ private:
     void launch(int idx);
     void openOptions(int idx);
     void openInfo(int idx);
+    void startGame(int idx);
+    void drawSplash(float dt);
+    bool splashOn = false; int splashTile = -1; float splashA = 0; Spring splashSp; Rect splashFrom{};
+    void confirmDelete(int idx);
     void openPower();
     void openProfiles();
     void search();
@@ -264,7 +270,8 @@ private:
     void draw(float dt);
     void drawTop();
     void drawRow(float dt);
-    void drawDock();
+    void drawDock(float dt);
+    Spring dockSp[8], dockRing; float dockFoc[8] = {}, dockRingA = 0, dockLabelA = 0; bool dockRingInit = false;
     void drawHints();
     void drawToast(float dt);
     void drawModal();
@@ -333,6 +340,7 @@ void App::updateStatus() {
         nowPosix = ts;
     }
     sys::Power p = sys::power();
+    if (statusInit && p.docked != pw.docked) notify(p.docked ? T("Консоль у доку") : T("Консоль знято з дока"));
     if (statusInit && p.charger != pw.charger) {
         char b[64];
         if (p.charger) snprintf(b, sizeof b, T("Зарядку під'єднано · %d%%"), p.percent); else snprintf(b, sizeof b, T("Зарядку від'єднано"));
@@ -368,8 +376,14 @@ void App::launch(int idx) {
         return;
     }
     gameShown = false;
-    int r = sys::game::start(g.id, g.startupUser);
-    if (r < 0) { snd::play(snd::Error); notify(i18n::fmt("Не вдалося запустити «%s»", g.name.c_str())); }
+    // екран запуску (як в Android 17): іконка «виростає» з плитки в центр, далі стартує гра
+    {
+        float vs = scroll - dragOff, slot = EDGE + idx * STEP - vs;
+        float sz = SMALL * tiles[view[idx]].scale;
+        splashFrom = { slot + SMALL / 2 - sz / 2, BOTTOM - sz, sz, sz };
+        splashTile = view[idx]; splashOn = true; splashSp = { 0.f, 0.f }; splashA = 0;
+    }
+    later([this, idx] { startGame(idx); }, .34f);
 #else
     if (!sys::canLaunch()) {
         openModal({ T("Запуск ігор недоступний"),
@@ -380,6 +394,34 @@ void App::launch(int idx) {
     if (sys::launch(g.id)) { toastMsg = i18n::fmt("Запуск: %s…", g.name.c_str()); toastHasColor = false; toastLeft = 5; running = false; }
     else { snd::play(snd::Error); notify(i18n::fmt("Не вдалося запустити «%s»", g.name.c_str())); }
 #endif
+}
+
+void App::startGame(int idx) {
+#ifdef NXS_QLAUNCH
+    if (idx < 0 || idx >= int(view.size())) { splashOn = false; return; }
+    const auto& g = tiles[view[idx]].g;
+    int r = sys::game::start(g.id, g.startupUser);
+    if (r <= 0) splashOn = false;                               // вибір гравця скасовано або помилка — екран запуску прибираємо
+    if (r < 0) { snd::play(snd::Error); notify(i18n::fmt("Не вдалося запустити «%s»", g.name.c_str())); }
+#else
+    (void)idx;
+#endif
+}
+
+void App::drawSplash(float dt) {
+    splashA = approach(splashA, splashOn ? 1.f : 0.f, dt, 12);
+    if (splashA < .01f || splashTile < 0 || splashTile >= int(tiles.size())) return;
+    splashSp.step(splashOn ? 1.f : 0.f, dt, 3.2f, .72f);        // плавно, з ледь помітним перельотом
+    const float k = splashSp.x;
+    const Tile& t = tiles[splashTile];
+    fillRect(0, 0, 1280, 720, rgb(0x000000, Uint8(255 * std::clamp(splashA, 0.f, 1.f))));
+    const float S = 200, ex = 640 - S / 2, ey = 300 - S / 2;
+    const float x = splashFrom.x + (ex - splashFrom.x) * k, y = splashFrom.y + (ey - splashFrom.y) * k;
+    const float sz = splashFrom.w + (S - splashFrom.w) * k, rad = 16 + 30 * std::clamp(k, 0.f, 1.f);
+    if (t.icon) image(t.icon, x, y, sz, sz, rad, splashA);
+    else { fillRound(x, y, sz, sz, rad, withA(t.tint, splashA)); textCentered(firstLetter(t.g.name), int(64 * sz / SMALL), Semi, x + sz / 2, y + sz / 2, withA(INK, splashA)); }
+    const float ta = std::clamp((k - .5f) * 2, 0.f, 1.f) * splashA;
+    textMid(t.g.name, 24, Semi, 640, ey + S + 44, withA(INK, ta), Center, 900);
 }
 
 void App::quickClose() {
@@ -397,11 +439,31 @@ void App::openOptions(int idx) {
     if (idx < 0 || idx >= int(view.size())) return;
     const auto& g = tiles[view[idx]].g;
     Modal m{ g.name, g.version.empty() ? std::string() : i18n::fmt("Версія %s", g.version.c_str()), {} };
+    m.icon = tiles[view[idx]].icon;
     bool act = isActive(idx);
     m.opts.push_back({ act ? T("Продовжити") : T("Запустити"), "", false, [this, idx] { closeModal(); launch(idx); } });
     if (act) m.opts.push_back({ T("Закрити гру"), "", true, [this] { closeModal(); quickClose(); } });
     m.opts.push_back({ T("Інформація"), "", false, [this, idx] { openInfo(idx); } });
+    m.opts.push_back({ T("Видалити"), "", true, [this, idx] { confirmDelete(idx); } });
     openModal(std::move(m));
+}
+
+void App::confirmDelete(int idx) {
+    if (idx < 0 || idx >= int(view.size())) return;
+    const sys::Game g = tiles[view[idx]].g;
+    openModal({ i18n::fmt("Видалити «%s»?", g.name.c_str()), T("Гру буде видалено з консолі. Щоб грати знову, її доведеться встановити заново."), {
+        { T("Скасувати"), "", false, [this] { closeModal(); } },
+        { T("Видалити"), "", true, [this, g] {
+            closeModal();
+#ifdef NXS_QLAUNCH
+            if (sys::game::active() && sys::game::id() == g.id) sys::game::close();
+#endif
+            if (!sys::deleteGame(g.id)) { snd::play(snd::Error); notify(i18n::fmt("Не вдалося видалити «%s»", g.name.c_str())); return; }
+            for (int i = 0; i < int(tiles.size()); i++)
+                if (tiles[i].g.id == g.id) { freeImage(tiles[i].icon); tiles.erase(tiles.begin() + i); break; }
+            rebuildView();
+            notify(i18n::fmt("«%s» видалено", g.name.c_str()));
+        } } } });
 }
 
 void App::openInfo(int idx) {
@@ -464,19 +526,7 @@ void App::dockAction(int i) {
     case 1: search(); break;
     case 2: sys::showControllers(); break;
     case 3: openSettings(); break;
-#ifdef NXS_QLAUNCH
-    case 4:                                  // hbmenu відкривається через Альбом (Atmosphère)
-        if (hbl.needHeld && !keyHeld(hbl.key)) {
-            openModal({ "Homebrew", i18n::fmt("Так налаштовано в Atmosphère: hbmenu відкривається лише з утриманою %s. Утримуй %s і натисни Homebrew ще раз — інакше відкриється звичайний Альбом.", sys::keyName(hbl.key).c_str(), sys::keyName(hbl.key).c_str()), {
-                { T("Зрозуміло"), "", false, [this] { closeModal(); } },
-                { T("Відкрити Альбом"), "", false, [this] { closeModal(); sys::showAlbum(); } } } });
-            break;
-        }
-        sys::showAlbum(); break;
-#else
-    case 4: running = false; break;          // назад у hbmenu
-#endif
-    case 5: openPower(); break;
+    case 4: openPower(); break;
     }
 }
 
@@ -677,6 +727,7 @@ void App::settingsChange(int dir) {
 // ---------- ввід ----------
 void App::press(u64 k) {
     const int n = int(view.size());
+    if (k & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight)) freeRow = false;   // кнопки — ряд знову йде за вибором
     if (zone == ZModal) {
         if (k & HidNpadButton_AnyUp) mi = std::max(0, mi - 1);
         if (k & HidNpadButton_AnyDown) mi = std::min(int(modal.opts.size()) - 1, mi + 1);
@@ -812,14 +863,14 @@ void App::input(float dt) {
         float dx = tx - tx0;
         if (drag == DRow && dragMoved) {
             // «вжух»: ряд їде далі за інерцією — додаємо шлях, який пройшов би з такою швидкістю, гальмуючи
+            // вибрана гра не змінюється: ряд лише прокручується вільно і доїжджає за інерцією
+            (void)dx;
             float glide = std::fabs(velX) > 600 ? velX * .45f : 0;
-            int steps = int(std::round((dx + glide) / STEP));
-            if (steps == 0 && std::fabs(dx) > 40) steps = dx > 0 ? 1 : -1;
             if (glide != 0) flingT = .9f;   // м'якше, довше гальмування після «вжуху»
             zone = ZRow;
-            gi = std::clamp(gi - steps, 0, int(view.size()) - 1);
-            scroll -= dragOff;          // ряд їде далі з того місця, де його відпустили
+            scroll -= dragOff;              // ряд їде далі з того місця, де його відпустили
             dragOff = 0;
+            freeRow = true; freeTarget = scroll - glide;
         } else if (!dragMoved) { snd::play(snd::Touch); handleTap(tx, ty); }
         if (drag == DSlider) snd::play(snd::SliderTick);
         drag = DNone; ccDragRow = -1;
@@ -833,7 +884,10 @@ void App::handleTap(float x, float y) {
         const Hit& h = hits[i];
         if (x < h.r.x || y < h.r.y || x > h.r.x + h.r.w || y > h.r.y + h.r.h) continue;
         switch (h.kind) {
-        case HTile: { zone = ZRow; gi = h.idx; pressFx("tile" + std::to_string(gi)); int g = gi; later([this, g] { launch(g); }, .16f); return; }
+        case HTile: {                                  // як в оригіналі: перше торкання вибирає, торкання вибраної — запускає
+            if (zone != ZRow || gi != h.idx) { zone = ZRow; gi = h.idx; return; }
+            pressFx("tile" + std::to_string(gi)); int g = gi; later([this, g] { launch(g); }, .16f); return;
+        }
         case HDock: { zone = ZDock; di = h.idx; pressFx("dock" + std::to_string(di)); int d = di; later([this, d] { dockAction(d); }, .22f); return; }
         case HAvatar: zone = ZTop; pressFx("top"); later([this] { openProfiles(); }); return;
         case HOpt: mi = h.idx; pressFx("opt" + std::to_string(mi)); if (modal.opts[mi].fn) later(modal.opts[mi].fn, .1f); return;
@@ -932,6 +986,12 @@ void App::drawTop() {
     }
     hits.push_back({ { bx - 6, 24, batRight - bx + 6, 56 }, HTopIcon, 1, 0 });    // батарея -> швидкі налаштування
     x = bx - 24;
+    if (pw.docked) {                                                               // режим дока: значок телевізора
+        float tx = x - 24, ty = cy - 9;
+        strokeRound(tx, ty, 24, 15, 3, 1.6f, INK2);
+        line(tx + 7, ty + 19, tx + 17, ty + 19, 1.6f, INK2);
+        x -= 24 + 18;
+    }
     hits.push_back({ { x - 30, 24, 36, 56 }, HTopIcon, 2, 0 });                   // Wi-Fi -> Налаштування → Інтернет
 
     {   // Wi-Fi: класичне «віяло» — крапка й три дуги; світиться стільки дуг, скільки рівнів сигналу
@@ -983,7 +1043,9 @@ void App::drawRow(float dt) {
     int first = std::max(0, gi - 2);
     float maxScroll = std::max(0.f, EDGE + (n - 1) * STEP + SMALL + 20 + EDGE - 1280.f);
     flingT = std::max(0.f, flingT - dt);
-    scroll = approach(scroll, std::min(first * STEP, maxScroll), dt, flingT > 0 ? 5.f : 14.f);
+    // після свайпу ряд стоїть там, куди його докрутили; кнопки знову підтягують його до вибраної гри
+    float target = freeRow ? std::clamp(freeTarget, 0.f, maxScroll) : std::min(first * STEP, maxScroll);
+    scroll = approach(scroll, target, dt, flingT > 0 ? 5.f : 14.f);
     const float vs = scroll - dragOff;   // видима прокрутка з урахуванням пальця
 
     float targetRing = EDGE + gi * STEP - 20 - 5;
@@ -1048,25 +1110,36 @@ void App::drawRow(float dt) {
     text(sub, 14, Regular, cx, cy + 32, withA(INK2, capA), Left, 600);
 }
 
-void App::drawDock() {
+void App::drawDock(float dt) {
+    // Док: кнопка у фокусі пружинисто збільшується, біла рамка їде між кнопками на пружині,
+    // натискання стискає з відскоком, підпис плавно з'являється знизу. Звуки — системні (Focus / Decide).
+    const bool inDock = zone == ZDock;
+    auto cxOf = [](int i) { return 640 + (i - (DOCK_N - 1) / 2.f) * 92; };
+    dockRingA = approach(dockRingA, inDock ? 1.f : 0.f, dt, 18);
+    if (!dockRingInit) { dockRing = { cxOf(di), 0 }; dockRingInit = true; }
+    dockRing.step(cxOf(di), dt, 5.5f, .6f);
     for (int i = 0; i < DOCK_N; i++) {
-        float cx = 640 + (i - (DOCK_N - 1) / 2.f) * 88, cy = DOCK_Y;
-        bool f = zone == ZDock && di == i;
-        float r = DOCK_R * (f ? 1.06f : 1.f);
-        float pk = 1 - pressScale("dock" + std::to_string(i));   // 0..0.1 під час натискання
-        r *= 1 - pk * 1.4f;                                        // стискаємо помітніше, ніж інші елементи
-        fillCircle(cx, cy, r, mix(RAISE, INK, std::clamp(pk * 2.f, 0.f, 1.f)));
-        strokeCircle(cx, cy, r, 1.5f, LINE2);
-        if (f) strokeCircle(cx, cy, r + 7, 3, accent());
-        icon(DOCK_ICON[i], cx, cy, 28 * r / DOCK_R, INK);
+        const float cx = cxOf(i), cy = DOCK_Y;
+        const bool f = inDock && di == i;
+        dockSp[i].step(f ? 1.12f : 1.f, dt, 5.f, .45f);                       // ріст із перельотом
+        const float r = DOCK_R * dockSp[i].x * pressScale("dock" + std::to_string(i));
+        dockFoc[i] = approach(dockFoc[i], f ? 1.f : 0.f, dt, 16);
+        fillCircle(cx, cy, r, rgb(0x000000));
+        strokeCircle(cx, cy, r, 1.5f, withA(LINE2, 1 - dockFoc[i]));          // у фокусі контур замінює біла рамка
+        icon(DOCK_ICON[i], cx, cy, 28 * r / DOCK_R, mix(INK2, INK, std::max(dockFoc[i], inDock ? 0.f : .6f)));
         hits.push_back({ { cx - r, cy - r, 2 * r, 2 * r }, HDock, i, 0 });
     }
-    if (zone == ZDock) {
+    if (dockRingA > .01f) {                                                    // одна рамка, що їде за фокусом
+        const float r = DOCK_R * dockSp[di].x * pressScale("dock" + std::to_string(di)) + 5;
+        strokeCircle(dockRing.x, DOCK_Y, r, 2.5f, withA(INK, dockRingA));
+    }
+    dockLabelA = approach(dockLabelA, inDock ? 1.f : 0.f, dt, 14);
+    if (dockLabelA > .01f) {
         std::string name = T(DOCK[di].name);
 #ifdef NXS_QLAUNCH
-        if (di == DOCK_HOMEBREW && hbl.needHeld) name += i18n::fmt(" · утримуй %s", sys::keyName(hbl.key).c_str());
+        if (di == DOCK_ALBUM && hbl.needHeld) name += i18n::fmt(" · з %s — hbmenu", sys::keyName(hbl.key).c_str());
 #endif
-        textMid(name, 14, Medium, 640, DOCK_Y + DOCK_R + 26, INK2, Center);
+        textMid(name, 15, Medium, 640, DOCK_Y + DOCK_R + 30 + (1 - dockLabelA) * 8, withA(INK, dockLabelA), Center);
     }
 }
 
@@ -1139,40 +1212,47 @@ void App::drawToast(float dt) {
 
 void App::drawModal() {
     if (modalA < .01f) return;
-    fillRect(0, 0, 1280, 720, rgb(0x000000, Uint8(170 * modalA)));
+    // Вікно: великі шрифти, пункти — темні «пігулки», фокус — одна біла рамка (як на панелі керування)
+    const Color SURF = rgb(0x1a1918);
+    fillRect(0, 0, 1280, 720, rgb(0x000000, Uint8(190 * modalA)));
     hits.push_back({ { 0, 0, 1280, 720 }, HShade, 0, 0 });
-    const float w = 440;
+    const float w = 600, pad = 32, ROW = 60, GAP = 10;
+    const bool hasIcon = bool(modal.icon);
+    const float tx = hasIcon ? pad + 72 + 20 : pad, tw = w - tx - pad;
     // підзаголовок переносимо по словах
     std::vector<std::string> lines;
     if (!modal.sub.empty()) {
         std::string cur, word;
         auto flush = [&] {
             std::string t = cur.empty() ? word : cur + " " + word;
-            if (textWidth(t, 14, Regular) > int(w - 48) && !cur.empty()) { lines.push_back(cur); cur = word; }
+            if (textWidth(t, 17, Regular) > int(tw) && !cur.empty()) { lines.push_back(cur); cur = word; }
             else cur = t;
             word.clear();
         };
         for (char c : modal.sub) { if (c == ' ') flush(); else word += c; }
         flush(); if (!cur.empty()) lines.push_back(cur);
     }
-    float h = 24 + 28 + (lines.empty() ? 8 : lines.size() * 21 + 16) + modal.opts.size() * 52 + 12;
-    float x = 640 - w / 2, y = 360 - h / 2 + (1 - modalA) * 10;
-    fillRound(x, y, w, h, 20, withA(RAISE, modalA));
-    strokeRound(x, y, w, h, 20, 1, withA(INK, .2f * modalA));
+    float head = 34 + std::max(hasIcon ? 72.f : 0.f, 34.f + (lines.empty() ? 0 : lines.size() * 24 + 8));
+    float h = head + 24 + modal.opts.size() * (ROW + GAP) - GAP + pad;
+    float x = 640 - w / 2, y = 360 - h / 2 + (1 - modalA) * 14;
+    fillRound(x, y, w, h, 28, withA(rgb(0x000000), modalA));
+    strokeRound(x, y, w, h, 28, 1, withA(LINE2, modalA));
     hits.push_back({ { x, y, w, h }, HQsPanel, 0, 0 });
-    text(modal.title, 20, Semi, x + 28, y + 24, withA(INK, modalA), Left, int(w - 56));
-    float cy = y + 24 + 30;
-    for (auto& l : lines) { text(l, 14, Regular, x + 28, cy, withA(INK2, modalA)); cy += 21; }
-    cy += lines.empty() ? 8 : 12;
+    if (hasIcon) image(modal.icon, x + pad, y + 34, 72, 72, 16, modalA);
+    text(modal.title, 26, Semi, x + tx, y + 34, withA(INK, modalA), Left, int(tw));
+    float cy = y + 34 + 38;
+    for (auto& l : lines) { text(l, 17, Regular, x + tx, cy, withA(INK2, modalA)); cy += 24; }
+    cy = y + head + 24;
     for (int i = 0; i < int(modal.opts.size()); i++) {
         const Opt& o = modal.opts[i];
         float ps = pressScale("opt" + std::to_string(i));
-        float ow = (w - 32) * ps, oh = 48 * ps, ox = x + 16 + (w - 32 - ow) / 2, oy = cy + (48 - oh) / 2;
-        if (i == mi) { fillRound(ox, oy, ow, oh, 12, withA(RAISE2, modalA)); strokeRound(ox, oy, ow, oh, 12, 2, withA(accent(), modalA)); }
-        textMid(o.label, 16, Regular, ox + 14, oy + oh / 2, withA(o.danger ? DANGER : INK, modalA), Left, int(ow - 140));
-        if (!o.hint.empty()) textMid(o.hint, 13, Regular, ox + ow - 14, oy + oh / 2, withA(INK3, modalA), Right);
-        hits.push_back({ { ox, cy, ow, oh }, HOpt, i, 0 });
-        cy += 52;
+        float ow = (w - 2 * pad) * ps, oh = ROW * ps, ox = x + pad + (w - 2 * pad - ow) / 2, oy = cy + (ROW - oh) / 2;
+        fillRound(ox, oy, ow, oh, oh / 2, withA(o.danger ? mix(SURF, DANGER, .14f) : SURF, modalA));
+        if (i == mi && zone == ZModal) strokeRound(ox - 5, oy - 5, ow + 10, oh + 10, oh / 2 + 5, 2.5f, withA(INK, modalA));
+        textMid(o.label, 19, Medium, ox + 26, oy + oh / 2, withA(o.danger ? DANGER : INK, modalA), Left, int(ow - 180));
+        if (!o.hint.empty()) textMid(o.hint, 16, Regular, ox + ow - 26, oy + oh / 2, withA(INK2, modalA), Right);
+        hits.push_back({ { ox, oy, ow, oh }, HOpt, i, 0 });
+        cy += ROW + GAP;
     }
 }
 
@@ -1543,6 +1623,7 @@ void App::draw(float dt) {
         drawToast(dt);
         modalA = approach(modalA, zone == ZModal ? 1.f : 0.f, dt, 20);
         drawModal();
+        drawSplash(dt);
         char sig[64]; snprintf(sig, sizeof sig, "s%d:%d:%d:%d:%d", int(zone), si, sj, int(setInItems), mi);
         if (lastFocusSig != sig) {
             if (!lastFocusSig.empty()) { if (cfg.haptics) sys::vibrateTick(); if (zone == lastZone) snd::play(snd::Focus); }
@@ -1557,7 +1638,7 @@ void App::draw(float dt) {
 
     drawTop();
     drawRow(dt);
-    drawDock();
+    drawDock(dt);
     drawHints();
     if (qsA < .3f) drawToast(dt);                // під шторкою сповіщення не просвічує
 
@@ -1566,6 +1647,7 @@ void App::draw(float dt) {
     drawSettings(dt);
     drawQS(dt);
     drawModal();
+    drawSplash(dt);
 
     // вібрація на кожен рух вибору
     char sig[64]; snprintf(sig, sizeof sig, "%d:%d:%d:%d:%d:%d", int(zone), gi, di, mi, ccRow, ccCol);
@@ -1581,7 +1663,7 @@ void App::draw(float dt) {
 void App::onMessage(u32 msg) {
 #ifdef NXS_QLAUNCH
     switch (msg) {
-    case 1: inFront = true; break;                           // меню на передньому плані
+    case 1: inFront = true; splashOn = false; splashA = 0; break;   // меню на передньому плані
     case 2: inFront = false; break;                          // меню у фоні (гра чи інше вікно)
     default: break;
     }
@@ -1595,7 +1677,10 @@ void App::onMessage(u32 msg) {
             sys::menuToForeground();
             zone = ZRow;
             for (int i = 0; i < int(view.size()); i++) if (isActive(i)) gi = i;
-        } else if (sys::game::active()) sys::game::toForeground();   // HOME у меню — назад у призупинену гру
+        } else if (zone != ZRow) {                           // налаштування, панель, вікно, док — HOME веде на головний екран
+            snd::play(snd::Back);
+            zone = ZRow; setInItems = false;
+        } else if (sys::game::active()) sys::game::toForeground();   // на головному екрані — назад у призупинену гру
         break;
     case 21:   // утримання HOME — швидкі налаштування
         if (!front) sys::menuToForeground();
@@ -1660,6 +1745,7 @@ void App::drawLock() {
 int App::run() {
     cfg.load();
     i18n::set(cfg.lang);
+    for (auto& d : dockSp) d = { 1.f, 0.f };
     ovlCombo = sys::overlayCombo();
     hbl = sys::hblKey();
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
@@ -1722,7 +1808,7 @@ int App::run() {
             notify(reason == 0 ? i18n::fmt("«%s» закрито", name.c_str()) : i18n::fmt("«%s» завершилась з помилкою", name.c_str()));
             for (auto& t : tiles) if (t.g.id == gid) { std::vector<sys::Game> one{ t.g }; sys::refreshStats(one, curUser >= 0 ? users[curUser].uid : AccountUid{}); t.g = one[0]; }
             rebuildView(gid);
-            gameShown = false;
+            gameShown = false; splashOn = false; splashA = 0;
             sys::menuToForeground();                                  // гра закрилась — екран явно повертаємо меню
         }
         if (asleep) {                                                // сон: жодних кадрів, лише повідомлення системи

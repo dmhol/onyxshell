@@ -24,7 +24,7 @@ bool gamesReady();
 std::vector<Game> takeGames();            // забирає готовий список (один раз після кожного завантаження)
 void refreshStats(std::vector<Game>& games, AccountUid user);
 
-struct Power { int percent = 0; bool charging = false; bool charger = false; };
+struct Power { int percent = 0; bool charging = false; bool charger = false; bool docked = false; };
 Power power();
 
 struct Net { bool wifiEnabled = true; bool connected = false; int bars = 0; };
@@ -53,6 +53,7 @@ struct User { AccountUid uid{}; std::string name; std::vector<u8> avatarJpg; };
 std::vector<User> users();
 AccountUid lastUser();
 
+bool deleteGame(u64 id);                  // повністю прибрати гру з консолі (як «Видалити програму» в стандартному меню)
 bool canLaunch();                         // лише в режимі програми (не аплета)
 bool launch(u64 id);
 void reboot();
