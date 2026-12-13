@@ -19,7 +19,7 @@ static const char* const EN[][2] = {
     { "1 хв", "1 min" }, { "3 хв", "3 min" }, { "5 хв", "5 min" }, { "10 хв", "10 min" }, { "30 хв", "30 min" }, { "Ніколи", "Never" },
     { "1 год", "1 hour" }, { "2 год", "2 hours" }, { "3 год", "3 hours" }, { "6 год", "6 hours" }, { "12 год", "12 hours" },
     // док
-    { "Альбом", "Album" }, { "Бібліотека", "Library" }, { "Бібліотека · %d", "Library · %d" }, { "Пошук", "Search" }, { "Контролери", "Controllers" }, { "Налаштування", "Settings" }, { "Живлення", "Power" },
+    { "Альбом", "Album" }, { "Бібліотека", "Library" }, { "Головна", "Home" }, { "Бібліотека · %d", "Library · %d" }, { "Пошук", "Search" }, { "Контролери", "Controllers" }, { "Налаштування", "Settings" }, { "Живлення", "Power" },
     { " · утримуй %s", " · hold %s" }, { " · з %s — hbmenu", " · with %s — hbmenu" },
     // статус і сповіщення
     { "Зарядку під'єднано · %d%%", "Charger connected · %d%%" }, { "Зарядку від'єднано", "Charger disconnected" },

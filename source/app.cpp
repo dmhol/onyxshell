@@ -89,13 +89,14 @@ enum CcRow { RHeader, RTiles, RBright, RVol, RClear, RGame };
 struct DockItem { const char* name; const char* icon; };
 // Швидкі налаштування в доку немає: вони відкриваються кнопкою −, утриманням HOME або свайпом від правого краю.
 // Homebrew у доку немає: hbmenu відкривається, як і в стандартному меню, через Альбом з утриманою R
-constexpr int DOCK_N = 6;
+// Бібліотека — не в меню: між головним екраном і бібліотекою перемикають бампери L / R
+constexpr int DOCK_N = 5;
 const DockItem DOCK[DOCK_N] = {
-    { "Бібліотека", "library" }, { "Альбом", "album" }, { "Пошук", "search" }, { "Контролери", "controller" },
+    { "Альбом", "album" }, { "Пошук", "search" }, { "Контролери", "controller" },
     { "Налаштування", "settings" }, { "Живлення", "power" } };
 // індекси іконок у icons[]: 0 альбом, 1 пошук, 2 контролер, 3 повзунки, 4 homebrew, 5 живлення, 6 дзвіночок, 7 шестірня
-constexpr int ICON_BELL = 6, ICON_GEAR = 7, ICON_LIBRARY = 8, DOCK_ALBUM = 1;
-const int DOCK_ICON[DOCK_N] = { ICON_LIBRARY, 0, 1, 2, ICON_GEAR, 5 };
+constexpr int ICON_BELL = 6, ICON_GEAR = 7, ICON_LIBRARY = 8, DOCK_ALBUM = 0;
+const int DOCK_ICON[DOCK_N] = { 0, 1, 2, ICON_GEAR, 5 };
 
 class App {
 public:
@@ -543,8 +544,7 @@ void App::search() {
 
 void App::dockAction(int i) {
     switch (i) {
-    case 0: openLibrary(); break;
-    case 1:
+    case 0:
         // з override_key «!R» Альбом без утриманої кнопки відкриває hbmenu, а не знімки
         if (!hbl.needHeld && hbl.key && !keyHeld(hbl.key)) {
             openModal({ T("Альбом"), i18n::fmt("Так налаштовано в Atmosphère: без утриманої %s Альбом відкриває hbmenu. Утримуй %s і відкрий Альбом ще раз.", sys::keyName(hbl.key).c_str(), sys::keyName(hbl.key).c_str()), {
@@ -553,10 +553,10 @@ void App::dockAction(int i) {
             break;
         }
         sys::showAlbum(); break;
-    case 2: search(); break;
-    case 3: sys::showControllers(); break;
-    case 4: openSettings(); break;
-    case 5: openPower(); break;
+    case 1: search(); break;
+    case 2: sys::showControllers(); break;
+    case 3: openSettings(); break;
+    case 4: openPower(); break;
     }
 }
 
@@ -828,9 +828,10 @@ void App::press(u64 k) {
         if ((k & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight | HidNpadButton_AnyUp | HidNpadButton_AnyDown)) && li == prev) snd::play(snd::Limit);
         if ((k & HidNpadButton_A) && n) { pressFx("lib" + std::to_string(li)); int g = li; later([this, g] { gi = g; launch(g); }, .16f); }
         if ((k & HidNpadButton_Plus) && n) openOptions(li);
-        if (k & (HidNpadButton_B | HidNpadButton_Y)) { snd::play(snd::Back); closeLibrary(); }
+        if (k & (HidNpadButton_B | HidNpadButton_L)) { snd::play(snd::Back); closeLibrary(); }   // L — на головний екран
         return;
     }
+    if ((k & HidNpadButton_R) && (zone == ZRow || zone == ZDock || zone == ZTop)) { openLibrary(); return; }   // R — бібліотека
     if (zone == ZTop) {
         if (k & (HidNpadButton_AnyDown | HidNpadButton_B)) zone = ZRow;
         if (k & HidNpadButton_AnyRight) { zone = ZDock; di = 0; }
@@ -844,7 +845,7 @@ void App::press(u64 k) {
         if ((k & HidNpadButton_A) && n) { pressFx("tile" + std::to_string(gi)); int g = gi; later([this, g] { launch(g); }, .16f); }
         if ((k & HidNpadButton_Plus) && n) openOptions(gi);
         if (k & HidNpadButton_X) quickClose();
-        if (k & HidNpadButton_Y) openLibrary();                // Y — бібліотека (сітка всіх ігор)
+
         if ((k & HidNpadButton_B) && !query.empty()) { snd::play(snd::Back); query.clear(); rebuildView(); }
     } else if (zone == ZDock) {
         if ((k & HidNpadButton_AnyLeft) && di == 0) zone = ZTop;   // ліворуч від меню — профіль
@@ -1200,7 +1201,7 @@ void App::drawHints() {
     switch (zone) {
     case ZRow:
         if (!query.empty()) h.push_back({ "B", T("Скинути пошук") });
-        h.push_back({ "Y", T("Бібліотека") });
+        h.push_back({ "R", T("Бібліотека") });
         h.push_back({ "−", T("Панель керування") });
         h.push_back({ "+", T("Опції") });
 #ifdef NXS_QLAUNCH
@@ -1227,7 +1228,7 @@ void App::drawHints() {
             else if (kd != SInfo) h.push_back({ "A", kd == SToggle ? T("Змінити") : "OK" });
         }
         break;
-    case ZLib: h = { { "B", T("Назад") }, { "+", T("Опції") }, { "A", isActive(li) ? T("Продовжити") : T("Запустити") } }; break;
+    case ZLib: h = { { "L", T("Головна") }, { "+", T("Опції") }, { "A", isActive(li) ? T("Продовжити") : T("Запустити") } }; break;
     case ZLock: break;
     }
     const float cy = 720 - 30, gy = cy - 13;
@@ -1244,7 +1245,7 @@ void App::drawHints() {
         // підказка — це й кнопка: торкання спрацьовує як натискання показаної клавіші
         const std::string& k = h[i].first;
         u64 btn = k == "A" ? HidNpadButton_A : k == "B" ? HidNpadButton_B : k == "X" ? HidNpadButton_X
-                : k == "+" ? HidNpadButton_Plus : k == "−" ? HidNpadButton_Minus : k == "L R" ? HidNpadButton_R
+                : k == "+" ? HidNpadButton_Plus : k == "−" ? HidNpadButton_Minus : k == "L R" ? HidNpadButton_R : k == "R" ? HidNpadButton_R : k == "L" ? HidNpadButton_L
                 : k == "← →" ? HidNpadButton_Right : 0;
         if (btn) hintHits.push_back({ { x - 10, gy - 12, right - x + 20, 26 + 24 }, btn });
         x -= 32;
@@ -1637,7 +1638,8 @@ void App::drawLibrary(float dt) {
         libScroll = approach(libScroll, std::clamp(want, 0.f, maxScroll), dt, 14);
     }
     libScroll = std::clamp(libScroll, 0.f, maxScroll);
-    const float off = (1 - libA) * 24;
+    const float off = 0;                                          // вертикального зсуву немає: виїжджає збоку
+    nvgSave(vg); nvgTranslate(vg, (1 - libA) * 160, 0);           // як вкладка: справа наліво
     scissor(0, 96, 1280, 720 - 96 - 70);
     int budget = 4;
     for (int i = 0; i < n; i++) {
@@ -1663,6 +1665,7 @@ void App::drawLibrary(float dt) {
     textMid(g.name, 20, Medium, EDGE, 720 - 62, withA(INK, libA), Left, 560);
     if (g.playMinutes) textMid(i18n::fmt("Награно %s", fmtPlay(g.playMinutes).c_str()), 14, Regular, EDGE, 720 - 36, withA(INK2, libA), Left, 560);
     text(i18n::fmt("Бібліотека · %d", n), 15, Medium, X0, 100 + off - 6, withA(INK2, libA));
+    nvgRestore(vg);
 }
 
 // Екран налаштувань: чорне тло (OLED), розділи ліворуч, пункти праворуч; сірих заливок під текстом немає.
