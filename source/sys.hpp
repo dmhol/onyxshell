@@ -4,6 +4,7 @@
 #include <vector>
 #include <mutex>
 #include <atomic>
+#include <functional>
 
 // Системний шар: усе, що звертається до сервісів консолі. UI про libnx нічого не знає.
 namespace sys {
@@ -62,6 +63,9 @@ void shutdown();
 bool keyboard(std::string& inout, const char* guide);
 void showControllers();
 void showAlbum();
+// Поки відкрите системне вікно (клавіатура, Альбом, контролери…), викликається цей «насос» повідомлень;
+// якщо він повертає true (натиснуто HOME) — вікно просимо закритися, як у стандартному меню.
+void setAppletPump(std::function<bool()> pump);
 
 // ---- налаштування консолі (свої екрани) ----
 std::string deviceName();               void setDeviceName(const std::string& n);

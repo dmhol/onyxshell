@@ -1136,9 +1136,6 @@ void App::drawDock(float dt) {
     dockLabelA = approach(dockLabelA, inDock ? 1.f : 0.f, dt, 14);
     if (dockLabelA > .01f) {
         std::string name = T(DOCK[di].name);
-#ifdef NXS_QLAUNCH
-        if (di == DOCK_ALBUM && hbl.needHeld) name += i18n::fmt(" · з %s — hbmenu", sys::keyName(hbl.key).c_str());
-#endif
         textMid(name, 15, Medium, 640, DOCK_Y + DOCK_R + 30 + (1 - dockLabelA) * 8, withA(INK, dockLabelA), Center);
     }
 }
@@ -1779,6 +1776,18 @@ int App::run() {
     // Схоже, лише після цього am вважає системне меню готовим і надсилає йому натискання HOME/живлення.
     { Result rc = appletLoadAndApplyIdlePolicySettings(); sys::log("idle policy: 0x%X", rc); }
     sys::homeButtonInit();
+    // HOME, поки відкрите системне вікно: закрити вікно й повернутися на головний екран
+    sys::setAppletPump([this] {
+        bool home = false; u32 m;
+        while (R_SUCCEEDED(appletGetMessage(&m))) {
+            sys::log("message %u (applet open)", m);
+            if (m == 1) inFront = true; else if (m == 2) inFront = false; else if (m == 20) home = true;
+            appletProcessMessage(m);
+        }
+        for (int gm; (gm = sys::popGeneralChannel()) >= 0;) if (gm == 2) home = true;
+        if (home) { zone = ZRow; setInItems = false; homeAt = nowSec(); }
+        return home;
+    });
     {   // скільки пам'яті система дала процесу HOME-меню і скільки з неї взяла купа
         u64 total = 0, used = 0;
         svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);

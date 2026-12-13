@@ -12,9 +12,9 @@ int runApp();
 extern "C" { AppletType __nx_applet_type = AppletType_SystemApplet; }
 
 // Купа: HOME-меню ділить пам'ять із системними вікнами (Альбом/hbmenu, клавіатура, профілі, контролери).
-// libnx за замовчуванням забирає все доступне. Беремо 176 МБ (пік у .nro — 115 МБ + запас),
+// libnx за замовчуванням забирає все доступне. Беремо 144 МБ (пік — ~115 МБ + запас; менше — більше пам'яті Альбому й іншим системним вікнам),
 // але не більше, ніж система реально дала процесу, щоб не впасти ще до першого кадру.
-static u64 g_heapWant = 176ull << 20, g_heapGot = 0, g_memTotal = 0, g_memUsed = 0;
+static u64 g_heapWant = 144ull << 20, g_heapGot = 0, g_memTotal = 0, g_memUsed = 0;
 extern "C" {
 extern char* fake_heap_start;
 extern char* fake_heap_end;

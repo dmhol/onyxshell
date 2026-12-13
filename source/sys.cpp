@@ -1,6 +1,7 @@
 #include "sys.hpp"
 #include "i18n.hpp"
 #include <thread>
+#include <functional>
 #include <memory>
 #include <cstring>
 #include <cstdio>
@@ -527,10 +528,33 @@ void showControllers() {
 void showAlbum() {
 #ifdef NXS_QLAUNCH
     Result rc = albumLaShowAllAlbumFilesForHomeMenu();
+    log("album (home menu): 0x%X", rc);
+    if (R_FAILED(rc)) { rc = albumLaShowAllAlbumFiles(); log("album: 0x%X", rc); }
 #else
     Result rc = albumLaShowAllAlbumFiles();
-#endif
     log("album: 0x%X", rc);
+#endif
+}
+
+// ---------- системні вікна й HOME ----------
+// libnx показує кожне системне вікно через appletHolderJoin; компоновщик підміняє її цією обгорткою (-Wl,--wrap).
+static std::function<bool()> g_pump;
+void setAppletPump(std::function<bool()> pump) { g_pump = std::move(pump); }
+
+extern "C" void __real_appletHolderJoin(AppletHolder* h);
+extern "C" void __wrap_appletHolderJoin(AppletHolder* h) {
+    if (g_pump) {
+        bool asked = false;
+        while (!appletHolderCheckFinished(h)) {
+            if (!asked && g_pump()) {
+                Result rc = appletHolderRequestExitOrTerminate(h, 15000000000ULL);
+                log("HOME while applet open: request exit 0x%X", rc);
+                asked = true;
+            }
+            svcSleepThread(10000000ULL);
+        }
+    }
+    __real_appletHolderJoin(h);
 }
 
 // ---------- вібрація ----------

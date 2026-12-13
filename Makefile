@@ -40,7 +40,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 TARGET		:=	onyxshell
 APP_TITLE	:=	onyxshell
 APP_AUTHOR	:=	onyxshell
-APP_VERSION	:=	1.0.48
+APP_VERSION	:=	1.0.49
 BUILD		:=	build
 SOURCES		:=	source source/nanovg
 DATA		:=	data
@@ -69,7 +69,7 @@ CFLAGS	+=	$(INCLUDE) -D__SWITCH__ $(NXS_DEFS) -I$(PORTLIBS)/include/SDL2 -D_GNU_
 CXXFLAGS	:= $(CFLAGS) -std=gnu++20 -fno-rtti -fno-exceptions
 
 ASFLAGS	:=	-g $(ARCH)
-LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
+LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) -Wl,--wrap=appletHolderJoin
 
 LIBS	:= -lavformat -lavcodec -ldav1d -lswresample -lswscale -lavutil -lSDL2_ttf -lharfbuzz -lfreetype -lbz2 -lSDL2_image -lpng16 -ljpeg -lwebp -lSDL2 -lglad -lEGL -lglapi -ldrm_nouveau -lz -lstdc++ -lnx -lm
 
