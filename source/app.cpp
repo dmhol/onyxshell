@@ -1071,19 +1071,8 @@ void App::drawRow(float dt) {
             textCentered(firstLetter(t.g.name), int(64 * t.scale), Semi, x + s / 2, y + s / 2, withA(INK, .9f));
         }
         strokeRound(x, y, s, s, 16 * t.scale, 1, withA(INK, .08f));
-        if (isActive(i)) {
-            float k = s / SMALL;
-            const char* badge = gameShown ? T("Призупинено") : T("Запуск…");
-            float bw = textWidth(badge, int(13 * k), Medium) + 26 * k;
-            fillRound(x + 12 * k, y + 12 * k, bw, 26 * k, 13 * k, rgb(0x000000, 170));
-            fillCircle(x + 24 * k, y + 25 * k, 3 * k, INK);
-            textMid(badge, int(13 * k), Medium, x + 32 * k, y + 25 * k, INK);
-            float cx = x + s - 28 * k, cy = y + s - 28 * k;
-            fillCircle(cx, cy, 16 * k, rgb(0x000000, 170));
-            line(cx - 5 * k, cy - 5 * k, cx + 5 * k, cy + 5 * k, 2 * k, INK);
-            line(cx + 5 * k, cy - 5 * k, cx - 5 * k, cy + 5 * k, 2 * k, INK);
-            hits.push_back({ { cx - 18 * k, cy - 18 * k, 36 * k, 36 * k }, HCloseGame, i, 0 });
-        }
+        if (isActive(i))                                      // запущена гра: лише крапка акценту під плиткою, обкладинка чиста
+            fillCircle(x + s / 2, BOTTOM + 10, 3.5f, accent());
         hits.push_back({ { x, y, s, s }, HTile, i, 0 });
     };
     for (int i = 0; i < n; i++) {
@@ -1106,8 +1095,9 @@ void App::drawRow(float dt) {
     float cx = EDGE + gi * STEP - vs - 20, cy = BOTTOM + 18;
     // під грою — лише скільки всього награно, без дати останнього запуску
     std::string sub = g.playMinutes ? i18n::fmt("Награно %s", fmtPlay(g.playMinutes).c_str()) : std::string();
+    if (isActive(gi)) sub = std::string(gameShown ? T("Призупинено") : T("Запуск…")) + (sub.empty() ? "" : " · " + sub);
     text(g.name, 22, Semi, cx, cy, withA(INK, capA), Left, 600);
-    text(sub, 14, Regular, cx, cy + 32, withA(INK2, capA), Left, 600);
+    text(sub, 14, Regular, cx, cy + 32, withA(isActive(gi) ? accent() : INK2, capA), Left, 600);   // запущена гра — статус кольором акценту
 }
 
 void App::drawDock(float dt) {
