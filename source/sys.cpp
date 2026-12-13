@@ -549,6 +549,19 @@ static std::function<bool()> g_pump;
 static AppletHolder* g_asked = nullptr;               // вікно, яке вже попросили закритися
 void setAppletPump(std::function<bool()> pump) { g_pump = std::move(pump); }
 
+// Перед кожним системним вікном оновити «кадр того, хто викликав» — його вікна (Альбом, клавіатура…) показують позаду себе.
+// Стандартне HOME-меню робить це перед відкриттям вікна; без нього Альбом ~30 с чекає кадр і падає (2168-0002).
+extern "C" Result __real_appletCreateLibraryApplet(AppletHolder* h, AppletId id, LibAppletMode mode);
+extern "C" Result __wrap_appletCreateLibraryApplet(AppletHolder* h, AppletId id, LibAppletMode mode) {
+#ifdef NXS_QLAUNCH
+    Result cap = appletUpdateCallerAppletCaptureImage();
+    log("applet %d: caller capture 0x%X", int(id), cap);
+#endif
+    Result rc = __real_appletCreateLibraryApplet(h, id, mode);
+    log("applet %d: create 0x%X", int(id), rc);
+    return rc;
+}
+
 extern "C" bool __real_appletHolderCheckFinished(AppletHolder* h);
 extern "C" bool __wrap_appletHolderCheckFinished(AppletHolder* h) {
     bool done = __real_appletHolderCheckFinished(h);
