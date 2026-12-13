@@ -28,7 +28,7 @@ const uint32_t PLACEHOLDER[6] = { 0x7a3b34, 0x2f6f5b, 0xa55a36, 0x35658f, 0x8f6a
 
 // Розкладка як на Xbox: ряд ігор унизу, вибрана плитка більша і стоїть першою зліва; меню — значками вгорі по центру
 constexpr float SMALL = 168, BIGS = 232, GAP = 16, STEP = SMALL + GAP, EDGE = 64, BOTTOM = 640;
-constexpr float DOCK_Y = 52, DOCK_R = 22;
+constexpr float DOCK_Y = 54, DOCK_R = 26;   // верхній рядок: усе вирівняно по цій лінії
 
 // Пружина (як у системному меню): швидко доходить до цілі з легким перельотом і відскоком.
 struct Spring {
@@ -977,18 +977,20 @@ void App::keyGlyph(const std::string& k, float& x, float y, bool measureOnly, fl
 
 void App::drawTop() {
     // профіль
-    float ax = EDGE, ay = 32;
+    const float AV = 44;
+    float ax = EDGE, ay = DOCK_Y - AV / 2;
     const std::string uname = curUser >= 0 ? users[curUser].name : T("Гравець");
     int nameW = textWidth(uname, 17, Medium);
-    if (zone == ZTop) strokeRound(ax - 8, ay - 8, 40 + 12 + nameW + 24, 56, 28, 3, accent());
-    { float ps = pressScale("top"); if (ps < 1) { ax += 20 * (1 - ps); ay += 20 * (1 - ps); } }
-    if (curUser >= 0 && avatars[curUser]) image(avatars[curUser], ax, ay, 40 * pressScale("top"), 40 * pressScale("top"), 20 * pressScale("top"));
-    else { fillCircle(ax + 20, ay + 20, 20, RAISE2); strokeCircle(ax + 20, ay + 20, 20, 1, LINE2); textCentered(firstLetter(uname), 16, Semi, ax + 20, ay + 20, INK); }
-    textMid(uname, 17, Medium, ax + 52, ay + 20, INK);
-    hits.push_back({ { ax - 8, ay - 8, 40.f + 12 + nameW + 24, 56 }, HAvatar, 0, 0 });
+    if (zone == ZTop) strokeRound(ax - 6, ay - 6, AV + 12 + nameW + 22, AV + 12, (AV + 12) / 2, 2.5f, accent());
+    { float ps = pressScale("top"); if (ps < 1) { ax += AV / 2 * (1 - ps); ay += AV / 2 * (1 - ps); } }
+    const float as = AV * pressScale("top");
+    if (curUser >= 0 && avatars[curUser]) image(avatars[curUser], ax, ay, as, as, as / 2);
+    else { fillCircle(ax + AV / 2, ay + AV / 2, AV / 2, RAISE2); strokeCircle(ax + AV / 2, ay + AV / 2, AV / 2, 1, LINE2); textCentered(firstLetter(uname), 17, Semi, ax + AV / 2, ay + AV / 2, INK); }
+    textMid(uname, 17, Medium, EDGE + AV + 12, DOCK_Y, INK);
+    hits.push_back({ { EDGE - 6, DOCK_Y - AV / 2 - 6, AV + 12 + nameW + 22, AV + 12 }, HAvatar, 0, 0 });
 
     // праворуч: годинник, батарея, Wi-Fi, контролери (лише коли від'єднані)
-    float x = 1280 - EDGE, cy = 52;
+    float x = 1280 - EDGE, cy = DOCK_Y;
     int cw = textWidth(clockStr, 17, Medium);
     textMid(clockStr, 17, Medium, x, cy, INK, Right);
     if (unread) fillCircle(x - cw - 10, cy, 4, accent());                       // є непрочитані сповіщення
@@ -1140,7 +1142,7 @@ void App::drawDock(float dt) {
     // Меню — значками вгорі по центру, між профілем і годинником (як на Xbox). Фокус: значок пружинисто росте,
     // кругла рамка кольору акценту їде між значками, під значком з'являється підпис. Звуки — системні.
     const bool inDock = zone == ZDock;
-    auto cxOf = [](int i) { return 640 + (i - (DOCK_N - 1) / 2.f) * 60; };
+    auto cxOf = [](int i) { return 640 + (i - (DOCK_N - 1) / 2.f) * 66; };
     dockRingA = approach(dockRingA, inDock ? 1.f : 0.f, dt, 18);
     if (!dockRingInit) { dockRing = { cxOf(di), 0 }; dockRingInit = true; }
     dockRing.step(cxOf(di), dt, 5.5f, .6f);
@@ -1150,9 +1152,11 @@ void App::drawDock(float dt) {
         dockSp[i].step(f ? 1.15f : 1.f, dt, 5.f, .45f);
         const float r = DOCK_R * dockSp[i].x * pressScale("dock" + std::to_string(i));
         dockFoc[i] = approach(dockFoc[i], f ? 1.f : 0.f, dt, 16);
-        if (dockFoc[i] > .01f) fillCircle(cx, cy, r, withA(INK, .1f * dockFoc[i]));
-        icon(DOCK_ICON[i], cx, cy, 22 * r / DOCK_R, mix(INK2, INK, dockFoc[i]));
-        hits.push_back({ { cx - 28, cy - 28, 56, 56 }, HDock, i, 0 });
+        // темний напівпрозорий круг з контуром — значок не губиться на світлому фоні (як на Xbox)
+        fillCircle(cx, cy, r, mix(rgb(0x000000, 120), rgb(0x3a3a3a, 200), dockFoc[i]));
+        strokeCircle(cx, cy, r, 1, withA(INK, .18f + .1f * dockFoc[i]));
+        icon(DOCK_ICON[i], cx, cy, 24 * r / DOCK_R, mix(withA(INK, .85f), INK, dockFoc[i]));
+        hits.push_back({ { cx - 32, cy - 32, 64, 64 }, HDock, i, 0 });
     }
     if (dockRingA > .01f) {
         const float r = DOCK_R * dockSp[di].x * pressScale("dock" + std::to_string(di)) + 4;
@@ -1230,7 +1234,7 @@ void App::drawToast(float dt) {
     int tw = std::max(textWidth(title, 15, Semi), body.empty() ? 0 : textWidth(body, 14, Regular));
     tw = std::min(tw, maxw);
     const float h = body.empty() ? 60 : 72, w = 16 + 40 + 14 + tw + 22;
-    const float x = 1280 - EDGE - w + (1 - toastA) * 40, y = 84;
+    const float x = 1280 - EDGE - w + (1 - toastA) * 40, y = DOCK_Y + DOCK_R + 16;
     NVGpaint sh = nvgBoxGradient(vg, x, y + 6, w, h, 10, 22, nvgRGBA(0, 0, 0, Uint8(150 * toastA)), nvgRGBA(0, 0, 0, 0));
     nvgBeginPath(vg); nvgRect(vg, x - 30, y - 20, w + 60, h + 60); nvgFillPaint(vg, sh); nvgFill(vg);
     fillRound(x, y, w, h, 10, withA(rgb(0x24262a), .96f * toastA));
