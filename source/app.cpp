@@ -229,6 +229,16 @@ private:
     // Сон: перед ним малювання повністю зупиняється — інакше програма може застрягти на виводі кадру,
     // коли система вимикає екран, і консоль не прокинеться. Знову малюємо після «прокинулись» (26) або першого вводу.
     bool asleep = false;
+    // Чи меню зараз на екрані. Системному меню am надсилає 1 («на передній план») і 2 («у фон»),
+    // а стан фокусу libnx для нього не оновлюється — через це меню малювало у фоні і зависало на виводі кадру.
+    bool inFront = true;
+    bool onScreen() const {
+#ifdef NXS_QLAUNCH
+        return inFront || !sys::game::active();          // без гри на екрані може бути лише меню
+#else
+        return appletGetFocusState() == AppletFocusState_InFocus;
+#endif
+    }
     void goSleep() {
 #ifdef NXS_QLAUNCH
         asleep = true; sys::log("sleep requested"); sys::sleepNow();
@@ -1540,7 +1550,7 @@ void App::draw(float dt) {
         }
         return;
     }
-    bool paused = appletGetFocusState() != AppletFocusState_InFocus || (pw.percent <= 15 && !pw.charger);
+    bool paused = !onScreen() || (pw.percent <= 15 && !pw.charger);
     bg::draw(time, ground(), accent(), INK, paused);
     if (zone == ZLock) { if (bg::active()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f)); drawLock(); drawToast(dt); return; }
     if (bg::active()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f));
@@ -1570,7 +1580,12 @@ void App::draw(float dt) {
 
 void App::onMessage(u32 msg) {
 #ifdef NXS_QLAUNCH
-    bool front = appletGetFocusState() == AppletFocusState_InFocus;
+    switch (msg) {
+    case 1: inFront = true; break;                           // меню на передньому плані
+    case 2: inFront = false; break;                          // меню у фоні (гра чи інше вікно)
+    default: break;
+    }
+    bool front = onScreen();
     switch (msg) {
     case 20:   // коротке натискання HOME
         if (nowSec() - homeAt < .4f) break;                 // уже оброблено іншим каналом (реальний час: поки йде гра, time стоїть)
@@ -1696,7 +1711,7 @@ int App::run() {
         while (R_SUCCEEDED(appletGetMessage(&msg))) { sys::log("message %u", msg); onMessage(msg); appletProcessMessage(msg); }
         for (int gm; (gm = sys::popGeneralChannel()) >= 0;) if (gm == 2) onMessage(20);   // RequestHomeMenu
         if (sys::homeButtonPressed() && nowSec() - homeHidAt > .5f) { homeHidAt = nowSec(); sys::log("HOME (hid)"); onMessage(20); }
-        if (sys::game::active() && appletGetFocusState() != AppletFocusState_InFocus) gameShown = true;
+        if (sys::game::active() && !onScreen()) gameShown = true;
         u64 gid = sys::game::id();
         int reason = sys::game::poll();
         if (reason >= 0) {
@@ -1715,7 +1730,7 @@ int App::run() {
             prev = armGetSystemTick();
             continue;
         }
-        if (appletGetFocusState() != AppletFocusState_InFocus) {      // на екрані гра чи системне вікно — не малюємо
+        if (!onScreen()) {                                            // на екрані гра — не малюємо
             static u64 beat = 0;                                         // діагностика: цикл меню живий у фоні
             if (armTicksToNs(armGetSystemTick() - beat) > 10000000000ULL) { beat = armGetSystemTick(); sys::log("background alive, game %d", int(sys::game::active())); }
             svcSleepThread(16000000ULL);

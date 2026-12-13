@@ -40,7 +40,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 TARGET		:=	onyxshell
 APP_TITLE	:=	onyxshell
 APP_AUTHOR	:=	onyxshell
-APP_VERSION	:=	1.0.45
+APP_VERSION	:=	1.0.46
 BUILD		:=	build
 SOURCES		:=	source source/nanovg
 DATA		:=	data
