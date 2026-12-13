@@ -1674,6 +1674,9 @@ int App::run() {
 #ifdef NXS_QLAUNCH
     zone = ZLock;                         // як у стандартного меню: після ввімкнення — екран блокування
     sys::log("onyxshell " NXS_VERSION " started as HOME menu");
+    // Як справжнє HOME-меню: першим ділом застосувати налаштування простою (автосон, затемнення).
+    // Схоже, лише після цього am вважає системне меню готовим і надсилає йому натискання HOME/живлення.
+    { Result rc = appletLoadAndApplyIdlePolicySettings(); sys::log("idle policy: 0x%X", rc); }
     sys::homeButtonInit();
     {   // скільки пам'яті система дала процесу HOME-меню і скільки з неї взяла купа
         u64 total = 0, used = 0;
@@ -1713,6 +1716,8 @@ int App::run() {
             continue;
         }
         if (appletGetFocusState() != AppletFocusState_InFocus) {      // на екрані гра чи системне вікно — не малюємо
+            static u64 beat = 0;                                         // діагностика: цикл меню живий у фоні
+            if (armTicksToNs(armGetSystemTick() - beat) > 10000000000ULL) { beat = armGetSystemTick(); sys::log("background alive, game %d", int(sys::game::active())); }
             svcSleepThread(16000000ULL);
             prev = armGetSystemTick();
             continue;
