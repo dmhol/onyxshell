@@ -222,6 +222,7 @@ private:
     float setA = 0, setScroll = 0, setRing = 0;
     std::vector<float> setKnob;
     // сумісність з утилітами на SD
+    bool bootMarked = false;   // HOME-меню: запобіжник від циклу падінь уже скинуто
     u64 ovlCombo = 0; sys::HblKey hbl; u64 memMB = 0, memPeakMB = 0, memResMB = 0;
     bool keyHeld(u64 k) { return k && (padGetButtons(&pad) & k); }
     void openSettings();
@@ -1674,6 +1675,7 @@ int App::run() {
             notify(reason == 0 ? i18n::fmt("«%s» закрито", name.c_str()) : i18n::fmt("«%s» завершилась з помилкою", name.c_str()));
             for (auto& t : tiles) if (t.g.id == gid) { std::vector<sys::Game> one{ t.g }; sys::refreshStats(one, curUser >= 0 ? users[curUser].uid : AccountUid{}); t.g = one[0]; }
             rebuildView(gid);
+            sys::menuToForeground();                                  // гра закрилась — екран явно повертаємо меню
         }
         if (appletGetFocusState() != AppletFocusState_InFocus) {      // на екрані гра чи системне вікно — не малюємо
             svcSleepThread(16000000ULL);
@@ -1682,6 +1684,13 @@ int App::run() {
         }
 #else
         if (!running || !appletMainLoop()) break;
+#endif
+#ifdef NXS_QLAUNCH
+        if (!bootMarked && time > 5.f) {                              // меню живе 5 с — старт вдався, скидаємо запобіжник
+            if (FILE* f = fopen("sdmc:/config/onyxshell/boot_guard", "w")) { fputs("0", f); fclose(f); }
+            bootMarked = true;
+            sys::log("boot ok");
+        }
 #endif
         u64 now = armGetSystemTick();
         float dt = std::min(0.1f, float(armTicksToNs(now - prev)) / 1e9f);
