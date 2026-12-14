@@ -26,7 +26,7 @@ NSP = os.path.join(ROOT, "core", "onyxcore.nsp")
 UI_NRO = os.path.join(ROOT, "onyxshell.nro")
 UI_REMOTE = "/config/onyxshell/onyxshell.nro"
 DIR = "/atmosphere/contents/0100000000001000"
-LDIR = "/atmosphere/contents/0100000000001009"   # стара установка onyxloader (постійно на місці редактора Mii) — прибираємо
+LDIR = "/atmosphere/contents/0100000000001009"   # onyxloader постійно в слоті редактора Mii — через нього запускається інтерфейс
 LOADER_REMOTE = "/config/onyxshell/onyxloader.nsp"   # onyxloader тепер тут: ядро віддає його системі лише на мить запуску
 OVL = "/atmosphere/contents/010000000000100C/exefs.nsp"   # onyxoverlay — на місці системного оверлея
 PARTS = [(DIR + "/exefs.nsp", DIR + "/exefs.nsp.off"), (OVL, OVL + ".off")]
@@ -83,8 +83,7 @@ def status(f):
     pon, poff = PARTS[1]
     print("onyxoverlay:", "увімкнено" if size(f, pon) is not None else "вимкнено (.off)" if size(f, poff) is not None else "не встановлено")
     print("onyxloader:", "на місці (config/onyxshell)" if size(f, LOADER_REMOTE) is not None else "НЕМАЄ")
-    if size(f, LDIR + "/exefs.nsp") is not None or size(f, LDIR + "/exefs.nsp.off") is not None:
-        print("  увага: у слоті редактора Mii лежить стара установка onyxloader (install її прибере)")
+    print("  слот редактора Mii:", "onyxloader" if size(f, LDIR + "/exefs.nsp") is not None else "НЕМАЄ (інтерфейс не запуститься)")
     print("Інтерфейс:", f"на місці ({ui} байт)" if ui else "НЕМАЄ — ядро поверне стандартне меню")
     return on, off, ui
 

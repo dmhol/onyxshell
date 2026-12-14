@@ -115,6 +115,14 @@ void exit();
 
 void log(const char* fmt, ...);
 std::string nroTitle(const char* path);
+// Homebrew для бібліотеки: усі .nro у sdmc:/switch і на рівень глибше (як hbmenu / Kefir Hub). Шукаються у фоновому потоці.
+struct Nro { std::string path, name; std::vector<u8> iconJpg; u64 size = 0; bool same = false; };
+// Пошук іде у фоні. Файли з тим самим шляхом і розміром, що в prev, не перечитуються: такий запис повертається
+// з same = true і без значка — значок (і вже готову текстуру) інтерфейс бере зі свого старого списку.
+// У потік ідуть лише шлях, назва й розмір, без даних значків.
+void startScanNros(const std::vector<Nro>& prev = {});
+bool nrosReady();
+std::vector<Nro> takeNros();                // забирає готовий список (відсортований за назвою)
 bool launchNro(const char* path);         // попросити onyxloader запустити .nro, коли інтерфейс закриється
 void openLoader();
 bool showOverlay();

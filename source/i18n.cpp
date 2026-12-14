@@ -126,7 +126,7 @@ static const char* const EN[][2] = {
     // екран блокування
     { "Натисни будь-яку кнопку тричі", "Press any button three times" },
     { "Закрити гру й запустити іншу?", "Close the game and start another?" }, { "Ні", "No" }, { "Так", "Yes" },
-    { "Закрити гру?", "Close the game?" }, { "Видалити гру?", "Delete the game?" }, { "Видалити гру", "Delete game" },
+    { "Закрити гру?", "Close the game?" }, { "Видалити гру?", "Delete the game?" }, { "Гру буде видалено.", "The game will be deleted." }, { "Видалити гру", "Delete game" },
     { "Щоб грати знову, її доведеться встановити заново.", "To play again, you'll have to reinstall it." },
     { "Грати", "Play" }, { "Награно", "Played" }, { "Запусків", "Launches" }, { "зараз", "current" },
     { "Відкрий hbmenu через гру з утриманою R — тоді ігри запускатимуться.", "Open hbmenu through a game while holding R, then games will launch." },
@@ -143,6 +143,9 @@ static const char* const EN[][2] = {
     { "Змінити хват і порядок", "Change grip and order" },
     { "Не вдалося записати запит на SD-карту", "Couldn't write the request to the SD card" },
     { "Додати", "Add" }, { "Пропускати вибір користувача", "Skip user selection" },
+    // бібліотека
+    { "Ігри", "Games" }, { "Немає .nro", "No .nro files" },
+    { "Сортування: %s", "Sort: %s" }, { "за назвою", "name" }, { "остання гра", "last played" }, { "час у грі", "play time" },
 };
 
 static const std::unordered_map<std::string_view, const char*>& table() {

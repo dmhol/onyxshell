@@ -76,7 +76,9 @@ inline std::string firstLetter(const std::string& s) {
     return s.substr(0, n);
 }
 
-struct Tile { sys::Game g; Image icon; bool tried = false; float scale = 1.f; Spring sp{ 1.f, 0.f }; Color tint{}; };
+// Назва під плиткою бібліотеки рахується один раз: ширина повної назви і коротка версія з трикрапкою.
+struct LibName { std::string shortName; int width = -1; };
+struct Tile { sys::Game g; Image icon; bool tried = false; float scale = 1.f; Spring sp{ 1.f, 0.f }; Color tint{}; LibName ln; };
 // Значки пунктів і круглого значка вгорі вікна
 enum MIcon { MINone, MISleep, MIRestart, MIPower, MIPen, MIFace, MIPlus, MIPlay, MITrash, MIInfo, MIAlbum, MIKefir, MISwap, MIClose };
 struct Opt { std::string label, hint; bool danger = false; std::function<void()> fn; int icon = MINone; Image img{}; std::string glyph; };
@@ -92,9 +94,10 @@ struct Modal {
     std::vector<std::pair<std::string, std::string>> stats;   // значення — підпис (награно, запусків)
     Color glow{}; bool hasGlow = false;                       // світіння кольору гри позаду вікна
     bool people = false;                                      // вибір профілю: аватари в ряд (opts — профілі, img — аватари)
+    int focus = -1;                                           // кнопка у фокусі на старті (-1 — головна)
 };
 enum Zone { ZRow, ZDock, ZTop, ZModal, ZLock, ZSet, ZLib };
-enum HitKind { HTile, HDock, HAvatar, HOpt, HShade, HBlock, HSetSec, HSetItem, HTopIcon, HLib };
+enum HitKind { HTile, HDock, HAvatar, HOpt, HShade, HBlock, HSetSec, HSetItem, HTopIcon, HLib, HLibTab };
 
 // Налаштування: розділи ліворуч, пункти праворуч.
 enum SetKind { SToggle, SChoice, SAction, SInfo };
@@ -272,9 +275,11 @@ private:
     void drawLock();
     void closeFor(const std::function<void()>& f);   // Альбом / hbmenu: попросити ядро і закрити інтерфейс
     Zone lastZone = ZRow;
-    void openModal(Modal m) { if (zone != ZModal) { beforeModal = zone; snd::play(snd::DialogOpen); } modal = std::move(m); mi = modal.pair && modal.opts.size() > 1 ? 1 : 0; zone = ZModal; }
+    void openModal(Modal m) { if (zone != ZModal) { beforeModal = zone; snd::play(snd::DialogOpen); } modal = std::move(m); mi = modal.focus >= 0 ? modal.focus : modal.pair && modal.opts.size() > 1 ? 1 : 0; zone = ZModal; }
     void mIcon(int k, float cx, float cy, Color c);
     Modal gameModal(const Tile* t, const std::string& title);
+    void drawGameCard(float a);
+    bool drawButtonBar(float x, float by, float W, float BAR, float a, float* rt);
     const Tile* tileOf(u64 id) const { for (auto& t : tiles) if (t.g.id == id) return &t; return nullptr; }
     void closeModal() { zone = beforeModal; }
     void openQS();
@@ -324,17 +329,34 @@ private:
     // бібліотека: сітка всіх ігор, як у SteamOS
     Spring libSp;   // перехід головна ↔ бібліотека: 0 — головна, 1 — бібліотека (з легким перельотом)
     int li = 0; float libA = 0, libScroll = 0, libDragStart = 0; Spring libRing[4]; bool libRingInit = false;
+    // Вкладки бібліотеки: 0 — ігри, 1 — homebrew (.nro з sdmc:/switch). Ланцюжок бамперів: головна ⟵L ігри R⟶ homebrew.
+    int libTab = 0, hi = 0; float libScrollTab[2] = { 0, 0 };
+    int libGrowFor = -1; float libMarq = 0;               // біжучий рядок назви вибраної плитки
+    Spring libTabSp;                                      // підкладка вибраної вкладки їде між вкладками
+    int libPrevTab = 0; float libSwitch = 1, libSwitchDir = 1;   // анімація перемикання сіток між вкладками
+    std::vector<sys::Nro> nros; std::vector<Image> nroIcon; std::vector<u8> nroTried; std::vector<LibName> nroName; bool nrosLoaded = false;
+    int libFreeRow[2] = { -1, -1 };                      // ряд, для якого востаннє звільняли далекі значки
+    void setLibTab(int t) {
+        if (t == libTab) return;
+        libScrollTab[libTab] = libScroll; libPrevTab = libTab; libSwitchDir = t > libTab ? 1.f : -1.f; libSwitch = 0;
+        libTab = t; libScroll = libScrollTab[t]; libRingInit = false;   // звук і вібрація — від зміни фокуса
+    }
     // Бібліотека має власний порядок — за назвою (головний ряд — останні запущені). libOrd: позиція в бібліотеці -> індекс у view.
     std::vector<int> libOrd;
     int lv(int k) const { return k >= 0 && k < int(libOrd.size()) ? libOrd[k] : k; }
     void openLibrary() {
-        if (view.empty()) return;
+        if (libTab != 0) { libScrollTab[libTab] = libScroll; libTab = 0; libScroll = libScrollTab[0]; libTabSp = { 0.f, 0.f }; }
+        libPrevTab = 0; libSwitch = 1;   // з головної R — завжди «Ігри»
+        if (nrosLoaded) sys::startScanNros(nros);      // нові чи змінені .nro на SD — у фоні, поки дивишся «Ігри»
         li = 0;
         for (int k = 0; k < int(libOrd.size()); k++) if (libOrd[k] == gi) li = k;
         libRingInit = false; zone = ZLib;
     }   // L / R — лише вібрація, без звуку
-    void closeLibrary() { gi = lv(li); freeRow = false; zone = ZRow; }
+    void closeLibrary() { if (libTab == 0) gi = lv(li); freeRow = false; zone = ZRow; }
     void drawLibrary(float dt);
+    void drawLibGrid(int tab, float dx, float alpha, bool live, float dt);
+    void drawLibName(const std::string& name, LibName& ln, float x, float cy, float w, bool focused, float a);
+    void openNro(const std::string& path);      // .nro з бібліотеки — через onyxloader, як Kefir Hub
     void openSettingsAt(int section) { openSettings(); si = section; sj = 0; buildSettings(); }
     void buildSettings();
     void settingsChange(int dir);

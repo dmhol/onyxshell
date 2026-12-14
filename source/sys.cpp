@@ -9,6 +9,8 @@
 #include <cstdlib>
 #include <unistd.h>
 #include <dirent.h>
+#include <strings.h>
+#include <sys/stat.h>
 #include <sys/stat.h>
 #include <cctype>
 #include <cstdarg>
@@ -48,8 +50,10 @@ static std::mutex gamesMx;
 static std::vector<Game> loaded;
 static std::atomic<bool> ready{ false };
 
+static void nroJoin();
 void exit() {
     if (loader.joinable()) loader.join();
+    nroJoin();
     if (okSetcal) setcalExit();
     if (okSet) setExit();
     if (okCaps) capsaExit();
@@ -726,6 +730,84 @@ std::string nroTitle(const char* path) {
     fclose(f);
     return out;
 }
+
+// .nro: за кодом програми (розмір — у заголовку, 0x18) лежить блок ASET: значок (JPEG) і NACP з назвою.
+static bool readNro(const char* path, Nro& out) {
+    FILE* f = fopen(path, "rb");
+    if (!f) return false;
+    bool ok = false;
+    u32 size = 0; u8 aset[0x38] = {};
+    if (fseek(f, 0x18, SEEK_SET) == 0 && fread(&size, 4, 1, f) == 1 && fseek(f, size, SEEK_SET) == 0 &&
+        fread(aset, sizeof aset, 1, f) == 1 && memcmp(aset, "ASET", 4) == 0) {
+        u64 iconOff = 0, iconSize = 0, nacpOff = 0, nacpSize = 0;
+        memcpy(&iconOff, aset + 0x08, 8); memcpy(&iconSize, aset + 0x10, 8);
+        memcpy(&nacpOff, aset + 0x18, 8); memcpy(&nacpSize, aset + 0x20, 8);
+        if (nacpSize >= 0x3000) {                     // назва — з першого непорожнього мовного запису NACP (0x300 байт кожен)
+            static char nacp[0x3000];
+            if (fseek(f, long(size + nacpOff), SEEK_SET) == 0 && fread(nacp, 1, sizeof nacp, f) == sizeof nacp)
+                for (int l = 0; l < 16 && out.name.empty(); l++) out.name.assign(nacp + l * 0x300, strnlen(nacp + l * 0x300, 0x200));
+        }
+        if (iconSize > 0 && iconSize < (256u << 10)) {
+            out.iconJpg.resize(iconSize);
+            if (fseek(f, long(size + iconOff), SEEK_SET) != 0 || fread(out.iconJpg.data(), 1, iconSize, f) != iconSize) out.iconJpg.clear();
+        }
+        ok = true;
+    }
+    fclose(f);
+    if (ok && out.name.empty()) {                     // без NACP — ім'я файла без .nro
+        const char* b = strrchr(path, '/'); out.name = b ? b + 1 : path;
+        if (out.name.size() > 4) out.name.resize(out.name.size() - 4);
+    }
+    return ok;
+}
+
+static std::thread nroThread;
+static std::mutex nroMx;
+static std::vector<Nro> nroList;
+static std::atomic<bool> nroReady{ false }, nroBusy{ false };
+
+void startScanNros(const std::vector<Nro>& prev) {
+    if (nroBusy || nroReady) return;                  // пошук уже йде або результат ще не забрали
+    if (nroThread.joinable()) nroThread.join();
+    nroBusy = true;
+    std::vector<Nro> old;
+    old.reserve(prev.size());
+    for (const auto& p : prev) { Nro k; k.path = p.path; k.name = p.name; k.size = p.size; old.push_back(std::move(k)); }
+    nroThread = std::thread([old = std::move(old)]() mutable {
+        std::vector<Nro> out;
+        int reread = 0;
+        auto isNro = [](const char* n) { const size_t l = strlen(n); return l > 4 && strcasecmp(n + l - 4, ".nro") == 0 && n[0] != '.'; };
+        auto addFile = [&](const std::string& p) {
+            struct stat st;
+            if (stat(p.c_str(), &st) != 0) return;
+            for (auto& o : old)                       // не змінився — беремо готове
+                if (o.size == u64(st.st_size) && o.path == p) { o.same = true; out.push_back(std::move(o)); o.path.clear(); return; }
+            Nro r; r.path = p; r.size = u64(st.st_size);
+            if (readNro(p.c_str(), r)) { out.push_back(std::move(r)); reread++; }
+        };
+        if (DIR* d = opendir("sdmc:/switch")) {
+            while (dirent* e = readdir(d)) {
+                if (e->d_name[0] == '.') continue;
+                const std::string p = std::string("sdmc:/switch/") + e->d_name;
+                if (e->d_type == DT_DIR) {
+                    if (DIR* d2 = opendir(p.c_str())) {
+                        while (dirent* e2 = readdir(d2)) if (e2->d_type != DT_DIR && isNro(e2->d_name)) addFile(p + "/" + e2->d_name);
+                        closedir(d2);
+                    }
+                } else if (isNro(e->d_name)) addFile(p);
+            }
+            closedir(d);
+        }
+        std::sort(out.begin(), out.end(), [](const Nro& a, const Nro& b) { return strcasecmp(a.name.c_str(), b.name.c_str()) < 0; });
+        log("homebrew: %d .nro, перечитано %d", int(out.size()), reread);
+        std::lock_guard<std::mutex> lk(nroMx);
+        nroList = std::move(out);
+        nroReady = true; nroBusy = false;
+    });
+}
+static void nroJoin() { if (nroThread.joinable()) nroThread.join(); }
+bool nrosReady() { return nroReady; }
+std::vector<Nro> takeNros() { std::lock_guard<std::mutex> lk(nroMx); nroReady = false; return std::move(nroList); }
 
 bool launchNro(const char* path) {
     {   // ми вже всередині onyxloader: просимо його запустити .nro, коли інтерфейс закриється (як hbmenu)

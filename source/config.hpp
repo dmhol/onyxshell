@@ -10,7 +10,7 @@ struct Config {
     int accent = 5;        // 5 — від гри (як на Xbox)
     std::string background = "topo";
     int dim = 50;          // затемнення фону, %
-    int sort = 0;          // 0 — нещодавні, 1 — за назвою, 2 — час у грі
+    int sort = 0;          // бібліотека (Y): 0 — за назвою, 1 — остання гра, 2 — час у грі
     bool haptics = true;
     bool sounds = true;
     int lang = 0;          // мова оболонки: 0 — українська, 1 — English

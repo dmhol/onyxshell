@@ -9,7 +9,7 @@
 namespace icons {
 
 enum Id { Album, Search, Controller, Settings, Homebrew, Power, Wifi, Bluetooth, Plane, Speaker, Sun, Moon, Restart, Kefir,
-          Joycons, Person, Amiibo, HomeScreen, COUNT };
+          Joycons, Person, Amiibo, HomeScreen, LibGames, LibHomebrew, COUNT };
 
 constexpr float W = 2.4f;                 // товщина лінії в сітці 24×24
 
@@ -268,6 +268,38 @@ inline void draw(Pen& pen, Id id, float cx, float cy, float size) {
         n = rrect(t.X(5.6f), t.Y(10.6f), 3.4f * t.k, 3.4f * t.k, .9f * t.k, v); pen.fill(v, n);
         n = rrect(t.X(10.1f), t.Y(9.8f), 4.6f * t.k, 4.6f * t.k, 1.1f * t.k, v); pen.fill(v, n);
         n = rrect(t.X(15.8f), t.Y(10.6f), 3.4f * t.k, 3.4f * t.k, .9f * t.k, v); pen.fill(v, n);
+        break;
+    }
+    case LibGames: {                       // вкладка «Ігри»: два Joy-Con, обидва нахилені вліво; на лівому хрестовина, на правому стік угорі
+        const float ang = -14 * float(M_PI) / 180, c = std::cos(ang), sn = std::sin(ang), w = 2.2f * t.k, wd = 1.6f * t.k;
+        for (int side = 0; side < 2; side++) {
+            const float ox = side ? 17.1f : 6.9f, oy = 12;          // вісь повороту — центр половинки
+            auto R = [&](float x, float y, float& X, float& Y) {    // сітка → поворот → екран
+                const float dx = x - ox, dy = y - oy;
+                X = t.X(ox + dx * c - dy * sn); Y = t.Y(oy + dx * sn + dy * c);
+            };
+            float v[2 * 32];
+            const int n = side ? rrect4(13.6f, 3.4f, 7, 17.2f, 0, 4.2f, 4.2f, 0, v) : rrect4(3.4f, 3.4f, 7, 17.2f, 4.2f, 0, 0, 4.2f, v);
+            for (int i = 0; i < n; i++) R(v[2 * i], v[2 * i + 1], v[2 * i], v[2 * i + 1]);
+            pen.poly(v, n, w, true);
+            if (!side) {                                            // хрестовина
+                float a[4], b[4];
+                R(6.9f, 11.2f, a[0], a[1]); R(6.9f, 15.2f, a[2], a[3]); pen.poly(a, 2, wd, false);
+                R(4.9f, 13.2f, b[0], b[1]); R(8.9f, 13.2f, b[2], b[3]); pen.poly(b, 2, wd, false);
+            } else {                                                // стік — кільце
+                float x, y; R(17.1f, 8.4f, x, y);
+                pen.arc(x, y, 1.6f * t.k, 0, 2 * float(M_PI), wd);
+            }
+        }
+        break;
+    }
+    case LibHomebrew: {                    // вкладка «Homebrew»: плитка програми (відкрита справа) і гайковий ключ на куті
+        t.poly({ 12.4f, 3.4f, 6.6f, 3.4f }, false, 2.2f); t.arc(6.6f, 6.6f, 3.2f, 180, 270, 2.2f);
+        t.poly({ 3.4f, 6.6f, 3.4f, 17.4f }, false, 2.2f); t.arc(6.6f, 17.4f, 3.2f, 90, 180, 2.2f);
+        t.poly({ 6.6f, 20.6f, 10, 20.6f }, false, 2.2f); t.poly({ 3.4f, 9, 12, 9 }, false, 2.2f);
+        // гайковий ключ: контур (голова з пащею вгору-вправо, ручка вниз-вліво)
+        static const float wr[] = { 20.20f, 12.60f, 20.36f, 13.33f, 20.35f, 14.09f, 20.18f, 14.82f, 19.85f, 15.49f, 19.38f, 16.08f, 18.79f, 16.55f, 18.12f, 16.88f, 17.39f, 17.05f, 16.63f, 17.06f, 15.90f, 16.90f, 12.60f, 20.20f, 11.95f, 20.48f, 11.24f, 20.43f, 10.64f, 20.06f, 10.27f, 19.46f, 10.22f, 18.75f, 10.50f, 18.10f, 13.80f, 14.80f, 13.64f, 14.07f, 13.65f, 13.31f, 13.82f, 12.58f, 14.15f, 11.91f, 14.62f, 11.32f, 15.21f, 10.85f, 15.88f, 10.52f, 16.61f, 10.35f, 17.37f, 10.34f, 18.10f, 10.50f, 16.40f, 12.20f, 16.80f, 13.90f, 18.50f, 14.30f };
+        t.polyv(wr, int(sizeof wr / sizeof wr[0]) / 2, true, 2.2f);
         break;
     }
     case Kefir:                            // літера K (Kefir Hub замість hbmenu)

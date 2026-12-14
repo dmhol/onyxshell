@@ -63,6 +63,49 @@ Modal App::gameModal(const Tile* t, const std::string& title) {
     return m;
 }
 
+// Вікно гри як на Switch 2: обкладинка ліворуч, назва й текст праворуч, дві кнопки на всю ширину знизу.
+void App::drawGameCard(float a) {
+    const float W = 640, PAD = 36, S = 150, GAP = 32, BAR = 76, TX = PAD + S + GAP, TW = W - TX - PAD;
+    auto wrap = [&](const std::string& str, int size, Weight wt, float maxw, int maxLines) {
+        std::vector<std::string> out; std::string cur, word;
+        auto flush = [&] {
+            std::string t = cur.empty() ? word : cur + " " + word;
+            if (textWidth(t, size, wt) > int(maxw) && !cur.empty()) { out.push_back(cur); cur = word; } else cur = t;
+            word.clear();
+        };
+        for (char c : str) { if (c == ' ') flush(); else word += c; }
+        flush(); if (!cur.empty()) out.push_back(cur);
+        if (int(out.size()) > maxLines) {                       // задовгі назви — три рядки, останній з трикрапкою
+            std::string last = out[maxLines - 1];
+            for (int k = maxLines; k < int(out.size()); k++) last += " " + out[k];
+            out.resize(maxLines); out.back() = ellipsize(last, size, wt, int(maxw));
+        }
+        return out;
+    };
+    const auto titleL = wrap(modal.title, 24, Semi, TW, 3);
+    const auto subL = modal.sub.empty() ? std::vector<std::string>{} : wrap(modal.sub, 17, Regular, TW, 3);
+    const float textH = titleL.size() * 30 + (subL.empty() ? 0 : 10 + subL.size() * 23);
+    const float bodyH = std::max(S, textH) + 2 * PAD, H = bodyH + BAR;
+
+    fillRect(0, 0, 1280, 720, rgb(0x000000, Uint8(190 * a)));
+    hits.push_back({ { 0, 0, 1280, 720 }, HShade, 0, 0 });
+    const float x = 640 - W / 2, y = 360 - H / 2 + (1 - a) * 12, sc = .965f + .035f * a;
+    nvgSave(vg);
+    nvgTranslate(vg, 640, 360); nvgScale(vg, sc, sc); nvgTranslate(vg, -640, -360);
+    fillRound(x, y, W, H, R_L, withA(rgb(C_DIALOG), a));
+    hits.push_back({ { x, y, W, H }, HBlock, 0, 0 });
+
+    image(modal.icon, x + PAD, y + (bodyH - S) / 2, S, S, R_M, a);
+    float cy = y + (bodyH - textH) / 2;
+    for (auto& l : titleL) { textMid(l, 24, Semi, x + TX, cy + 15, withA(INK, a)); cy += 30; }
+    if (!subL.empty()) { cy += 10; for (auto& l : subL) { textMid(l, 17, Regular, x + TX, cy + 11, withA(INK3, a)); cy += 23; } }
+
+    float rt[5] = {};
+    if (drawButtonBar(x, y + bodyH, W, BAR, a, rt))
+        shimmerStroke(a, rt[0], rt[1], rt[2], rt[3], [&] { nvgRoundedRect(vg, rt[0] + FOCUS_W / 2, rt[1] + FOCUS_W / 2, rt[2] - FOCUS_W, rt[3] - FOCUS_W, rt[4] - FOCUS_W / 2); });
+    nvgRestore(vg);
+}
+
 // «Хто грає?»: лише заголовок і аватари в ряд; рамка — як у верхньому меню (вистрибує на новому, рівно дихає).
 void App::drawPeople(float a) {
     const int n = int(modal.opts.size());
@@ -97,12 +140,35 @@ void App::drawPeople(float a) {
     nvgRestore(vg);
 }
 
+// Смуга кнопок по низу вікна (як на Switch 2): тонка лінія зверху й між кнопками; підпис білий у фокусі,
+// приглушений без фокуса, небезпечна дія — червонуватим. Повертає рамку фокуса в rt.
+bool App::drawButtonBar(float x, float by, float W, float BAR, float a, float* rt) {
+    const int n = int(modal.opts.size());
+    const Color SURF2 = rgb(C_DIALOG_HI), SEP = rgb(C_SEP_DIALOG);
+    const float cw = W / n;
+    bool ring = false;
+    fillRect(x, by, W, 1, withA(SEP, a));
+    for (int i = 0; i < n; i++) {
+        const Opt& o = modal.opts[i];
+        const bool f = i == mi && zone == ZModal;
+        const float cx0 = x + i * cw;
+        if (i > 0) fillRect(cx0, by, 1, BAR, withA(SEP, a));
+        if (pressScale("opt" + std::to_string(i)) < .995f) fillRect(cx0 + 1, by + 1, cw - 2, BAR - 2, withA(SURF2, a));   // натиснута
+        const Color c = o.danger ? rgb(0xff8a80) : f || n == 1 ? INK : INK2;
+        textMid(o.label, 20, Semi, cx0 + cw / 2, by + BAR / 2, withA(c, a), Center, int(cw - 24));
+        if (f) { rt[0] = cx0 + 8; rt[1] = by + 8; rt[2] = cw - 16; rt[3] = BAR - 16; rt[4] = R_M - 4; ring = true; }
+        hits.push_back({ { cx0, by, cw, BAR }, HOpt, i, 0 });
+    }
+    return ring;
+}
+
 void App::drawModal() {
     if (modalA < .01f) return;
     const float a = modalA;
     if (modal.people) { drawPeople(a); return; }
+    if (modal.pair && modal.icon && !modal.cover2) { drawGameCard(a); return; }
     // Як вікна Switch у темній темі: сіре вікно, кнопки на всю ширину знизу через тонку лінію, головна дія — кольоровим текстом
-    const Color SURF = rgb(C_DIALOG), SURF2 = rgb(C_DIALOG_HI), SEP = rgb(C_SEP_DIALOG);
+    const Color SURF = rgb(C_DIALOG), SURF2 = rgb(C_DIALOG_HI);
     const float W = 440, PAD = 28, IW = W - 2 * PAD, BAR = 64;
     fillRect(0, 0, 1280, 720, rgb(0x000000, Uint8(190 * a)));
     hits.push_back({ { 0, 0, 1280, 720 }, HShade, 0, 0 });
@@ -209,20 +275,7 @@ void App::drawModal() {
         keyGlyph("B", gx, cy - 3, false, gw);
         nvgGlobalAlpha(vg, 1);
         textMid(back, 13, Regular, gx + 8, cy + 10, withA(INK3, a));
-    } else {
-        const float by = y + H - BAR, cw = W / n;
-        fillRect(x, by, W, 1, withA(SEP, a));
-        for (int i = 0; i < n; i++) {
-            const Opt& o = modal.opts[i];
-            const bool primary = n == 1 || i == 1;
-            const float cx0 = x + i * cw;
-            if (i > 0) fillRect(cx0, by, 1, BAR, withA(SEP, a));
-            if (pressScale("opt" + std::to_string(i)) < .995f) fillRect(cx0 + 1, by + 1, cw - 2, BAR - 2, withA(SURF2, a));   // натиснута
-            textMid(o.label, 18, Medium, cx0 + cw / 2, by + BAR / 2, withA(primary ? accent() : INK, a), Center, int(cw - 24));
-            if (i == mi && zone == ZModal) { rt[0] = cx0 + 6; rt[1] = by + 6; rt[2] = cw - 12; rt[3] = BAR - 12; rt[4] = R_S; ring = true; }
-            hits.push_back({ { cx0, by, cw, BAR }, HOpt, i, 0 });
-        }
-    }
+    } else ring = drawButtonBar(x, y + H - BAR, W, BAR, a, rt);
     if (ring) shimmerStroke(a, rt[0], rt[1], rt[2], rt[3], [&] { nvgRoundedRect(vg, rt[0] + FOCUS_W / 2, rt[1] + FOCUS_W / 2, rt[2] - FOCUS_W, rt[3] - FOCUS_W, rt[4] - FOCUS_W / 2); });   // перелив, як скрізь
     nvgRestore(vg);
 }
