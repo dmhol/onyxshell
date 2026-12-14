@@ -568,7 +568,7 @@ void App::draw(float dt) {
     }
     bool paused = !onScreen() || (pw.percent <= 15 && !pw.charger);
     bg::draw(time, ground(), accent(), INK, paused);
-    if (zone == ZLock) { if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f)); drawLock(); return; }
+    if (zone == ZLock) { if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f)); drawLock(dt); return; }
     if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f));
 
     // перехід між вкладками (R / L): ряд з'їжджає вліво, бібліотека виїжджає справа
@@ -628,23 +628,53 @@ void App::lockPress(u64 key) {
     }
 }
 
-void App::drawLock() {
-    text(clockStr, 156, Semi, 60, 150, INK);
-    textMid(dateStr, 24, Medium, 66, 372, INK2);
+void App::drawLock(float dt) {
+    text(clockStr, 164, Semi, 60, 128, INK);
+    textMid(dateStr, 28, Medium, 66, 344, INK2);
     drawStatus(1280 - EDGE, TOP_Y, false, false);            // той самий рядок статусу, що й на головному екрані (без годинника)
-    if (sys::game::active())
+
+    if (sys::game::active()) {
         for (auto& t : tiles) if (t.g.id == sys::game::id()) {
-            if (t.icon) image(t.icon, 64, 600, 56, 56, 12); else fillRound(64, 600, 56, 56, 12, t.tint);
-            textMid(t.g.name, 16, Medium, 136, 616, INK, Left, 420);
-            textMid(T("Призупинено"), 13, Regular, 136, 640, INK2);
+            constexpr float S = 116, Y = 540, R = R_M;
+            if (!t.icon && !t.tried && !t.g.iconJpg.empty()) {
+                t.icon = imageFromMemory(t.g.iconJpg.data(), t.g.iconJpg.size());
+                t.tried = true;
+            }
+            NVGpaint sh = nvgBoxGradient(vg, EDGE, Y + 10, S, S, R, 28, nvgRGBA(0, 0, 0, 150), nvgRGBA(0, 0, 0, 0));
+            nvgBeginPath(vg); nvgRect(vg, EDGE - 36, Y - 20, S + 72, S + 72); nvgFillPaint(vg, sh); nvgFill(vg);
+            if (t.icon) image(t.icon, EDGE, Y, S, S, R);
+            else {
+                fillRound(EDGE, Y, S, S, R, t.tint);
+                textCentered(firstLetter(t.g.name), 44, Semi, EDGE + S / 2, Y + S / 2, withA(INK, .9f));
+            }
+            textMid(t.g.name, 24, Medium, EDGE + S + 22, Y + S / 2, INK, Left, 640);
+            break;
         }
-    const std::string hint = T("Натисни будь-яку кнопку тричі");
-    int hw = textWidth(hint, 16, Regular);
-    float hx = 1280 - EDGE - hw;
-    textMid(hint, 16, Regular, hx, 628, INK2);
+    }
+
+    const float rx = 1280 - EDGE;
+    textMid(T("Натисни тричі"), 26, Medium, rx, 588, INK, Right);
+
+    constexpr float segW = 60, segH = 12, segGap = 14, totW = 3 * segW + 2 * segGap, segY = 628;
+    const float sx0 = rx - totW;
+    nvgBeginPath(vg);
+    for (int i = 0; i < 3; i++) nvgRoundedRect(vg, sx0 + i * (segW + segGap), segY, segW, segH, segH / 2);
+    nvgFillColor(vg, nvgRGBA(INK.r, INK.g, INK.b, 61));
+    nvgFill(vg);
+
+    nvgBeginPath(vg);
+    bool anyLit = false;
     for (int i = 0; i < 3; i++) {
-        float cx = hx - 16 - (2 - i) * 18;
-        if (i < lockN) fillCircle(cx, 628, 5, INK); else strokeCircle(cx, 628, 5, 1.5f, INK3);
+        lockSp[i].step(i < lockN ? 1.f : 0.f, dt, 6.2f, .5f);
+        const float k = std::clamp(lockSp[i].x, 0.f, 1.f);
+        if (k > .02f) {
+            nvgRoundedRect(vg, sx0 + i * (segW + segGap), segY, segW * k, segH, segH / 2);
+            anyLit = true;
+        }
+    }
+    if (anyLit) {
+        nvgFillColor(vg, nvgRGBA(INK.r, INK.g, INK.b, INK.a));
+        nvgFill(vg);
     }
 }
 

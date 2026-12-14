@@ -124,7 +124,7 @@ static const char* const EN[][2] = {
     { "Скинути пошук", "Clear search" }, { "Опції", "Options" }, { "Назад", "Back" }, { "Відкрити", "Open" },
     { "Змінити профіль", "Change profile" }, { "Вкладки", "Tabs" }, { "Вибрати", "Select" },
     // екран блокування
-    { "Натисни будь-яку кнопку тричі", "Press any button three times" },
+    { "Натисни будь-яку кнопку тричі", "Press any button three times" }, { "Натисни тричі", "Press three times" },
     { "Закрити гру й запустити іншу?", "Close the game and start another?" }, { "Ні", "No" }, { "Так", "Yes" },
     { "Закрити гру?", "Close the game?" }, { "Видалити гру?", "Delete the game?" }, { "Гру буде видалено.", "The game will be deleted." }, { "Видалити гру", "Delete game" },
     { "Щоб грати знову, її доведеться встановити заново.", "To play again, you'll have to reinstall it." },

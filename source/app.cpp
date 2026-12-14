@@ -574,7 +574,7 @@ void App::onMessage(u32 msg) {
         asleep = false;
         resumeAfterUnlock = !front && sys::game::active();
         if (!front) sys::menuToForeground();
-        zone = ZLock; lockN = 0; lockKey = 0; snd::play(snd::LockIn);
+        zone = ZLock; lockN = 0; lockKey = 0; for (auto& s : lockSp) s = {}; snd::play(snd::LockIn);
         break;
     case 33: notify(T("SD-карту вийнято")); break;
     default: break;
@@ -610,7 +610,7 @@ int App::run() {
     updateStatus();
 
     u64 prev = armGetSystemTick();
-    if (sys::homeFlags() & homeipc::FlagBoot) { zone = ZLock; snd::play(snd::LockIn); }   // екран блокування — лише після ввімкнення
+    if (sys::homeFlags() & homeipc::FlagBoot) { zone = ZLock; for (auto& s : lockSp) s = {}; snd::play(snd::LockIn); }   // екран блокування — лише після ввімкнення
     sys::log("onyxshell " NXS_VERSION " started under onyxcore");
     // поки відкрите вікно інтерфейсу (клавіатура, вибір гравця…): HOME від ядра закриває його
     sys::setAppletPump([this] {

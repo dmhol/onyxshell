@@ -273,13 +273,14 @@ private:
     u64 lastAlbum = 0;
     // екран блокування (режим HOME-меню)
     u64 lockKey = 0; int lockN = 0; bool resumeAfterUnlock = false;
+    Spring lockSp[3];
     std::string nameOf(u64 id) const { for (auto& t : tiles) if (t.g.id == id) return t.g.name; return T("гру"); }
     bool isActive(int idx) const {
         return idx >= 0 && idx < int(view.size()) && sys::game::active() && tiles[view[idx]].g.id == sys::game::id();
     }
     void onMessage(u32 msg);
     void lockPress(u64 key);
-    void drawLock();
+    void drawLock(float dt);
     void closeFor(const std::function<void()>& f);   // Альбом / hbmenu: попросити ядро і закрити інтерфейс
     Zone lastZone = ZRow;
     void openModal(Modal m) { if (zone != ZModal) { beforeModal = zone; snd::play(snd::DialogOpen); } modal = std::move(m); mi = modal.focus >= 0 ? modal.focus : modal.pair && modal.opts.size() > 1 ? 1 : 0; zone = ZModal; }
