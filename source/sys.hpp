@@ -7,6 +7,7 @@
 #include <functional>
 
 // Системний шар: усе, що звертається до сервісів консолі. UI про libnx нічого не знає.
+
 namespace sys {
 
 struct Game {
@@ -14,6 +15,7 @@ struct Game {
     std::string name, version;
     std::vector<u8> iconJpg;     // сира іконка з гри; текстуру робить UI на головному потоці
     u64 lastPlayed = 0;          // POSIX, 0 — не запускалась
+    u64 recordTime = 0;          // LastUpdated запису програми в ns — за ним порядок плиток (як у стоковому меню)
     u64 playMinutes = 0;
     u32 launches = 0;
     u8 startupUser = 0;          // NACP StartupUserAccount: 0 — профіль не потрібен
@@ -24,6 +26,7 @@ void startLoadingGames(AccountUid user);
 bool gamesReady();
 std::vector<Game> takeGames();            // забирає готовий список (один раз після кожного завантаження)
 void refreshStats(std::vector<Game>& games, AccountUid user);
+void refreshRecordTimes(std::vector<Game*>& games);
 
 struct Power { int percent = 0; bool charging = false; bool charger = false; bool docked = false; };
 Power power();
@@ -39,13 +42,9 @@ struct Pads {
 };
 Pads pads();
 
-bool  hasBrightness();  float brightness();  void setBrightness(float v);
-bool  hasVolume();      float volume();      void setVolume(float v);
 bool  wifiEnabled();    void  setWifi(bool on);
 bool  bluetoothEnabled(); void setBluetooth(bool on);
 
-float temperatureC();
-void  storage(NcmStorageId id, s64& freeB, s64& totalB);
 std::string firmware();
 std::string atmosphere();
 bool  rebootGoesToPayload();             // є atmosphere/reboot_payload.bin
@@ -55,8 +54,6 @@ std::vector<User> users();
 AccountUid lastUser();
 
 bool deleteGame(u64 id);                  // повністю прибрати гру з консолі (як «Видалити програму» в стандартному меню)
-bool canLaunch();                         // лише в режимі програми (не аплета)
-bool launch(u64 id);
 void reboot();
 void shutdown();
 
@@ -72,6 +69,7 @@ std::string deviceName();               void setDeviceName(const std::string& n)
 struct Sleep { int handheld = 2, console = 0; bool media = false, wakeOnPower = true; };   // плани — як SetSysHandheldSleepPlan / SetSysConsoleSleepPlan
 Sleep sleepSettings();                  void setSleepSettings(const Sleep& s);
 bool  albumOnSd();                      void setAlbumOnSd(bool sd);
+bool  skipUserSelect();                  void setSkipUserSelect(bool on);    // як у стоковому меню: лише коли профіль один
 bool  nfcEnabled();                     void setNfc(bool on);
 bool  usb3Enabled();                    void setUsb3(bool on);
 bool  autoUpdate();                     void setAutoUpdate(bool on);         // автооновлення ігор
@@ -107,24 +105,28 @@ u64  overlayCombo();                    // комбінація Ultrahand/Tesla 
 struct HblKey { u64 key = 0; bool needHeld = false; };   // needHeld — hbmenu відкривається з Альбому лише з утриманою кнопкою
 HblKey hblKey();                        // atmosphere/config/override_config.ini, [hbl_config] override_key
 std::string keyName(u64 key);
-u64  usedMemoryMB();                    // скільки з купи реально зайнято зараз (malloc)
-u64  peakMemoryMB();                    // найбільше, скільки купа виростала (з цього рахуємо розмір для HOME-меню)
-u64  reservedMemoryMB();                // скільки купи виділено процесу при старті
 
 void vibrateTick();
 void vibratePress();
+void vibrateRamp(float k);                // k 0…1
 void vibrateUpdate();                     // кожен кадр: гасить вібрацію після короткого імпульсу
 
 void init();
 void exit();
 
-void log(const char* fmt, ...);           // sdmc:/config/onyxshell/shell.log
+void log(const char* fmt, ...);
+std::string nroTitle(const char* path);
+bool launchNro(const char* path);         // попросити onyxloader запустити .nro, коли інтерфейс закриється
+void openLoader();
+bool showOverlay();
+bool showOverlayPower();
+bool showOverlayNotif();
+bool showOverlayNotifs();                 // панель одразу на вкладці «Сповіщення»                  // плашка нового сповіщення — в onyxoverlay                  // вікно живлення onyxoverlay                       // попросити службу onyxoverlay показати панель поверх гри                        // відкрити «редактор Mii», на місці якого стоїть onyxloader   // назва програми з NACP усередині .nro   // шлях .nro з romfs форвардера (nextNroPath), або ""                   // зайнятість спільного пулу пам'яті системних вікон           // sdmc:/config/onyxshell/shell.log
 u64 albumCount();                         // скільки знімків/відео в Альбомі (SD + пам'ять) — для сповіщення «знімок збережено»
 
-#ifdef NXS_QLAUNCH
 // ---- режим заміни HOME-меню (системний аплет) ----
 namespace game {
-    int  start(u64 id, u8 startupUser);   // 1 — запущено, 0 — вибір гравця скасовано, -1 — помилка
+    int  start(u64 id, u8 startupUser, AccountUid user = {});   // user — уже вибраний профіль; 1 — запущено, 0 — скасовано, -1 — помилка
     bool active();                        // гра запущена (на екрані чи призупинена)
     u64  id();
     void toForeground();                  // повернутися в гру
@@ -132,9 +134,8 @@ namespace game {
     int  poll();                          // -1 — нічого; інакше гра завершилась (код причини)
 }
 void menuToForeground();
-bool homeButtonInit();                    // подія кнопки HOME від hid:sys — приходить і тоді, коли на екрані гра
-bool homeButtonPressed();                 // true один раз на кожне натискання
 void sleepNow();
-int  popGeneralChannel();                 // id повідомлення від системи (2 — HOME), -1 — нічого
-#endif
+bool popEvent(u32& ev);                   // наступне повідомлення системи від ядра (номери — як у am; 1005/1006 — вимкнути/перезавантажити)
+u64  homeFlags();                         // homeipc::FlagBoot / FlagAfterAlbum — з чим ядро нас запустило
+bool quitRequested();                     // інтерфейс має закритися (Альбом чи hbmenu відкриються після нас)
 }

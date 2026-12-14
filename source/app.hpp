@@ -1,0 +1,346 @@
+#pragma once
+// Інтерфейс onyxshell: спільні типи, константи й клас App. Реалізація — app.cpp, home.cpp, modal.cpp, settings.cpp.
+#include "gfx.hpp"
+#include "sys.hpp"
+#include "style.hpp"
+#include "theme.hpp"
+using namespace style;
+#include <strings.h>
+#include "homeipc.hpp"
+#include "bg.hpp"
+#include "config.hpp"
+#include "version.hpp"
+#include "sound.hpp"
+#include <unistd.h>
+#include <cctype>
+#include "i18n.hpp"
+#include <switch.h>
+#include <vector>
+#include <string>
+#include <functional>
+#include <cmath>
+#include <cstdio>
+using namespace gfx;
+
+namespace ui {
+
+
+// ---------- палітра й розміри (як у макеті) ----------
+inline const Color INK = rgb(0xece8e1), INK2 = rgb(0xa8a39b), INK3 = rgb(0x77726b);
+inline const Color RAISE = rgb(0x000000), RAISE2 = rgb(0x46423e), DANGER = rgb(0xf09a8f);
+inline const Color LINE = withA(INK, .12f), LINE2 = withA(INK, .2f);
+inline const uint32_t ACCENTS[5] = { 0x6b9bff, 0x4fc7b0, 0xf0a95e, 0xf2827a, 0xece8e1 };
+inline const char* ACCENT_NAMES[6] = { "Синій", "Бірюзовий", "Бурштин", "Корал", "Білий", "Від гри" };
+constexpr int ACCENT_GAME = 5;   // колір береться з обкладинки вибраної гри (як на Xbox)
+inline const uint32_t PLACEHOLDER[6] = { 0x7a3b34, 0x2f6f5b, 0xa55a36, 0x35658f, 0x8f6a2c, 0x94485a };
+
+// Розкладка як на Xbox: ряд ігор унизу, вибрана плитка більша і стоїть першою зліва; меню — значками вгорі по центру
+constexpr float SMALL = 168, BIGS = 232, GAP = 16, STEP = SMALL + GAP, EDGE = 64, BOTTOM = 640;
+constexpr float DOCK_Y = 54, DOCK_R = 26;   // верхній рядок: усе вирівняно по цій лінії
+
+// Пружина (як у системному меню): швидко доходить до цілі з легким перельотом і відскоком.
+struct Spring {
+    float x = 0, v = 0;
+    void step(float target, float dt, float freq = 5.f, float damping = .7f) {
+        const float w = 2 * float(M_PI) * freq;
+        int n = std::max(1, int(std::ceil(dt / .004f)));       // дрібні кроки — стабільно на будь-якому dt
+        float h = dt / n;
+        for (int i = 0; i < n; i++) { v += (-w * w * (x - target) - 2 * damping * w * v) * h; x += v * h; }
+    }
+};
+
+inline float nowSec() { return float(armTicksToNs(armGetSystemTick()) / 1000000ULL) / 1000.f; }   // реальний час, с
+
+inline float approach(float cur, float target, float dt, float speed = 14.f) {
+    return cur + (target - cur) * (1.f - std::exp(-dt * speed));
+}
+
+inline std::string fmtPlay(u64 m) {
+    char b[48];
+    if (m < 60) snprintf(b, sizeof b, T("%u хв"), unsigned(m));
+    else if (m % 60) snprintf(b, sizeof b, T("%u год %u хв"), unsigned(m / 60), unsigned(m % 60));
+    else snprintf(b, sizeof b, T("%u год"), unsigned(m / 60));
+    return b;
+}
+
+inline std::string lowerAscii(std::string s) { for (auto& c : s) if (c >= 'A' && c <= 'Z') c += 32; return s; }
+
+inline std::string firstLetter(const std::string& s) {
+    if (s.empty()) return "?";
+    size_t n = 1;
+    while (n < s.size() && (Uint8(s[n]) & 0xC0) == 0x80) n++;
+    return s.substr(0, n);
+}
+
+struct Tile { sys::Game g; Image icon; bool tried = false; float scale = 1.f; Spring sp{ 1.f, 0.f }; Color tint{}; };
+// Значки пунктів і круглого значка вгорі вікна
+enum MIcon { MINone, MISleep, MIRestart, MIPower, MIPen, MIFace, MIPlus, MIPlay, MITrash, MIInfo, MIAlbum, MIKefir, MISwap, MIClose };
+struct Opt { std::string label, hint; bool danger = false; std::function<void()> fn; int icon = MINone; Image img{}; std::string glyph; };
+// Спливне вікно (як у SteamOS / Xbox): вузьке, по центру; вгорі картка гри, круглий значок або аватар, під ним заголовок.
+// pair — дві кнопки поруч: opts[0] — «Ні» (B), opts[1] — головна (A, світла, у фокусі). Інакше — пункти списком.
+struct Modal {
+    std::string title, sub; std::vector<Opt> opts;
+    Image icon{};                     // картка гри
+    Image cover2{};                   // друга картка («закрити й запустити іншу»)
+    int badge = MINone;               // круглий значок, коли картки немає
+    Image avatar{}; std::string letter;   // аватар профілю
+    bool pair = false;
+    std::vector<std::pair<std::string, std::string>> stats;   // значення — підпис (награно, запусків)
+    Color glow{}; bool hasGlow = false;                       // світіння кольору гри позаду вікна
+    bool people = false;                                      // вибір профілю: аватари в ряд (opts — профілі, img — аватари)
+};
+struct Notif { std::string msg; Color c; bool hasColor; std::string time; };
+enum Zone { ZRow, ZDock, ZTop, ZModal, ZLock, ZSet, ZLib };
+enum HitKind { HTile, HDock, HAvatar, HOpt, HShade, HBlock, HSetSec, HSetItem, HTopIcon, HLib };
+
+// Налаштування: розділи ліворуч, пункти праворуч.
+enum SetKind { SToggle, SChoice, SAction, SInfo };
+struct SetItem {
+    SetKind kind; std::string label, value;     // value — для вибору, дії й відомостей
+    bool on = false, danger = false;
+    std::function<void(int)> change;            // перемикач/дія: 0; вибір: -1 / +1
+};
+struct SetSection { std::string name, note; std::vector<SetItem> items; };
+struct Rect { float x, y, w, h; };
+struct Hit { Rect r; HitKind kind; int idx, sub; };
+
+// Панель керування (згори): плитки-перемикачі й рядки фокусу
+// Центр керування — панель зліва з вкладками (L / R), як ігровий оверлей: пункти кожної вкладки — рядки фокуса.
+constexpr int CC_TABS = 5;
+
+struct DockItem { const char* name; const char* icon; };
+// Швидкі налаштування в доку немає: вони відкриваються кнопкою −, утриманням HOME або свайпом від правого краю.
+// Homebrew у доку немає: hbmenu відкривається, як і в стандартному меню, через Альбом з утриманою R
+// Бібліотека — не в меню: між головним екраном і бібліотекою перемикають бампери L / R
+constexpr int DOCK_N = 6;   // п'ятий — hbmenu: значок Kefir, якщо hbmenu.nro — Kefir Hub; без hbmenu.nro його немає (dockAt)
+inline const DockItem DOCK[DOCK_N] = {
+    { "Альбом", "album" }, { "Пошук", "search" }, { "Контролери", "controller" },
+    { "Налаштування", "settings" }, { "hbmenu", "hbmenu" }, { "Живлення", "power" } };
+// індекси іконок у icons[]: 0 альбом, 1 пошук, 2 контролер, 3 повзунки, 4 homebrew, 5 живлення, 6 дзвіночок, 7 шестірня
+constexpr int ICON_BELL = 6, ICON_GEAR = 7, ICON_LIBRARY = 8, DOCK_ALBUM = 0;
+constexpr int ICON_KEFIR = 9;
+inline const int DOCK_ICON[DOCK_N] = { 0, 1, 2, ICON_GEAR, 4, 5 };   // hbmenu (Kefir Hub) — перед «Живленням»
+constexpr int ICON_HOMEBREW = 4;
+
+class App {
+public:
+    int run();
+
+private:
+    // стан
+    Config cfg;
+    bool running = true, dirty = false;
+    float dirtyTimer = 0;
+    std::vector<Tile> tiles;
+    std::vector<int> view;
+    bool loading = true;
+    int gi = 0, di = 0, mi = 0;
+    Zone zone = ZRow, beforeModal = ZRow;
+    std::string query;
+    Modal modal;
+    std::vector<Notif> notifs;
+    int unread = 0;
+    std::vector<Hit> hits;
+    std::vector<std::pair<Rect, u64>> hintHits;
+
+    // анімації
+    std::vector<Rect> tileRects; Spring rowRing[4];
+    Spring ringPop{ 1.f, 0.f }; int ringFor = -1;      // «підскок» рамки при зміні вибраної гри (ряд і бібліотека)
+    void holdRing(float x, float y, float w, float h, float rad, float p);
+    void gameRing(float x, float y, float w, float h, float rad, float alpha, int key, float dt) {
+        if (key != ringFor) { ringFor = key; ringPop = { 1.07f, 0.f }; }   // нова гра — рамка з'являється трохи більшою
+        ringPop.step(1.f, dt, 7.f, .42f);
+        const float g = 4, t = FOCUS_W;                      // зазор від плитки і товщина
+        const float s = ringPop.x, ew = (w + 2 * (g + t)) * s, eh = (h + 2 * (g + t)) * s;
+        const float ex = x + w / 2 - ew / 2, ey = y + h / 2 - eh / 2;
+        const float pulse = .5f + .5f * std::sin(time * 2 * float(M_PI) / 1.2f);   // м'яка пульсація кольору
+        const Color c = mix(accent(), rgb(0xffffff), .15f + .35f * pulse);
+        strokeRound(ex, ey, ew, eh, rad + g + t, t, withA(c, alpha));
+    }   // прямокутники плиток у ряду (для екрана запуску) і рамка фокуса
+    float scroll = 0, ringX = 0, ringA = 0, capA = 0, modalA = 0;
+    // закриття запущеної гри: утримати X на її плитці HOLD_CLOSE с (кільце по рамці фокуса), відпустив — скасовано
+    static constexpr float HOLD_CLOSE = .9f;
+    float holdX = 0, holdTickAt = 0;
+    bool holdDone = false;
+    bool ringInit = false;
+    Spring ringSp;
+    std::string lastFocusSig;
+    float time = 0;
+
+    // статус
+    sys::Power pw; sys::Net nt; sys::Pads pads;
+    bool statusInit = false, lowWarned = false;
+    float statusTimer = 0;
+    std::string clockStr = "--:--", dateStr;
+    s32 tzOffset = 0;
+    u64 nowPosix = 0;
+
+    // профілі
+    std::vector<sys::User> users;
+    std::vector<Image> avatars;
+    int curUser = -1;
+
+    // натискання: елемент коротко «присідає», а дія виконується після цього (як у системному меню)
+    std::string pressKey; float pressT = 1;
+    std::function<void()> pending; float pendingT = 0;
+    Spring pressSp{ 1.f, 0.f };
+    void pressFx(const std::string& k, bool sound = true) {
+        const bool dockKey = k.rfind("dock", 0) == 0;
+        if (!sound || dockKey) {}
+        else if (k.rfind("tile", 0) == 0) snd::play(isActive(atoi(k.c_str() + 4)) ? snd::Resume : snd::Launch);
+        else if (k.rfind("lib", 0) == 0) snd::play(isActive(atoi(k.c_str() + 3)) ? snd::Resume : snd::LibDecide);
+        else if (k == "top") snd::play(snd::AccDecide);
+        else snd::play(snd::Decide);
+        if (cfg.haptics) sys::vibratePress();
+        pressKey = k; pressT = 0; pressSp.x = 1.f; pressSp.v = dockKey ? -5.f : -3.6f; }   // «удар» вниз, далі пружина повертає
+    float pressScale(const std::string& k) const {
+        if (k != pressKey || pressT > 1.2f) return 1.f;
+        return pressSp.x;
+    }
+    void later(std::function<void()> f, float d = .13f) { pending = std::move(f); pendingT = d; }
+    std::vector<bg::Option> bgs;
+    int bgIndex = 0;
+    std::string infoFw, infoAms; s64 nandFree = 0, nandTotal = 0;
+
+    // ресурси
+    Image icons[10];
+    bool kefir = false;                                   // sdmc:/hbmenu.nro — це Kefir Hub: на кнопці hbmenu значок Kefir
+    bool hasHb = false;                                   // є sdmc:/hbmenu.nro — у верхній панелі й доку кнопка hbmenu
+    bool loader = false;                                  // інтерфейс працює всередині onyxloader — .nro відкриваються напряму
+    int dockN() const { return hasHb ? DOCK_N : DOCK_N - 1; }
+    int dockAt(int pos) const { return !hasHb && pos >= 4 ? pos + 1 : pos; }   // позиція в доку -> пункт DOCK
+    void openKefir();
+    void powerScreen(bool off);                         // як у стандартного меню: екран зі значком перед перезавантаженням / вимкненням
+
+    // ввід
+    PadState pad;
+    u64 heldDir = 0; float repeatT = 0;
+    bool touching = false; float tx0 = 0, ty0 = 0, tx = 0, ty = 0;
+    enum Drag { DNone, DRow, DLib } drag = DNone;
+    float dragOff = 0; bool dragMoved = false;
+    bool freeRow = false; float freeTarget = 0;
+    int lastScrollTile = -100000;                 // для «клацання» при свайпі: на якій плитці зараз край ряду   // ряд прокручено пальцем незалежно від вибору
+    float velX = 0, lastTx = 0, flingT = 0;   // швидкість пальця для «вжуху» і час плавного гальмування
+
+    Color accCur = rgb(0xece8e1);                     // поточний акцент (плавно перетікає до цільового)
+    Color accent() const { return accCur; }
+    void updateAccent(float dt) {
+        Color tgt = rgb(ACCENTS[std::clamp(cfg.accent, 0, 4)]);
+        if (cfg.accent == ACCENT_GAME) {
+            tgt = rgb(0xece8e1);
+            if (!view.empty() && gi >= 0 && gi < int(view.size())) { const Tile& t = tiles[view[gi]]; if (t.icon && t.icon.tone) tgt = rgb(t.icon.tone); }
+        }
+        accCur = mix(accCur, tgt, 1.f - std::exp(-dt * 7.f));
+        // той самий колір — оверлею (рамка фокуса в панелі керування); пишемо лише коли ціль змінилась, не частіше ніж раз на 0,4 с
+        const unsigned want = (unsigned(tgt.r) << 16) | (unsigned(tgt.g) << 8) | tgt.b;
+        if (want != accWritten && armTicksToNs(armGetSystemTick() - accWrittenAt) > 400000000ULL) { theme::writeAccent(want); accWritten = want; accWrittenAt = armGetSystemTick(); }
+    }
+    unsigned accWritten = 0xFFFFFFFF; u64 accWrittenAt = 0;
+    Color ground() const { return rgb(bgs.empty() ? 0x000000 : bgs[bgIndex].ground); }
+
+    // --- логіка ---
+    void loadResources();
+    void rebuildView(u64 keepId = 0);
+    void updateStatus();
+    void notify(const std::string& m, const Color* c = nullptr);
+    bool soundsOk = false;
+    u64 lastAlbum = 0;
+    // екран блокування (режим HOME-меню)
+    u64 lockKey = 0; int lockN = 0; bool resumeAfterUnlock = false;
+    std::string nameOf(u64 id) const { for (auto& t : tiles) if (t.g.id == id) return t.g.name; return T("гру"); }
+    bool isActive(int idx) const {
+        return idx >= 0 && idx < int(view.size()) && sys::game::active() && tiles[view[idx]].g.id == sys::game::id();
+    }
+    void onMessage(u32 msg);
+    void lockPress(u64 key);
+    void drawLock();
+    void closeFor(const std::function<void()>& f);   // Альбом / hbmenu: попросити ядро і закрити інтерфейс
+    Zone lastZone = ZRow;
+    void openModal(Modal m) { if (zone != ZModal) { beforeModal = zone; snd::play(snd::DialogOpen); } modal = std::move(m); mi = modal.pair && modal.opts.size() > 1 ? 1 : 0; zone = ZModal; }
+    void mIcon(int k, float cx, float cy, Color c);
+    Modal gameModal(const Tile* t, const std::string& title);
+    const Tile* tileOf(u64 id) const { for (auto& t : tiles) if (t.g.id == id) return &t; return nullptr; }
+    void closeModal() { zone = beforeModal; }
+    void openQS();
+    void launch(int idx);
+    void openOptions(int idx);
+    void startGame(int idx);
+    void confirmDelete(int idx);
+    void openProfiles();
+    void openPeople(std::function<void(int)> pick, bool withAdd);   // «Хто грає?»: pick(i) — індекс у users
+    int launchUser = -1;                                // профіль, вибраний для наступного запуску гри
+    float peopleAt = 0; int peopleLast = -1;            // коли фокус перейшов на інший аватар — для «вистрибування» рамки
+    void drawPeople(float a);
+    void search();
+    void dockAction(int i);
+    void applyBg();
+    void markDirty() { dirty = true; dirtyTimer = 1.f; }
+
+    // --- налаштування ---
+    std::vector<SetSection> sets;
+    int si = 0, sj = 0; bool setInItems = false;
+    float setA = 0, setScroll = 0, setRing = 0;
+    std::vector<float> setKnob;
+    // сумісність з утилітами на SD
+    bool gameShown = false;
+    // Сон: перед ним малювання повністю зупиняється — інакше програма може застрягти на виводі кадру,
+    // коли система вимикає екран, і консоль не прокинеться. Знову малюємо після «прокинулись» (26) або першого вводу.
+    bool asleep = false;
+    // Чи меню зараз на екрані. Системному меню am надсилає 1 («на передній план») і 2 («у фон»),
+    // а стан фокусу libnx для нього не оновлюється — через це меню малювало у фоні і зависало на виводі кадру.
+    bool inFront = true;
+    // Віддати екран призупиненій грі. Одразу вважаємо себе у фоні: якщо почати кадр між тим, як гра забрала екран,
+    // і повідомленням 2 «у фоні», вивід кадру блокується назавжди — меню зависає і не чує HOME.
+    void giveScreenToGame() {
+        sys::game::toForeground();
+        inFront = false;
+    }
+    bool onScreen() const {
+        return inFront || !sys::game::active();          // без гри на екрані може бути лише меню
+    }
+    void goSleep() {
+        asleep = true; sys::log("sleep requested"); sys::sleepNow();
+    }    // гра вже побувала на екрані: до того — «Запуск…», після — «Призупинено»
+    float homeAt = -10;        // час останньої дії HOME: повідомлення системи й подія hid можуть прийти обидва   // HOME-меню: запобіжник від циклу падінь уже скинуто
+    u64 ovlCombo = 0; sys::HblKey hbl;
+    bool keyHeld(u64 k) { return k && (padGetButtons(&pad) & k); }
+    void openSettings();
+    // бібліотека: сітка всіх ігор, як у SteamOS
+    Spring libSp;   // перехід головна ↔ бібліотека: 0 — головна, 1 — бібліотека (з легким перельотом)
+    int li = 0; float libA = 0, libScroll = 0, libDragStart = 0; Spring libRing[4]; bool libRingInit = false;
+    // Бібліотека має власний порядок — за назвою (головний ряд — останні запущені). libOrd: позиція в бібліотеці -> індекс у view.
+    std::vector<int> libOrd;
+    int lv(int k) const { return k >= 0 && k < int(libOrd.size()) ? libOrd[k] : k; }
+    void openLibrary() {
+        if (view.empty()) return;
+        li = 0;
+        for (int k = 0; k < int(libOrd.size()); k++) if (libOrd[k] == gi) li = k;
+        libRingInit = false; zone = ZLib;
+    }   // L / R — лише вібрація, без звуку
+    void closeLibrary() { gi = lv(li); freeRow = false; zone = ZRow; }
+    void drawLibrary(float dt);
+    void openSettingsAt(int section) { openSettings(); si = section; sj = 0; buildSettings(); }
+    void buildSettings();
+    void settingsChange(int dir);
+    void reloadUsers();
+    void confirmHomeSwitch(bool toOriginal);
+    void drawSettings(float dt);
+
+    // --- ввід ---
+    void input(float dt);
+    void press(u64 k);
+    void handleTap(float x, float y);
+
+    // --- малювання ---
+    void draw(float dt);
+    void drawTop();
+    void drawRow(float dt);
+    void drawDock(float dt);
+    Spring dockSp[8], dockRing, dockPop{ 1.f, 0.f }; int dockLastDi = -1; float dockIconT[8] = { 10, 10, 10, 10, 10, 10, 10, 10 }; float dockFoc[8] = {}, dockRingA = 0, dockLabelA = 0; bool dockRingInit = false;
+    void drawHints();
+    void drawModal();
+    void keyGlyph(const std::string& k, float& x, float y, bool measureOnly, float& width);
+    void icon(int i, float cx, float cy, float size, Color c);
+};
+
+} // namespace ui

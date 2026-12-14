@@ -208,6 +208,9 @@ void draw(float t, Color ground, Color accent, Color ink, bool paused) {
     }
 }
 
+// після gfx::suspend() картинки недійсні — просто забуваємо їх (контекст, що їх мав, уже знищено)
+void dropGpu() { image = {}; video::img = {}; }
+
 void shutdown() {
     video::close();
     gfx::freeImage(image);

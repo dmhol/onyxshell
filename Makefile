@@ -40,21 +40,13 @@ include $(DEVKITPRO)/libnx/switch_rules
 TARGET		:=	onyxshell
 APP_TITLE	:=	onyxshell
 APP_AUTHOR	:=	onyxshell
-APP_VERSION	:=	1.0.65
+APP_VERSION	:=	1.0.121
 BUILD		:=	build
 SOURCES		:=	source source/nanovg
 DATA		:=	data
 INCLUDES	:=	include
 ROMFS	:=	romfs
 
-# Друга збірка — заміна HOME-меню (qlaunch): make QLAUNCH=1 -> qlaunch.nsp (exefs) для atmosphere/contents/0100000000001000
-ifeq ($(QLAUNCH),1)
-TARGET		:=	qlaunch
-BUILD		:=	build_qlaunch
-CONFIG_JSON	:=	qlaunch.json
-ROMFS		:=
-NXS_DEFS	:=	-DNXS_QLAUNCH
-endif
 
 #---------------------------------------------------------------------------------
 # options for code generation
@@ -64,14 +56,14 @@ ARCH	:=	-march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
 CFLAGS	:=	-g -Wall -O2 -ffunction-sections \
 			$(ARCH) $(DEFINES)
 
-CFLAGS	+=	$(INCLUDE) -D__SWITCH__ $(NXS_DEFS) -I$(PORTLIBS)/include/SDL2 -D_GNU_SOURCE=1
+CFLAGS	+=	$(INCLUDE) -D__SWITCH__ -I$(PORTLIBS)/include/SDL2 -D_GNU_SOURCE=1
 
 CXXFLAGS	:= $(CFLAGS) -std=gnu++20 -fno-rtti -fno-exceptions
 
 ASFLAGS	:=	-g $(ARCH)
-LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) -Wl,--wrap=appletHolderJoin -Wl,--wrap=appletHolderCheckFinished -Wl,--wrap=appletCreateLibraryApplet
+LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) -Wl,--gc-sections -Wl,--wrap=appletHolderJoin -Wl,--wrap=appletHolderCheckFinished -Wl,--wrap=appletCreateLibraryApplet
 
-LIBS	:= -lSDL2_ttf -lharfbuzz -lfreetype -lbz2 -lSDL2_image -lpng16 -ljpeg -lwebpdemux -lwebp -lSDL2 -lglad -lEGL -lglapi -ldrm_nouveau -lz -lstdc++ -lnx -lm
+LIBS	:= -lSDL2_image -lpng16 -ljpeg -lwebpdemux -lwebp -lSDL2 -lglad -lEGL -lglapi -ldrm_nouveau -lz -lstdc++ -lnx -lm
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level containing

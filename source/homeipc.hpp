@@ -1,0 +1,28 @@
+#pragma once
+// Обмін між onyxcore (ядро на місці qlaunch, без екрана) та інтерфейсом (вікно через onyxloader).
+// Кожне повідомлення — одне «сховище» am фіксованого розміру.
+#include <switch.h>
+
+namespace homeipc {
+constexpr u32 MAGIC = 0x58594E4F;   // "ONYX"
+enum Kind : u32 {
+    // система -> інтерфейс
+    Init       = 1,     // a: id запущеної гри (0 — немає), b: прапорці
+    AmEvent    = 2,     // a: повідомлення am (1, 2, 20, 21, 22, 23, 24, 26), 1005 вимкнути / 1006 перезавантажити,
+                        //    від onyxoverlay: 1010 відкрити налаштування, 1011 меню живлення, 1012 контролери
+    GameExited = 3,     // a: id гри, b: причина
+    Reply      = 4,     // a: результат команди
+    // інтерфейс -> система
+    Ready      = 10,
+    StartGame  = 11,    // a: id, b/c: профіль (AccountUid)
+    ResumeGame = 12,
+    CloseGame  = 13,
+    MenuFront  = 14,
+    Sleep      = 15,
+    OpenAlbum  = 16,    // після цього інтерфейс закривається; система відкриває Альбом, потім знову інтерфейс
+    Leaving    = 17,    // інтерфейс закривається сам (наприклад, щоб onyxloader запустив hbmenu)
+};
+enum : u64 { FlagBoot = 1, FlagAfterAlbum = 2 };
+struct Msg { u32 magic = MAGIC; u32 kind = 0; u64 a = 0, b = 0, c = 0; };
+constexpr const char* UI_NRO = "sdmc:/config/onyxshell/onyxshell.nro";
+}

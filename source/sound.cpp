@@ -1,6 +1,8 @@
 #include "sound.hpp"
 #include <switch.h>
 #include <SDL.h>
+#include "sys.hpp"
+#include <unistd.h>
 #include <vector>
 #include <string>
 #include <map>
@@ -178,7 +180,12 @@ struct Loader {
 
 const char* kNames[Count] = { "SeGameIconFocus", "SeGameIconDecide", "SeGameIconLimit", "SeBtnFocus", "SeBtnDecide",
                               "SeFooterDecideBack", "SeToggleBtnOn", "SeToggleBtnOff", "SeSliderTickOver",
-                              "SeDialogOpen", "SeKeyError", "SeTouch" };
+                              "SeDialogOpen", "SeKeyError", "SeTouch", "SeGameIconScroll",
+                              "SeAlbumBtnFocus", "SeAppletBtnFocus", "StartupAlbum", "StartupController", "StartupSet",
+                              "StartupSleep", "StartupMenu_Game", "StartupMenu_Ent", "StartupMenu_Applet", "SeGameIconDecideSupend", "EntAlbum", "EntController",
+                              "StartupFlc", "EntFlc", "SeFlcIconDecide", "SeNtfInImage", "SeAccountFocus", "SeAccountDecide", "SeNaviFocus", "Se_EntLockInMain",
+                              "SeUnlockKeyL", "SeUnlockKeyR", "SeUnlockKeyZL", "SeUnlockKeyZR", "SeUnlockStickL", "SeUnlockStickR",
+                              "SeUnlockPlus", "SeUnlockMinus", "SeUnlockHome", "SeUnlockFocusTouch", "SeUnlockReset", "SeUnlock" };
 
 Pcm pcms[Count];
 SDL_AudioDeviceID dev = 0;
@@ -200,35 +207,77 @@ void mix(void*, Uint8* stream, int bytes) {
 }
 } // namespace
 
+bool openDevice();
+
 bool init() {
     std::vector<uint8_t> buf;
-    FsStorage st;
-    if (R_FAILED(fsOpenDataStorageByProgramId(&st, 0x0100000000001000ULL))) return false;
-    if (R_FAILED(romfsMountFromStorage(st, 0, "qlsnd"))) return false;
-    if (FILE* f = fopen("qlsnd:/sound/qlaunch.bfsar", "rb")) {
+    // під ядром onyxcore: архів звуків стандартного меню ядро кладе на SD (свій romfs відкрити може лише qlaunch)
+    if (FILE* f = fopen("sdmc:/config/onyxshell/cache/qlaunch.bfsar", "rb")) {
         fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
         if (sz > 0 && sz < 16 * 1024 * 1024) { buf.resize(sz); if (fread(buf.data(), 1, sz, f) != size_t(sz)) buf.clear(); }
         fclose(f);
     }
-    romfsUnmount("qlsnd");
-    if (buf.empty()) return false;
+    if (buf.empty()) { sys::log("sound: no cached qlaunch.bfsar"); return false; }
 
     Loader L; L.a.d = buf.data(); L.a.n = buf.size();
-    if (!L.parse()) return false;
+    if (!L.parse()) { sys::log("sound: archive parse failed"); return false; }
     int loaded = 0;
-    for (int i = 0; i < Count; i++) { L.a.bad = false; if (L.load(kNames[i], pcms[i])) loaded++; else pcms[i].lr.clear(); }
+    for (int i = 0; i < Count; i++) { L.a.bad = false; if (L.load(kNames[i], pcms[i])) loaded++; else { pcms[i].lr.clear(); sys::log("sound: %s not found", kNames[i]); } }
+    sys::log("sound: %d of %d loaded", loaded, int(Count));
     if (!loaded) return false;
 
-    if (SDL_InitSubSystem(SDL_INIT_AUDIO) < 0) return false;
+    // Звуки для onyxoverlay (панель керування): маленький файл лише з потрібними — архів цілком оверлею не вмістити в пам'ять.
+    // Формат: «OSND», u32 кількість; далі для кожного: u32 номер (snd::Id), u32 кадрів, кадри стерео s16 48 кГц.
+    {
+        const char* path = "sdmc:/config/onyxshell/cache/ovl_sounds.bin";
+        if (access(path, F_OK) != 0)
+            if (FILE* f = fopen(path, "wb")) {
+                const Id want[] = { Focus, Decide, Back, ToggleOn, ToggleOff, SliderTick, Limit, NtfIn, DialogOpen, NaviFocus };
+                const uint32_t n = sizeof want / sizeof want[0];
+                fwrite("OSND", 1, 4, f); fwrite(&n, 4, 1, f);
+                for (Id id : want) {
+                    const uint32_t idv = uint32_t(id), frames = uint32_t(pcms[id].lr.size() / 2);
+                    fwrite(&idv, 4, 1, f); fwrite(&frames, 4, 1, f);
+                    if (frames) fwrite(pcms[id].lr.data(), 2, frames * 2, f);
+                }
+                fclose(f);
+                sys::log("sound: overlay sounds written");
+            }
+    }
+
+    return openDevice();
+}
+
+static bool loadedOk = false;
+bool openDevice() {
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO) < 0) { sys::log("sound: SDL audio init failed: %s", SDL_GetError()); return false; }
     SDL_AudioSpec want{}, have{};
     want.freq = 48000; want.format = AUDIO_S16SYS; want.channels = 2; want.samples = 512; want.callback = mix;
     dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
-    if (!dev || have.freq != 48000 || have.channels != 2 || have.format != AUDIO_S16SYS) { if (dev) SDL_CloseAudioDevice(dev); dev = 0; return false; }
+    if (!dev || have.freq != 48000 || have.channels != 2 || have.format != AUDIO_S16SYS) {
+        sys::log("sound: device %u freq %d ch %d fmt 0x%X: %s", unsigned(dev), have.freq, int(have.channels), unsigned(have.format), SDL_GetError());
+        if (dev) SDL_CloseAudioDevice(dev);
+        dev = 0;
+        return false;
+    }
+    sys::log("sound: device open");
     SDL_PauseAudioDevice(dev, 0);
+    loadedOk = true;
     return true;
 }
 
+// На час Альбому звук закриваємо (звільняємо аудіосесію), потім відкриваємо знову.
+void suspend() {
+    if (!dev) return;
+    SDL_CloseAudioDevice(dev);
+    dev = 0;
+    for (auto& v : voices) v = {};
+}
+void resume() { if (loadedOk && !dev) openDevice(); }
+
 void play(Id id) {
+    if (id >= 0 && id < Count && (!strncmp(kNames[id], "Startup", 7) || !strncmp(kNames[id], "Ent", 3)))
+        sys::log("sound %s", kNames[id]);                    // звуки відкриття/входу — у журнал (звіряти зі стандартним меню); рух фокусу — ні
     if (!dev || !enabled || id < 0 || id >= Count || pcms[id].lr.empty()) return;
     SDL_LockAudioDevice(dev);
     Voice* slot = &voices[0];

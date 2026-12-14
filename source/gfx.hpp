@@ -6,13 +6,8 @@
 #include <algorithm>
 #include "nanovg/nanovg.h"
 
-// Шрифти й іконки. У .nro вони вбудовані в romfs; HOME-збірка (qlaunch) бере їх з SD,
-// щоб нічого не підкладати в romfs стандартного меню (воно лишається чистим, коли повертаємось до нього).
-#ifdef NXS_QLAUNCH
-#define NXS_RES "sdmc:/config/onyxshell/res/"
-#else
+// Шрифти й іконки вбудовані в romfs самої onyxshell.nro.
 #define NXS_RES "romfs:/"
-#endif
 
 struct Color { Uint8 r, g, b, a; };
 inline Color rgb(uint32_t hex, Uint8 a = 255) { return { Uint8(hex >> 16), Uint8(hex >> 8), Uint8(hex), a }; }
@@ -29,6 +24,9 @@ namespace gfx {
 
     bool init();
     void shutdown();
+    void suspend();   // зняти вікно, контекст GPU, шрифти й картинки (перед Альбомом)
+    bool resume();    // підняти знову; усі старі Image недійсні
+    bool ready();     // графіка зараз є
     void beginFrame();
     void setUnderlay(std::function<void()> f);   // малювати до NanoVG (шейдерний фон)
     void drawTopo(float t);                       // фон «Топографія» шейдером

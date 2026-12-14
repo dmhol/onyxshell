@@ -23,5 +23,6 @@ void apply(const Option& o);         // завантажує картинку / 
 void draw(float t, Color ground, Color accent, Color ink, bool paused);
 bool active();                       // чи є під інтерфейсом щось, крім кольору (тоді малюємо затемнення)
 bool dimmable();                     // чи накладати затемнення фону з налаштувань
+void dropGpu();
 void shutdown();
 }

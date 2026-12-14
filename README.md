@@ -2,34 +2,31 @@
 
 <p align="center">A clean, dark home screen for the Nintendo Switch.</p>
 
-<p align="center">
-  <img src="docs/home-tiles.png" alt="Home screen" width="860">
-</p>
-
-onyxshell replaces the look and feel of the Switch home screen with something quieter: true black for OLED panels, thin lines, one accent color and springy motion. Your games, a control panel and the settings you actually use, nothing else.
-
-<p align="center">
-  <img src="docs/screen-control-panel.png" alt="Control panel" width="424">
-  <img src="docs/screen-settings.png" alt="Settings" width="424">
-</p>
+onyxshell replaces the Switch HOME menu with something quieter: true black for OLED panels, thin lines, one accent color and springy motion. Your games, a control panel and the settings you actually use, nothing else.
 
 ## Highlights
 
-- **Your library, front and center.** Games sorted by when you last played them, with total playtime under the one you pick.
-- **Control panel.** Swipe down from the top, press `−` or hold HOME for Wi-Fi, Bluetooth, airplane mode, brightness, volume and notifications.
+- **Your library, front and center.** The game you're playing comes first, then the ones you played last. The library (L / R) lists everything A to Z. Hold X on the running game to close it.
+- **Control panel over anything.** Hold HOME, press `−` or swipe in from the right edge. It slides in from the right over the menu and over a running game, which keeps running: the game card (tap to resume, ✕ to close), Wi-Fi, Bluetooth, airplane mode, controllers, volume, brightness with auto-brightness, temperature and free space, and a notifications tab. Hold the power button for sleep, restart and power off.
+- **Replaces the system overlay.** Volume and brightness indicators, short notifications (screenshot saved, charging, low battery) and the game launch screen are drawn by onyxshell too, in the same style.
 - **Settings in one place.** Internet, profiles, controllers, amiibo, sleep, language, console name, plus the shell's own look.
 - **Backgrounds.** Black, animated waves, stars or fog, or your own pictures and animated WebP.
 - **Touch and buttons.** Everything works with both, including the hints at the bottom of the screen.
 - **English and Ukrainian.**
 - **System sounds.** UI sounds come from your console's firmware, so nothing copyrighted ships with the app.
 
-## Install
+## How it fits together
 
-Requires a Switch running [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere).
+onyxshell replaces the system HOME menu and the system overlay. It is four small pieces:
 
-1. Build `onyxshell.nro` (see below).
-2. Copy it to `sd:/switch/onyxshell/onyxshell.nro`.
-3. Open it from hbmenu. For launching games, start hbmenu through a game while holding R, not from the Album.
+| Piece | Where it goes on the SD card | What it does |
+| --- | --- | --- |
+| `onyxcore` | `atmosphere/contents/0100000000001000/exefs.nsp` | Runs in place of the HOME menu. Draws nothing: handles the HOME and power buttons, sleep, games and the Album, and starts the interface. |
+| `onyxshell.nro` | `config/onyxshell/onyxshell.nro` | The interface you see. |
+| `onyxloader` | `atmosphere/contents/0100000000001009/exefs.nsp` | Starts the interface and homebrew (hbmenu) in the Mii editor's slot. The Mii editor itself is unavailable while it's installed. |
+| `onyxoverlay` | `atmosphere/contents/010000000000100C/exefs.nsp` | Runs in place of the system overlay: the control panel, power window, volume and brightness indicators, notifications and the game launch screen, drawn over whatever is on screen. |
+
+Tested on Atmosphère 1.12 with firmware 23 on emuMMC. Use emuMMC and keep a way back: deleting the three folders above (`0100000000001000`, `0100000000001009`, `010000000000100C`) removes onyxshell for good. If the interface fails to start twice in a row, onyxcore switches back to the stock menu by itself; onyxoverlay does the same for the system overlay.
 
 Custom backgrounds go in `sd:/config/onyxshell/backgrounds`: PNG or JPG pictures, or WebP (animated works too). To turn a video or GIF into an animated WebP on your PC:
 
@@ -42,14 +39,14 @@ ffmpeg -i input.mp4 -vf "fps=30,scale=1280:-2" -loop 0 -c:v libwebp_anim -qualit
 Install [devkitPro](https://devkitpro.org/wiki/Getting_Started) with the Switch toolchain, then:
 
 ```sh
-pacman -S switch-dev switch-sdl2 switch-sdl2_image switch-sdl2_ttf \
-          switch-libwebp switch-mesa switch-glad switch-libdrm_nouveau
-make
+pacman -S switch-dev switch-sdl2 switch-sdl2_image switch-libwebp switch-mesa switch-glad switch-libdrm_nouveau
+make                      # onyxshell.nro
+make -C core              # onyxcore.nsp
+make -C loader            # onyxloader.nsp
+make -C overlay           # onyxoverlay.nsp
 ```
 
-## Replacing the HOME menu (experimental)
-
-`make QLAUNCH=1` produces `qlaunch.nsp`, a build that runs in place of the system HOME menu. It hasn't been tested on hardware yet. Only try it on emuMMC, and know how to undo it before you start: deleting `atmosphere/contents/0100000000001000` from the SD card brings the stock menu back.
+Copy the four files to the places in the table above. `tools/home.py install` builds everything and copies it over FTP.
 
 ## License
 

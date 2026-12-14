@@ -32,9 +32,12 @@ static bool tryContext(int major, int minor) {
     return glctx != nullptr;
 }
 
-bool init() {
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) < 0) return false;
-    IMG_Init(IMG_INIT_JPG | IMG_INIT_PNG | IMG_INIT_WEBP);
+// Відео-частина: вікно, контекст OpenGL, NanoVG, шрифти. Окремо — щоб зняти її перед Альбомом і підняти після.
+static bool initVideo() {
+    // повторна спроба після невдалої: прибрати те, що встигло створитися
+    if (vg) { nvgDeleteGL3(vg); vg = nullptr; }
+    if (glctx) { SDL_GL_DeleteContext(glctx); glctx = nullptr; }
+    if (window) { SDL_DestroyWindow(window); window = nullptr; }
     // повні 8 біт на канал (без цього бувають смуги й «зерно» на темних кольорах) + трафарет для NanoVG
     SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
@@ -56,6 +59,12 @@ bool init() {
     fonts[Medium]  = nvgCreateFont(vg, "medium",  NXS_RES "fonts/Onest-Medium.ttf");
     fonts[Semi]    = nvgCreateFont(vg, "semi",    NXS_RES "fonts/Onest-SemiBold.ttf");
     return fonts[Regular] >= 0;
+}
+
+bool init() {
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) < 0) return false;
+    IMG_Init(IMG_INIT_JPG | IMG_INIT_PNG | IMG_INIT_WEBP);
+    return initVideo();
 }
 
 void shutdown() {
@@ -146,6 +155,22 @@ void drawTopo(float t) {
     glUseProgram(0);
 }
 bool topoAvailable() { return !topoFailed; }
+
+// Перед Альбомом HOME-меню має повністю звільнити екран і GPU, як це робить uLaunch (його інтерфейс на цей час закритий):
+// з нашим вікном і контекстом на екрані Альбом чекав ~36 с і падав. Усі картинки NanoVG після цього недійсні.
+void suspend() {
+    if (vg) nvgDeleteGL3(vg);
+    vg = nullptr;
+    fonts[0] = fonts[1] = fonts[2] = -1;
+    topoProg = 0; topoVao = 0; topoT = -1;               // об'єкти шейдера зникають разом із контекстом
+    if (glctx) { SDL_GL_MakeCurrent(window, nullptr); SDL_GL_DeleteContext(glctx); }
+    glctx = nullptr;
+    if (window) SDL_DestroyWindow(window);
+    window = nullptr;
+}
+
+bool resume() { return vg ? true : initVideo(); }
+bool ready() { return vg != nullptr; }
 
 // Розмита копія картинки: зменшити до 16×16 і розтягувати з плавною інтерполяцією (для екрана запуску гри)
 Image imageBlurredFromMemory(const void* data, size_t size) {

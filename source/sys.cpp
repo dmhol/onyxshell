@@ -1,10 +1,12 @@
 #include "sys.hpp"
+#include "haptics.hpp"
 #include "i18n.hpp"
 #include <thread>
 #include <functional>
 #include <memory>
 #include <cstring>
 #include <cstdio>
+#include <cstdlib>
 #include <unistd.h>
 #include <dirent.h>
 #include <sys/stat.h>
@@ -12,11 +14,19 @@
 #include <cstdarg>
 #include <algorithm>
 #include <malloc.h>
+#include "homeipc.hpp"
 
 namespace sys {
+// обмін з ядром onyxcore (реалізація — нижче, біля game)
+static std::vector<homeipc::Msg> g_inbox;
+static u64 g_flags = 0;
+static bool g_quit = false;
+static void ipcSend(const homeipc::Msg& m);
+static void ipcDrain();
+static bool waitReply(u64& out, u64 ms);
+static void homeStart();
 
-static bool okNs, okPdm, okAcc, okPsm, okNifm, okLbl, okAud, okTs, okSetsys, okSpl, okBpc, okCaps, okSet, okSetcal;
-static bool tsNew = false;
+static bool okNs, okPdm, okAcc, okPsm, okNifm, okSetsys, okSpl, okBpc, okCaps, okSet, okSetcal;
 
 void init() {
     okNs     = R_SUCCEEDED(nsInitialize());
@@ -24,16 +34,13 @@ void init() {
     okAcc    = R_SUCCEEDED(accountInitialize(AccountServiceType_System));
     okPsm    = R_SUCCEEDED(psmInitialize());
     okNifm   = R_SUCCEEDED(nifmInitialize(NifmServiceType_System));
-    okLbl    = R_SUCCEEDED(lblInitialize());
-    okAud    = R_SUCCEEDED(audctlInitialize());
-    okTs     = R_SUCCEEDED(tsInitialize());
     okSetsys = R_SUCCEEDED(setsysInitialize());
     okSpl    = R_SUCCEEDED(splInitialize());
     okBpc    = R_SUCCEEDED(bpcInitialize());
     okCaps   = R_SUCCEEDED(capsaInitialize());
     okSet    = R_SUCCEEDED(setInitialize());
     okSetcal = R_SUCCEEDED(setcalInitialize());
-    tsNew    = hosversionAtLeast(10, 0, 0);
+    homeStart();
 }
 
 static std::thread loader;
@@ -49,9 +56,6 @@ void exit() {
     if (okBpc) bpcExit();
     if (okSpl) splExit();
     if (okSetsys) setsysExit();
-    if (okTs) tsExit();
-    if (okAud) audctlExit();
-    if (okLbl) lblExit();
     if (okNifm) nifmExit();
     if (okPsm) psmExit();
     if (okAcc) accountExit();
@@ -73,6 +77,39 @@ static void fillStats(Game& g, AccountUid user) {
 
 void refreshStats(std::vector<Game>& games, AccountUid user) { for (auto& g : games) fillStats(g, user); }
 
+// Порядок, як у стоковому меню: час останньої події запису програми в ns (запуск, nsTouchApplication перед стартом —
+// і для програм без профілю, яких немає в статистиці користувача).
+void refreshRecordTimes(std::vector<Game*>& games) {
+    if (!okNs || games.empty()) return;
+    std::vector<NsApplicationRecord> recs(64);
+    s32 offset = 0, count = 0;
+    while (R_SUCCEEDED(nsListApplicationRecord(recs.data(), s32(recs.size()), offset, &count)) && count > 0) {
+        for (s32 i = 0; i < count; i++)
+            for (Game* g : games) if (g->id == recs[i].application_id) g->recordTime = recs[i].last_updated;
+        offset += count;
+    }
+}
+
+static void pruneLogoCache(const std::vector<Game>& games) {
+    if (games.empty()) return;
+    const char* dir = "sdmc:/config/onyxshell/logos";
+    DIR* d = opendir(dir);
+    if (!d) return;
+    while (dirent* e = readdir(d)) {
+        if (e->d_name[0] == '.') continue;
+        char* end = nullptr;
+        const unsigned long long id = strtoull(e->d_name, &end, 16);
+        if (!end || end - e->d_name != 16 || *end != '.') continue;
+        bool keep = false;
+        for (const auto& g : games) if (g.id == u64(id)) { keep = true; break; }
+        if (!keep) {
+            char p[128]; snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+            remove(p);
+        }
+    }
+    closedir(d);
+}
+
 void startLoadingGames(AccountUid user) {
     if (loader.joinable()) loader.join();
     ready = false;
@@ -90,6 +127,7 @@ void startLoadingGames(AccountUid user) {
                         continue;
                     Game g;
                     g.id = recs[i].application_id;
+                    g.recordTime = recs[i].last_updated;
                     NacpLanguageEntry* lang = nullptr;
                     if (R_SUCCEEDED(nacpGetLanguageEntry(&data->nacp, &lang)) && lang) g.name = lang->name;
                     if (g.name.empty()) { char b[32]; snprintf(b, sizeof b, "%016lX", g.id); g.name = b; }
@@ -102,6 +140,7 @@ void startLoadingGames(AccountUid user) {
                 }
                 offset += count;
             }
+            pruneLogoCache(out);
         }
         std::lock_guard<std::mutex> lk(gamesMx);
         loaded = std::move(out);
@@ -174,35 +213,14 @@ Pads pads() {
     return p;
 }
 
-bool hasBrightness() { return okLbl; }
-float brightness() { float v = 0.5f; if (okLbl) lblGetCurrentBrightnessSetting(&v); return v; }
-void setBrightness(float v) { if (okLbl) lblSetCurrentBrightnessSetting(std::clamp(v, 0.f, 1.f)); }
 
-bool hasVolume() { float v; return okAud && R_SUCCEEDED(audctlGetSystemOutputMasterVolume(&v)); }
-float volume() { float v = 0.5f; if (okAud) audctlGetSystemOutputMasterVolume(&v); return v; }
-void setVolume(float v) { if (okAud) audctlSetSystemOutputMasterVolume(std::clamp(v, 0.f, 1.f)); }
 
 bool wifiEnabled() { bool e = true; if (okNifm) nifmIsWirelessCommunicationEnabled(&e); return e; }
 void setWifi(bool on) { if (okNifm) nifmSetWirelessCommunicationEnabled(on); }
 bool bluetoothEnabled() { bool e = true; if (okSetsys) setsysGetBluetoothEnableFlag(&e); return e; }
 void setBluetooth(bool on) { if (okSetsys) setsysSetBluetoothEnableFlag(on); }
 
-float temperatureC() {
-    if (!okTs) return 0;
-    if (tsNew) {
-        TsSession s; float t = 0;
-        if (R_SUCCEEDED(tsOpenSession(&s, TsDeviceCode_LocationExternal))) { tsSessionGetTemperature(&s, &t); tsSessionClose(&s); }
-        return t;
-    }
-    s32 t = 0; tsGetTemperature(TsLocation_External, &t); return float(t);
-}
 
-void storage(NcmStorageId id, s64& freeB, s64& totalB) {
-    freeB = totalB = 0;
-    if (!okNs) return;
-    nsGetFreeSpaceSize(id, &freeB);
-    nsGetTotalSpaceSize(id, &totalB);
-}
 
 std::string firmware() {
     SetSysFirmwareVersion v{};
@@ -294,6 +312,17 @@ NXS_FLAG(usb3Enabled,  setUsb3,         setsysGetUsb30EnableFlag,               
 NXS_FLAG(autoUpdate,   setAutoUpdate,   setsysGetAutoUpdateEnableFlag,            setsysSetAutoUpdateEnableFlag,            true)
 NXS_FLAG(autoDownload, setAutoDownload, setsysGetAutomaticApplicationDownloadFlag, setsysSetAutomaticApplicationDownloadFlag, true)
 NXS_FLAG(infoUpload,   setInfoUpload,   setsysGetConsoleInformationUploadFlag,    setsysSetConsoleInformationUploadFlag,    true)
+
+bool skipUserSelect() {
+    SetSysAccountSettings a{};
+    return okSetsys && R_SUCCEEDED(setsysGetAccountSettings(&a)) && (a.settings.flags & SetSysUserSelectorFlag_SkipsIfSingleUser);
+}
+void setSkipUserSelect(bool on) {
+    SetSysAccountSettings a{};
+    if (!okSetsys || R_FAILED(setsysGetAccountSettings(&a))) return;
+    if (on) a.settings.flags |= SetSysUserSelectorFlag_SkipsIfSingleUser; else a.settings.flags &= ~u32(SetSysUserSelectorFlag_SkipsIfSingleUser);
+    setsysSetAccountSettings(a);
+}
 #undef NXS_FLAG
 
 std::vector<u64> languages() {
@@ -453,13 +482,6 @@ HblKey hblKey() {
 
 // libnx при старті резервує під купу всю доступну процесу пам'ять, тож UsedMemorySize показує резерв, а не споживання.
 // Реальне споживання — з malloc: uordblks зайнято зараз, arena — до скількох купа доростала (назад вона не зменшується).
-u64 usedMemoryMB() { return u64(mallinfo().uordblks) >> 20; }
-u64 peakMemoryMB() { return u64(mallinfo().arena) >> 20; }
-u64 reservedMemoryMB() {
-    u64 used = 0;
-    svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
-    return used >> 20;
-}
 
 // ---------- яке HOME-меню запускається ----------
 static const char* kHomeOn  = "sdmc:/atmosphere/contents/0100000000001000/exefs.nsp";
@@ -493,8 +515,6 @@ bool deleteGame(u64 id) {
     return R_SUCCEEDED(rc);
 }
 
-bool canLaunch() { return appletGetAppletType() == AppletType_Application; }
-bool launch(u64 id) { return R_SUCCEEDED(appletRequestLaunchApplication(id, nullptr)); }
 void reboot() { if (okBpc) bpcRebootSystem(); }
 void shutdown() { if (okBpc) bpcShutdownSystem(); }
 
@@ -517,28 +537,15 @@ void showControllers() {
     HidLaControllerSupportArg arg;
     hidLaCreateControllerSupportArg(&arg);
     HidLaControllerSupportResultInfo res;
-#ifdef NXS_QLAUNCH
-    Result rc = hidLaShowControllerSupportForSystem(&res, &arg, false);
-#else
-    Result rc = hidLaShowControllerSupport(&res, &arg);
-#endif
+    Result rc = hidLaShowControllerSupportForSystem(&res, &arg, true);   // як у uLaunch; «ігровий» варіант закривається сам (0x5D59)
     log("controllers: 0x%X", rc);
 }
 
 void showAlbum() {
-#ifdef NXS_QLAUNCH
-    LibAppletArgs args;
-    libappletArgsCreate(&args, 0x10000);
-    libappletArgsSetPlayStartupSound(&args, true);
-    // Режим «для HOME-меню» (2) на цій прошивці падає на старті (2168-0002, звернення за нульовою адресою):
-    // Альбом чекає від стандартного меню щось, чого ми не даємо. Звичайний режим «усі знімки» (1) — як у програм.
-    u8 mode = AlbumLaArg_ShowAllAlbumFiles;
-    Result rc = libappletLaunch(AppletId_LibraryAppletPhotoViewer, &args, &mode, sizeof mode, nullptr, 0, nullptr);
-    log("album (photo viewer, all files): 0x%X", rc);   // 0x5D59 — закрито примусово (наприклад, по HOME); повторно не відкриваємо
-#else
-    Result rc = albumLaShowAllAlbumFiles();
-    log("album: 0x%X", rc);
-#endif
+    homeipc::Msg m; m.kind = homeipc::OpenAlbum;     // Альбом відкриє ядро, коли інтерфейс закриється
+    ipcSend(m);
+    g_quit = true;
+    log("album: asked core, closing interface");
 }
 
 // ---------- системні вікна й HOME ----------
@@ -549,14 +556,11 @@ static std::function<bool()> g_pump;
 static AppletHolder* g_asked = nullptr;               // вікно, яке вже попросили закритися
 void setAppletPump(std::function<bool()> pump) { g_pump = std::move(pump); }
 
-// Перед кожним системним вікном оновити «кадр того, хто викликав» — його вікна (Альбом, клавіатура…) показують позаду себе.
-// Стандартне HOME-меню робить це перед відкриттям вікна; без нього Альбом ~30 с чекає кадр і падає (2168-0002).
+static AppletId g_lastId = AppletId_None;
+
 extern "C" Result __real_appletCreateLibraryApplet(AppletHolder* h, AppletId id, LibAppletMode mode);
 extern "C" Result __wrap_appletCreateLibraryApplet(AppletHolder* h, AppletId id, LibAppletMode mode) {
-#ifdef NXS_QLAUNCH
-    Result cap = appletUpdateCallerAppletCaptureImage();
-    log("applet %d: caller capture 0x%X", int(id), cap);
-#endif
+    g_lastId = id;
     Result rc = __real_appletCreateLibraryApplet(h, id, mode);
     log("applet %d: create 0x%X", int(id), rc);
     return rc;
@@ -566,7 +570,9 @@ extern "C" bool __real_appletHolderCheckFinished(AppletHolder* h);
 extern "C" bool __wrap_appletHolderCheckFinished(AppletHolder* h) {
     bool done = __real_appletHolderCheckFinished(h);
     if (!done && g_pump && g_asked != h && g_pump()) {
-        Result rc = appletHolderRequestExitOrTerminate(h, 15000000000ULL);
+        // homebrew з onyxloader (на місці редактора Mii) часто не слухає прохання закритися — довго не чекаємо
+        const u64 wait = g_lastId == AppletId_LibraryAppletMiiEdit ? 600000000ULL : 15000000000ULL;
+        Result rc = appletHolderRequestExitOrTerminate(h, wait);
         log("HOME while applet open: request exit 0x%X", rc);
         g_asked = h;
     }
@@ -580,47 +586,11 @@ extern "C" void __wrap_appletHolderJoin(AppletHolder* h) {
     if (g_asked == h) g_asked = nullptr;
 }
 
-// ---------- вібрація ----------
-static HidVibrationDeviceHandle vhHand[2], vhDual[2], vhFull[1];
-static bool vInit = false;
-static u64 vStopAt = 0;
-static int vActive = 0;   // 0 — нічого, 1 — handheld, 2 — dual, 3 — full
-
-static void vSend(int which, HidVibrationValue val) {
-    HidVibrationValue v[2] = { val, val };
-    if (which == 1) hidSendVibrationValues(vhHand, v, 2);
-    if (which == 2) hidSendVibrationValues(vhDual, v, 2);
-    if (which == 3) hidSendVibrationValues(vhFull, v, 1);
-}
-
-static int vTarget() {
-    if (!vInit) {
-        hidInitializeVibrationDevices(vhHand, 2, HidNpadIdType_Handheld, HidNpadStyleTag_NpadHandheld);
-        hidInitializeVibrationDevices(vhDual, 2, HidNpadIdType_No1, HidNpadStyleTag_NpadJoyDual);
-        hidInitializeVibrationDevices(vhFull, 1, HidNpadIdType_No1, HidNpadStyleTag_NpadFullKey);
-        vInit = true;
-    }
-    u32 st = hidGetNpadStyleSet(HidNpadIdType_No1);
-    return (hidGetNpadStyleSet(HidNpadIdType_Handheld) & HidNpadStyleTag_NpadHandheld) ? 1
-         : (st & HidNpadStyleTag_NpadJoyDual) ? 2 : (st & HidNpadStyleTag_NpadFullKey) ? 3 : 0;
-}
-
-static void vPulse(HidVibrationValue v, u64 ns) {
-    int which = vTarget();
-    if (!which) return;
-    vSend(which, v);
-    vActive = which;
-    vStopAt = armGetSystemTick() + armNsToTicks(ns);
-}
-
-// Рух вибору: ледь відчутний м'який «тік» — низька частота, коротко, без дзижчання.
-void vibrateTick()  { vPulse({ 0.14f, 150.f, 0.08f, 300.f }, 12000000ULL); }
-// Натискання: трохи глибший і довший «тук».
-void vibratePress() { vPulse({ 0.30f, 110.f, 0.12f, 220.f }, 20000000ULL); }
-
-void vibrateUpdate() {
-    if (vActive && armGetSystemTick() >= vStopAt) { vSend(vActive, { 0.f, 160.f, 0.f, 320.f }); vActive = 0; }
-}
+// ---------- вібрація: спільна з onyxoverlay (source/haptics.hpp) ----------
+void vibrateTick()  { haptics::tick(); }
+void vibratePress() { haptics::press(); }
+void vibrateRamp(float k) { haptics::vPulse({ .08f + .22f * k, 140.f, .05f + .1f * k, 280.f }, 14000000ULL); }   // утримання: сильніше ближче до кінця
+void vibrateUpdate() { haptics::update(); }
 
 // ---------- журнал і Альбом ----------
 void log(const char* fmt, ...) {
@@ -641,119 +611,180 @@ u64 albumCount() {
     return a + b;
 }
 
-#ifdef NXS_QLAUNCH
-// ---------- гра як у системного меню ----------
+// ---------- HOME-режим під ядром onyxcore: усе, що вміє лише HOME-меню, робить ядро ----------
 namespace game {
-static AppletApplication app;
-static bool has = false;
 static u64 curId = 0;
+static int exitReason = -1;
+static bool exitPending = false;
 
-int start(u64 appId, u8 startupUser) {
-    AccountUid uid{};
-    if (startupUser) {
-        // системне вікно «Хто грає?»; is_skip_enabled — як у стандартному меню: з одним профілем
-        // або з увімкненим пропуском у налаштуваннях вікно не показується
+int start(u64 appId, u8 startupUser, AccountUid uid) {
+    if (startupUser && !accountUidIsValid(&uid)) {                 // профіль не вибрано в оболонці — системне вікно вибору
         PselUserSelectionSettings set{};
         set.is_skip_enabled = 1;
         Result rc = pselShowUserSelectorForLauncher(&uid, &set, appId);
         log("user selector: rc=0x%X valid=%d", rc, accountUidIsValid(&uid));
-        if (R_FAILED(rc) || !accountUidIsValid(&uid)) return 0;   // скасовано
+        if (R_FAILED(rc) || !accountUidIsValid(&uid)) return 0;
     }
-    Result rc = appletCreateApplication(&app, appId);
-    log("create app %016lX: 0x%X", appId, rc);
-    if (R_FAILED(rc)) return -1;
-    if (accountUidIsValid(&uid)) {
-        // параметр запуску PreselectedUser (формат — як читає accountGetPreselectedUser у libnx)
-        struct { u32 magic; u8 selected; u8 pad[3]; AccountUid uid; u8 unk[0x70]; } pu{};
-        pu.magic = 0xC79497CA; pu.selected = 1; pu.uid = uid;
-        AppletStorage st;
-        if (R_SUCCEEDED(appletCreateStorage(&st, sizeof pu))) {
-            appletStorageWrite(&st, 0, &pu, sizeof pu);
-            rc = appletApplicationPushLaunchParameter(&app, AppletLaunchParameterKind_PreselectedUser, &st);
-            log("push preselected user: 0x%X", rc);
-        }
-    }
-    appletUnlockForeground();                                  // як стандартне меню/uLaunch: дозволити грі забрати екран
-    rc = appletApplicationStart(&app);
-    log("start: 0x%X", rc);
-    if (R_FAILED(rc)) { appletApplicationClose(&app); return -1; }
-    has = true; curId = appId;
-    rc = appletApplicationRequestForApplicationToGetForeground(&app);
-    log("to foreground: 0x%X", rc);
-    return 1;
+    homeipc::Msg m; m.kind = homeipc::StartGame; m.a = appId; m.b = uid.uid[0]; m.c = uid.uid[1];
+    ipcSend(m);
+    u64 r = 0;
+    if (!waitReply(r, 15000)) { log("start: no reply from core"); return -1; }
+    const int res = int(s64(r));
+    if (res > 0) { curId = appId; exitPending = false; }
+    return res;
 }
-
-bool active() { return has; }
-u64 id() { return has ? curId : 0; }
-
-void toForeground() {
-    if (!has) return;
-    Result rc = appletApplicationRequestForApplicationToGetForeground(&app);
-    log("resume: 0x%X", rc);
-}
-
+bool active() { return curId != 0; }
+u64 id() { return curId; }
+void toForeground() { homeipc::Msg m; m.kind = homeipc::ResumeGame; ipcSend(m); }
 void close() {
-    if (!has) return;
-    appletApplicationTerminateAllLibraryApplets(&app);         // спершу вікна, відкриті грою
-    Result rc = appletApplicationRequestExit(&app);
-    log("request exit: 0x%X", rc);
-    for (int i = 0; i < 150 && !appletApplicationCheckFinished(&app); i++) svcSleepThread(20000000ULL);   // до 3 с
-    if (!appletApplicationCheckFinished(&app)) { rc = appletApplicationTerminate(&app); log("terminate: 0x%X", rc); }
-    appletApplicationClose(&app);
-    has = false; curId = 0;
+    if (!curId) return;
+    homeipc::Msg m; m.kind = homeipc::CloseGame; ipcSend(m);
+    u64 r; waitReply(r, 6000);
+    curId = 0; exitPending = false;
 }
-
 int poll() {
-    if (!has || !appletApplicationCheckFinished(&app)) return -1;
-    int reason = int(appletApplicationGetExitReason(&app));
-    log("app finished, reason %d", reason);
-    appletApplicationClose(&app);
-    has = false; curId = 0;
-    return reason;
+    ipcDrain();
+    if (!exitPending) return -1;
+    exitPending = false; curId = 0;
+    return exitReason;
 }
+void onExited(u64 id, u64 reason) { if (id == curId) { exitPending = true; exitReason = int(reason); } }
+void setInitial(u64 id) { curId = id; }
 } // namespace game
 
-// HOME у грі: am на цій прошивці не надсилає системному меню ні повідомлення, ні запису в загальний канал,
-// тому слухаємо саму кнопку через hid:sys (так робить і Tesla/Ultrahand)
-static Event homeEv;
-static bool homeOk = false, homeWasDown = false;
+void menuToForeground() { homeipc::Msg m; m.kind = homeipc::MenuFront; ipcSend(m); }
+void sleepNow() { homeipc::Msg m; m.kind = homeipc::Sleep; ipcSend(m); log("sleep: asked core"); }
 
-bool homeButtonInit() {
-    Result rc = hidsysInitialize();
-    if (R_SUCCEEDED(rc)) { hidsysActivateHomeButton(); rc = hidsysAcquireHomeButtonEventHandle(&homeEv, true); }
-    homeOk = R_SUCCEEDED(rc);
-    log("home button event: 0x%X", rc);
-    return homeOk;
+static void ipcSend(const homeipc::Msg& m) {
+    AppletStorage st;
+    if (R_FAILED(appletCreateStorage(&st, sizeof m))) return;
+    appletStorageWrite(&st, 0, &m, sizeof m);
+    Result rc = appletPushInteractiveOutData(&st);
+    if (R_FAILED(rc)) log("to core kind %u: 0x%X", m.kind, rc);
 }
 
-bool homeButtonPressed() {
-    if (!homeOk) return false;
-    // діагностика: стан кнопки з пам'яті hid — пишемо в журнал кожну зміну, навіть без події
-    HidHomeButtonState st[1] = {};
-    size_t n = hidGetHomeButtonStates(st, 1);
-    bool down = n > 0 && st[0].buttons != 0;
-    if (down != homeWasDown) { log("home state: n=%u buttons=0x%lX", unsigned(n), (unsigned long)st[0].buttons); homeWasDown = down; if (down) return true; }
-    if (R_FAILED(eventWait(&homeEv, 0))) return false;
-    // подія прийшла: вважаємо натисканням, навіть якщо стан не читається (пауза від повтору — у викликача)
-    log("home event: n=%u buttons=0x%lX", unsigned(n), (unsigned long)st[0].buttons);
+static bool readMsg(AppletStorage& st, homeipc::Msg& m) {
+    s64 size = 0;
+    appletStorageGetSize(&st, &size);
+    bool ok = size >= s64(sizeof m) && R_SUCCEEDED(appletStorageRead(&st, 0, &m, sizeof m)) && m.magic == homeipc::MAGIC;
+    appletStorageClose(&st);
+    return ok;
+}
+
+static void ipcDrain() {
+    AppletStorage st;
+    while (R_SUCCEEDED(appletPopInteractiveInData(&st))) {
+        homeipc::Msg m;
+        if (!readMsg(st, m)) continue;
+        if (m.kind == homeipc::GameExited) { log("core: game %016lX exited, reason %lu", m.a, (unsigned long)m.b); game::onExited(m.a, m.b); }
+        else g_inbox.push_back(m);
+    }
+}
+
+static bool waitReply(u64& out, u64 ms) {
+    for (u64 t = 0; t <= ms; t += 10) {
+        ipcDrain();
+        for (size_t i = 0; i < g_inbox.size(); i++)
+            if (g_inbox[i].kind == homeipc::Reply) { out = g_inbox[i].a; g_inbox.erase(g_inbox.begin() + i); return true; }
+        svcSleepThread(10000000ULL);
+    }
+    return false;
+}
+
+static void homeStart() {
+    AppletStorage st;
+    while (R_SUCCEEDED(appletPopInData(&st))) {
+        homeipc::Msg m;
+        if (readMsg(st, m) && m.kind == homeipc::Init) { g_flags = m.b; game::setInitial(m.a); log("core init: game %016lX, flags %lu", m.a, (unsigned long)m.b); }
+    }
+    homeipc::Msg r; r.kind = homeipc::Ready; ipcSend(r);
+}
+
+u64 homeFlags() { return g_flags; }
+bool quitRequested() { return g_quit; }
+bool popEvent(u32& ev) {
+    ipcDrain();
+    for (size_t i = 0; i < g_inbox.size(); i++)
+        if (g_inbox[i].kind == homeipc::AmEvent) { ev = u32(g_inbox[i].a); g_inbox.erase(g_inbox.begin() + i); return true; }
+    return false;
+}
+
+
+} // namespace sys
+
+namespace sys {
+// Форвардер — встановлена програма, у romfs якої лежить файл nextNroPath зі шляхом до .nro.
+
+// .nro: розмір програми записаний у заголовку (0x18); за нею — блок ASET, де лежить NACP з назвою.
+std::string nroTitle(const char* path) {
+    FILE* f = fopen(path, "rb");
+    if (!f) return "";
+    std::string out;
+    u32 size = 0; u8 aset[0x28] = {};
+    if (fseek(f, 0x18, SEEK_SET) == 0 && fread(&size, 4, 1, f) == 1 && fseek(f, size, SEEK_SET) == 0 &&
+        fread(aset, sizeof aset, 1, f) == 1 && memcmp(aset, "ASET", 4) == 0) {
+        u64 off = 0; memcpy(&off, aset + 0x18, 8);
+        char name[0x201] = {};
+        if (fseek(f, long(size + off), SEEK_SET) == 0 && fread(name, 1, 0x200, f) > 0) out = name;
+    }
+    fclose(f);
+    return out;
+}
+
+bool launchNro(const char* path) {
+    {   // ми вже всередині onyxloader: просимо його запустити .nro, коли інтерфейс закриється (як hbmenu)
+        char argv[600];
+        snprintf(argv, sizeof argv, strchr(path, ' ') ? "\"%s\"" : "%s", path);
+        Result rc = envSetNextLoad(path, argv);
+        log("next load %s: 0x%X", path, rc);
+        return R_SUCCEEDED(rc);
+    }
+}
+
+void openLoader() {
+    homeipc::Msg m; m.kind = homeipc::Leaving;       // onyxloader запустить .nro після нас, а потім знову інтерфейс
+    ipcSend(m);
+    g_quit = true;
+}
+
+// Служба onyxoverlay (фонова, поруч з Ultrahand) слухає «onyx:ov»: саме підключення до неї — сигнал показати панель.
+// Чи зареєстрована служба (Atmosphère: sm 65100 AtmosphereHasService). Звичайний smGetService на службу, якої немає,
+// не повертає помилку, а чекає, поки вона з'явиться, — вічно (наприклад, служб onyxoverlay, коли стоїть стандартний оверлей).
+static bool serviceExists(const char* name) {
+    u8 has = 0;
+    const SmServiceName n = smEncodeName(name);
+    return R_SUCCEEDED((hosversionAtLeast(12, 0, 0) ? tipcDispatchInOut(smGetServiceSessionTipc(), 65100, n, has)   /* з fw 12 sm говорить TIPC */ : serviceDispatchInOut(smGetServiceSession(), 65100, n, has))) && has;
+}
+
+bool showOverlay() {
+    Service s;
+    Result rc = serviceExists("onyx:ov") ? smGetService(&s, "onyx:ov") : MAKERESULT(Module_Libnx, LibnxError_NotFound);
+    log("overlay signal: 0x%X", rc);
+    if (R_FAILED(rc)) return false;
+    serviceClose(&s);
     return true;
 }
-
-void menuToForeground() { Result rc = appletRequestToGetForeground(); log("menu to foreground: 0x%X", rc); }
-void sleepNow() { Result rc = appletStartSleepSequence(true); log("sleep: 0x%X", rc); }
-
-int popGeneralChannel() {
-    AppletStorage st;
-    if (R_FAILED(appletPopFromGeneralChannel(&st))) return -1;
-    u8 buf[0x10] = {}; s64 size = 0;
-    appletStorageGetSize(&st, &size);
-    appletStorageRead(&st, 0, buf, std::min<s64>(size, sizeof buf));
-    appletStorageClose(&st);
-    u32 magic, ver, msg;
-    memcpy(&magic, buf, 4); memcpy(&ver, buf + 4, 4); memcpy(&msg, buf + 8, 4);
-    log("general channel: size %ld magic %08X ver %u msg %u", (long)size, magic, ver, msg);
-    return magic == 0x534D4153 ? int(msg) : 0;   // "SAMS"
+// Вікно живлення — теж лише в onyxoverlay (служба «onyx:pw»); лаунчер його тільки відкриває.
+bool showOverlayPower() {
+    Service s;
+    Result rc = serviceExists("onyx:pw") ? smGetService(&s, "onyx:pw") : MAKERESULT(Module_Libnx, LibnxError_NotFound);
+    log("overlay power: 0x%X", rc);
+    if (R_FAILED(rc)) return false;
+    serviceClose(&s);
+    return true;
 }
-#endif
-
+// Нове сповіщення (рядок уже в notifs.txt): плашку й звук показує onyxoverlay — служба «onyx:nt».
+bool showOverlayNotif() {
+    Service s;
+    if (R_FAILED(serviceExists("onyx:nt") ? smGetService(&s, "onyx:nt") : MAKERESULT(Module_Libnx, LibnxError_NotFound))) return false;
+    serviceClose(&s);
+    return true;
+}
+// Панель одразу на вкладці «Сповіщення» (натискання на годинник) — служба «onyx:on».
+bool showOverlayNotifs() {
+    Service s;
+    if (R_FAILED(serviceExists("onyx:on") ? smGetService(&s, "onyx:on") : MAKERESULT(Module_Libnx, LibnxError_NotFound))) return showOverlay();
+    serviceClose(&s);
+    return true;
+}
 } // namespace sys

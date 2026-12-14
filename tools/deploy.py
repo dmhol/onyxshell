@@ -1,29 +1,11 @@
-"""Збирає onyxshell, піднімає номер версії і заливає на консоль по FTP.
-Запуск: python tools/deploy.py [--no-upload | --upload-only]"""
-import ftplib, os, re, subprocess, sys, time
+"""Піднімає номер версії і збирає інтерфейс onyxshell.nro. Встановлення на консоль — tools/home.py install.
+Запуск: python tools/deploy.py"""
+import os, re, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HOST = os.environ.get("SWITCH_IP", "192.168.1.206")   # IP консолі; FTP з Sphaira
-PORT = int(os.environ.get("SWITCH_FTP_PORT", "5000"))
-REMOTE = "/switch/onyxshell/onyxshell.nro"
 BASH = r"C:\App\devkitPro\msys2\usr\bin\bash.exe"
 NRO = os.path.join(ROOT, "onyxshell.nro")
 VFILE = os.path.join(ROOT, "version.txt")
-
-
-def upload(version):
-    f = ftplib.FTP(); f.connect(HOST, PORT, timeout=15); f.login()
-    try:
-        f.mkd(os.path.dirname(REMOTE))
-    except ftplib.all_errors:
-        pass
-    with open(NRO, "rb") as fh:
-        f.storbinary("STOR " + REMOTE, fh, blocksize=1 << 16)
-    ok = f.size(REMOTE) == os.path.getsize(NRO)
-    f.quit()
-    print(f"uploaded {version}: {'OK' if ok else 'SIZE MISMATCH'}")
-    if not ok:
-        sys.exit(2)
 
 
 def build():
@@ -48,11 +30,7 @@ def build():
 
 
 def main():
-    if "--upload-only" in sys.argv:          # залити вже зібране, без нового номера
-        return upload(f"1.0.{int(open(VFILE).read().strip())}")
-    version = build()
-    if "--no-upload" not in sys.argv:
-        upload(version)
+    build()
 
 
 if __name__ == "__main__":

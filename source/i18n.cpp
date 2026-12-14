@@ -42,7 +42,7 @@ static const char* const EN[][2] = {
     { "Програму відкрито як аплет. Відкрий hbmenu через будь-яку гру з утриманням R — тоді ігри запускатимуться.",
       "The app is running as an applet. Open hbmenu through any game while holding R, and games will start." },
     { "Зрозуміло", "Got it" },
-    { "Версія %s", "Version %s" }, { "Продовжити", "Resume" }, { "Запустити", "Start" }, { "Закрити гру", "Close game" },
+    { "Версія %s", "Version %s" }, { "Продовжити", "Resume" }, { "Запустити", "Start" }, { "Закрити гру", "Close game" }, { "Утримуй, щоб закрити", "Hold to close" },
     { "Інформація", "Info" }, { "Видалити", "Delete" }, { "Видалити «%s»?", "Delete “%s”?" },
     { "Гру буде видалено з консолі. Щоб грати знову, її доведеться встановити заново.", "The game will be removed from the console. To play it again you'll need to reinstall it." },
     { "Не вдалося видалити «%s»", "Couldn't delete “%s”" }, { "«%s» видалено", "“%s” deleted" }, { "Награно", "Played" }, { "Награно %s", "Played %s" }, { "Запусків", "Launches" },
@@ -83,8 +83,8 @@ static const char* const EN[][2] = {
       "onyxshell isn't installed as the HOME menu yet (no atmosphere/contents/0100000000001000/exefs.nsp)." },
     // налаштування: оболонка
     { "Оболонка", "Shell" }, { "Мова оболонки", "Shell language" },
-    { "Свої фони — картинки (PNG, JPG) і анімовані WebP у sd:/config/onyxshell/backgrounds. Панель керування: кнопка −, утримання HOME або свайп униз від верхнього краю екрана.",
-      "Custom backgrounds are images (PNG, JPG) and animated WebP in sd:/config/onyxshell/backgrounds. Control center: the − button, holding HOME, or a swipe down from the top edge of the screen." },
+    { "Свої фони — картинки (PNG, JPG) і анімовані WebP у sd:/config/onyxshell/backgrounds. Панель керування: кнопка −, утримання HOME або свайп від правого краю екрана.",
+      "Custom backgrounds are images (PNG, JPG) and animated WebP in sd:/config/onyxshell/backgrounds. Control center: the − button, holding HOME, or a swipe in from the right edge of the screen." },
     { "Колір акценту", "Accent color" }, { "Фон", "Background" }, { "Затемнення фону", "Background dimming" },
     { "Вібрація при навігації", "Vibration on navigation" }, { "Звуки інтерфейсу", "Interface sounds" },
     // налаштування: інтернет
@@ -123,6 +123,24 @@ static const char* const EN[][2] = {
     { "Змінити профіль", "Change profile" }, { "Вкладки", "Tabs" }, { "Вибрати", "Select" },
     // екран блокування
     { "Натисни будь-яку кнопку тричі", "Press any button three times" },
+    { "Закрити гру й запустити іншу?", "Close the game and start another?" }, { "Ні", "No" }, { "Так", "Yes" },
+    { "Закрити гру?", "Close the game?" }, { "Видалити гру?", "Delete the game?" }, { "Видалити гру", "Delete game" },
+    { "Щоб грати знову, її доведеться встановити заново.", "To play again, you'll have to reinstall it." },
+    { "Грати", "Play" }, { "Награно", "Played" }, { "Запусків", "Launches" }, { "зараз", "current" },
+    { "Відкрий hbmenu через гру з утриманою R — тоді ігри запускатимуться.", "Open hbmenu through a game while holding R, then games will launch." },
+    { "Утримуй %s", "Hold %s" }, { "і натисни значок ще раз, щоб відкрити hbmenu.", "and press the icon again to open hbmenu." },
+    { "і відкрий Альбом ще раз: без %s він відкриває hbmenu.", "and open the Album again: without %s it opens hbmenu." },
+    { "Повернути onyxshell можна з hbmenu.", "You can bring onyxshell back from hbmenu." }, { "Запущену гру буде закрито.", "The running game will be closed." },
+    { "У Hekate знову вибери Atmosphère.", "In Hekate, choose Atmosphère again." },
+    // швидкі налаштування, живлення, дрібне (раніше лишалися українською)
+    { "Звук і екран", "Sound & screen" }, { "Продуктивність", "Performance" }, { "Мережа і контролери", "Network & controllers" },
+    { "Вільно на SD", "Free on SD" }, { "%.0f ГБ", "%.0f GB" }, { "Літак", "Airplane" }, { "Підключено", "Connected" },
+    { "Вимкнення…", "Shutting down…" }, { "Перезавантаження…", "Restarting…" },
+    { "Закріпити на екрані", "Pin to screen" }, { "Маленький віджет праворуч угорі", "Small widget in the top right" },
+    { "Звуки меню", "Menu sounds" }, { "Звуки інтерфейсу onyxshell", "onyxshell interface sounds" },
+    { "Змінити хват і порядок", "Change grip and order" },
+    { "Не вдалося записати запит на SD-карту", "Couldn't write the request to the SD card" },
+    { "Додати", "Add" }, { "Пропускати вибір користувача", "Skip user selection" },
 };
 
 static const std::unordered_map<std::string_view, const char*>& table() {
