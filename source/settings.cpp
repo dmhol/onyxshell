@@ -43,29 +43,38 @@ void App::confirmHomeSwitch(bool toOriginal) {
 void App::buildSettings() {
     sets.clear();
     auto toggle = [](std::string label, bool on, std::function<void(int)> fn) { SetItem it{ SToggle, std::move(label), "" }; it.on = on; it.change = std::move(fn); return it; };
-    auto choice = [](std::string label, std::string v, std::function<void(int)> fn) { SetItem it{ SChoice, std::move(label), std::move(v) }; it.change = std::move(fn); return it; };
+    auto choice = [](std::string label, std::string v, std::function<void(int)> fn, std::vector<std::string> opts = {}, int cur = 0, std::string sub = "") {
+        SetItem it{ SChoice, std::move(label), std::move(v) }; it.change = std::move(fn); it.opts = std::move(opts); it.cur = cur; it.sub = std::move(sub); return it; };
     auto action = [](std::string label, std::string v, std::function<void(int)> fn, bool danger = false) { SetItem it{ SAction, std::move(label), std::move(v) }; it.danger = danger; it.change = std::move(fn); return it; };
     auto info = [](std::string label, std::string v) { return SetItem{ SInfo, std::move(label), std::move(v) }; };
 
     // Оболонка: вигляд і відгук onyxshell (фон видно позаду, поки цей розділ відкритий)
     {
-        SetSection s{ T("Оболонка"), T("Свої фони — картинки (PNG, JPG) і анімовані WebP у sd:/config/onyxshell/backgrounds. Панель керування: кнопка −, утримання HOME або свайп від правого краю екрана."), {} };
+        SetSection s{ T("Оболонка"), "", {}, icons::Joycons };
+        std::vector<std::string> langs; for (int k = 0; k < i18n::Count; k++) langs.push_back(i18n::name(k));
         s.items.push_back(choice(T("Мова оболонки"), i18n::name(cfg.lang), [this](int d) {
-            cfg.lang = (cfg.lang + d + i18n::Count) % i18n::Count; i18n::set(cfg.lang); markDirty(); }));
-        s.items.push_back(choice(T("Колір акценту"), T(ACCENT_NAMES[std::clamp(cfg.accent, 0, ACCENT_N - 1)]), [this](int d) {
-            int pos = 0;
-            for (int k = 0; k < ACCENT_N; k++) if (ACCENT_ORDER[k] == cfg.accent) pos = k;
-            cfg.accent = ACCENT_ORDER[(pos + d + ACCENT_N) % ACCENT_N]; markDirty(); }));
-        if (!bgs.empty())
-            s.items.push_back(choice(T("Фон"), T(bgs[bgIndex].name.c_str()), [this](int d) { bgIndex = (bgIndex + d + int(bgs.size())) % int(bgs.size()); applyBg(); }));
-        s.items.push_back(choice(T("Затемнення фону"), std::to_string(cfg.dim) + "%", [this](int d) { cfg.dim = std::clamp(cfg.dim + 10 * d, 0, 90); markDirty(); }));
+            cfg.lang = (cfg.lang + d + i18n::Count) % i18n::Count; i18n::set(cfg.lang); markDirty(); }, langs, cfg.lang));
+        int pos = 0;
+        for (int k = 0; k < ACCENT_N; k++) if (ACCENT_ORDER[k] == cfg.accent) pos = k;
+        std::vector<std::string> acc; for (int k = 0; k < ACCENT_N; k++) acc.push_back(T(ACCENT_NAMES[ACCENT_ORDER[k]]));
+        SetItem ai = choice(T("Колір акценту"), T(ACCENT_NAMES[std::clamp(cfg.accent, 0, ACCENT_N - 1)]), [this, pos](int d) {
+            cfg.accent = ACCENT_ORDER[(pos + d + ACCENT_N * 4) % ACCENT_N]; markDirty(); }, acc, pos);
+        if (cfg.accent != ACCENT_GAME) { ai.swatch = true; ai.swatchC = rgb(ACCENTS[std::clamp(cfg.accent, 0, ACCENT_N - 1)]); }
+        s.items.push_back(ai);
+        if (!bgs.empty()) {
+            std::vector<std::string> names; for (auto& b : bgs) names.push_back(T(b.name.c_str()));
+            s.items.push_back(choice(T("Фон"), T(bgs[bgIndex].name.c_str()), [this](int d) { bgIndex = ((bgIndex + d) % int(bgs.size()) + int(bgs.size())) % int(bgs.size()); applyBg(); }, names, bgIndex));
+        }
+        SetItem dim = choice(T("Затемнення фону"), std::to_string(cfg.dim) + "%", [this](int d) { cfg.dim = std::clamp(cfg.dim + 10 * d, 0, 90); markDirty(); });
+        dim.pct = cfg.dim;
+        s.items.push_back(dim);
         s.items.push_back(toggle(T("Вібрація при навігації"), cfg.haptics, [this](int) { cfg.haptics = !cfg.haptics; markDirty(); }));
         if (soundsOk) s.items.push_back(toggle(T("Звуки інтерфейсу"), cfg.sounds, [this](int) { cfg.sounds = !cfg.sounds; snd::setEnabled(cfg.sounds); markDirty(); }));
         sets.push_back(std::move(s));
     }
     // Інтернет
     {
-        SetSection s{ T("Інтернет"), T("Пошук мереж і введення пароля — стандартне системне вікно. Воно відкривається, лише коли консоль не підключена."), {} };
+        SetSection s{ T("Інтернет"), "", {}, icons::Wifi };
         std::string net = sys::ssid();
         s.items.push_back(action(T("Підключитися до мережі"), "", [this](int) {
             if (!sys::wifiEnabled()) { notify(T("Спершу ввімкни Wi-Fi")); return; }
@@ -73,6 +82,7 @@ void App::buildSettings() {
             if (r == 0) notify(i18n::fmt("Уже підключено: %s", sys::ssid().c_str()));
             else if (r < 0) { snd::play(snd::Error); notify(T("Не вдалося відкрити вікно підключення")); }
         }));
+        s.items.back().sub = T("Системне вікно вибору мережі");
         s.items.push_back(info(T("Мережа"), net.empty() ? T("Не підключено") : net));
         s.items.push_back(info(T("IP-адреса"), net.empty() ? "—" : sys::ipAddress()));
         s.items.push_back(info(T("MAC-адреса"), sys::macAddress()));
@@ -80,7 +90,7 @@ void App::buildSettings() {
     }
     // Профілі
     {
-        SetSection s{ T("Профілі"), T("Ім'я, аватар і новий профіль — стандартні системні вікна."), {} };
+        SetSection s{ T("Профілі"), "", {}, icons::Person };
         for (int i = 0; i < int(users.size()); i++)
             s.items.push_back(action(users[i].name, T("Змінити"), [this, i](int) {
                 AccountUid uid = users[i].uid;
@@ -94,19 +104,20 @@ void App::buildSettings() {
         {   // як у стоковому меню: діє, лише коли на консолі один профіль
             const bool skip = sys::skipUserSelect();
             s.items.push_back(toggle(T("Пропускати вибір користувача"), skip, [skip, this](int) { sys::setSkipUserSelect(!skip); buildSettings(); }));
+            s.items.back().sub = T("Коли на консолі один профіль");
         }
         sets.push_back(std::move(s));
     }
     // Контролери
     {
-        SetSection s{ T("Контролери"), "", {} };
+        SetSection s{ T("Контролери"), "", {}, icons::Controller };
         s.items.push_back(action(T("Під'єднати або змінити порядок"), "", [](int) { sys::showControllers(); }));
         s.items.push_back(action(T("Оновити контролери"), "", [](int) { sys::updateControllers(); }));
         sets.push_back(std::move(s));
     }
     // amiibo
     {
-        SetSection s{ "amiibo", T("Кожен пункт відкриває стандартне вікно: прикладіть amiibo до правого стіка."), {} };
+        SetSection s{ "amiibo", T("Кожен пункт відкриває стандартне вікно: прикладіть amiibo до правого стіка."), {}, icons::Amiibo };
         s.items.push_back(action(T("Власник і ім'я"), "", [](int) { sys::showAmiibo(sys::AmiiboOwner); }));
         s.items.push_back(action(T("Видалити дані гри"), "", [](int) { sys::showAmiibo(sys::AmiiboErase); }));
         s.items.push_back(action(T("Відновити дані"), "", [](int) { sys::showAmiibo(sys::AmiiboRestore); }));
@@ -117,18 +128,19 @@ void App::buildSettings() {
     {
         static const char* HAND[6] = { "1 хв", "3 хв", "5 хв", "10 хв", "30 хв", "Ніколи" };
         static const char* DOCKP[6] = { "1 год", "2 год", "3 год", "6 год", "12 год", "Ніколи" };
-        SetSection s{ T("Сон"), "", {} };
+        SetSection s{ T("Сон"), "", {}, icons::Moon };
         sys::Sleep sl = sys::sleepSettings();
         int h = std::clamp(sl.handheld, 0, 5), c = std::clamp(sl.console, 0, 5);
-        s.items.push_back(choice(T("Автосон у руках"), T(HAND[h]), [sl](int d) { auto n = sl; n.handheld = (n.handheld + d + 6) % 6; sys::setSleepSettings(n); }));
-        s.items.push_back(choice(T("Автосон на телевізорі"), T(DOCKP[c]), [sl](int d) { auto n = sl; n.console = (n.console + d + 6) % 6; sys::setSleepSettings(n); }));
+        std::vector<std::string> ho, co; for (int k = 0; k < 6; k++) { ho.push_back(T(HAND[k])); co.push_back(T(DOCKP[k])); }
+        s.items.push_back(choice(T("Автосон у руках"), T(HAND[h]), [sl](int d) { auto n = sl; n.handheld = ((n.handheld + d) % 6 + 6) % 6; sys::setSleepSettings(n); }, ho, h));
+        s.items.push_back(choice(T("Автосон на телевізорі"), T(DOCKP[c]), [sl](int d) { auto n = sl; n.console = ((n.console + d) % 6 + 6) % 6; sys::setSleepSettings(n); }, co, c));
         s.items.push_back(toggle(T("Засинати під час відео"), sl.media, [sl](int) { auto n = sl; n.media = !n.media; sys::setSleepSettings(n); }));
         s.items.push_back(toggle(T("Прокидатися, коли під'єднано живлення"), sl.wakeOnPower, [sl](int) { auto n = sl; n.wakeOnPower = !n.wakeOnPower; sys::setSleepSettings(n); }));
         sets.push_back(std::move(s));
     }
     // Система
     {
-        SetSection s{ T("Система"), T("Мова — для ігор і системних вікон, діє після перезавантаження. Мова самої оболонки — у розділі «Оболонка»."), {} };
+        SetSection s{ T("Система"), "", {}, icons::Settings };
         std::string name = sys::deviceName();
         s.items.push_back(action(T("Ім'я консолі"), name, [this, name](int) {
             std::string n = name;
@@ -138,13 +150,18 @@ void App::buildSettings() {
         u64 cur = sys::language();
         int li = 0;
         for (int i = 0; i < int(langs.size()); i++) if (langs[i] == cur) li = i;
-        if (!langs.empty())
-            s.items.push_back(choice(T("Мова системи"), sys::languageName(cur), [langs, li](int d) { sys::setLanguage(langs[(li + d + int(langs.size())) % int(langs.size())]); }));
+        if (!langs.empty()) {
+            std::vector<std::string> ln; for (u64 l : langs) ln.push_back(sys::languageName(l));
+            s.items.push_back(choice(T("Мова системи"), sys::languageName(cur), [langs, li](int d) { const int n = int(langs.size()); sys::setLanguage(langs[((li + d) % n + n) % n]); },
+                                     ln, li, T("Для ігор і системних вікон, після перезавантаження")));
+        }
         bool sd = sys::albumOnSd();
-        s.items.push_back(choice(T("Зберігати знімки"), sd ? T("SD-карта") : T("Пам'ять консолі"), [sd](int) { sys::setAlbumOnSd(!sd); }));
+        s.items.push_back(choice(T("Зберігати знімки"), sd ? T("SD-карта") : T("Пам'ять консолі"), [sd](int d) { if (d % 2) sys::setAlbumOnSd(!sd); },
+                                 { T("SD-карта"), T("Пам'ять консолі") }, sd ? 0 : 1));
         bool nfc = sys::nfcEnabled(), usb = sys::usb3Enabled(), au = sys::autoUpdate(), ad = sys::autoDownload(), up = sys::infoUpload();
         s.items.push_back(toggle("NFC", nfc, [nfc](int) { sys::setNfc(!nfc); }));
         s.items.push_back(toggle(T("USB 3.0 у доку"), usb, [usb](int) { sys::setUsb3(!usb); }));
+        s.items.back().sub = T("Може заважати бездротовим контролерам");
         s.items.push_back(toggle(T("Автооновлення ігор"), au, [au](int) { sys::setAutoUpdate(!au); }));
         s.items.push_back(toggle(T("Автозавантаження куплених ігор"), ad, [ad](int) { sys::setAutoDownload(!ad); }));
         s.items.push_back(toggle(T("Надсилати дані про консоль"), up, [up](int) { sys::setInfoUpload(!up); }));
@@ -157,12 +174,12 @@ void App::buildSettings() {
     }
     // HOME-меню
     {
-        SetSection s{ T("HOME-меню"), "", {} };
+        SetSection s{ T("HOME-меню"), "", {}, icons::HomeScreen };
         auto st = sys::homeState();
         s.items.push_back(info(T("Після перезавантаження"), st == sys::Home::Shell ? "onyxshell" : T("оригінальне меню")));
         if (st == sys::Home::Shell) {
             s.items.push_back(action(T("Перезавантажити в оригінальне меню"), "", [this](int) { confirmHomeSwitch(true); }));
-            s.note = T("У стандартному меню є всі системні налаштування, яких тут немає. Повернення — з hbmenu, теж із перезавантаженням.");
+            s.items.back().sub = T("Там є всі системні налаштування; повернення — з hbmenu");
         } else if (st == sys::Home::Original) {
             s.items.push_back(action(T("Повернути onyxshell"), "", [this](int) { confirmHomeSwitch(false); }));
             s.note = T("Зараз вимкнено: після перезавантаження стартує стандартне меню.");
@@ -192,7 +209,19 @@ void App::settingsChange(int dir) {
     if (!setInItems || sj >= int(sets[si].items.size())) return;
     SetItem it = sets[si].items[sj];                 // копія: buildSettings перебудує список
     if (it.kind == SInfo || !it.change) return;
-    if (it.kind == SChoice) { it.change(dir ? dir : 1); snd::play(snd::SliderTick); }
+    if (it.kind == SChoice && !dir && !it.opts.empty()) {        // A — список варіантів (як у Switch)
+        Modal m{ it.label, "", {} };
+        for (int k = 0; k < int(it.opts.size()); k++)
+            m.opts.push_back({ it.opts[k], k == it.cur ? "•" : "", false, [this, it, k] {
+                closeModal();
+                if (k != it.cur) { it.change(k - it.cur); snd::play(snd::Decide); }
+                if (zone == ZSet || (zone == ZModal && beforeModal == ZSet)) buildSettings();
+            } });
+        openModal(std::move(m));
+        if (it.cur >= 0 && it.cur < int(modal.opts.size())) mi = it.cur;
+        return;
+    }
+    if (it.kind == SChoice) { if (!dir) return; it.change(dir); snd::play(snd::SliderTick); }
     else if (dir) return;                             // ←/→ змінюють лише вибір
     else if (it.kind == SToggle) { it.change(0); snd::play(it.on ? snd::ToggleOff : snd::ToggleOn); }
     else { it.change(0); }
@@ -201,72 +230,92 @@ void App::settingsChange(int dir) {
     if (keep.size() == setKnob.size()) setKnob = keep;   // перемикач доїжджає анімацією
 }
 
-// Екран налаштувань: чорне тло (OLED), розділи ліворуч, пункти праворуч; сірих заливок під текстом немає.
+// Екран налаштувань у стилі Switch 2: сірий фон, ліворуч розділи зі значками, праворуч пункти; зміна — просто в рядку
+// (перемикач, повзунок або значення зі списком), підпис під пунктом — лише там, де без нього незрозуміло.
 void App::drawSettings(float dt) {
     setA = approach(setA, zone == ZSet || (zone == ZModal && beforeModal == ZSet) ? 1.f : 0.f, dt, 18);
     if (setA < .01f || sets.empty()) return;
     nvgGlobalAlpha(vg, setA);
     const float slide = (1 - setA) * 16;
-    fillRect(0, 0, 1280, 720, rgb(0x000000, si == 0 ? 200 : 255));
+    const Color BG = rgb(C_BG), ROWC = rgb(C_ROW), SEP = rgb(C_SEP), TRK = rgb(C_TRACK);
+    fillRect(0, 0, 1280, 720, BG);
     hits.push_back({ { 0, 0, 1280, 720 }, HBlock, 0, 0 });
-    text(T("Налаштування"), 24, Semi, EDGE, 34 + slide, INK);
+    text(T("Налаштування"), 24, Semi, EDGE, 46 + slide, INK);
+    auto focusRect = [&](float x, float y, float w, float h, float r) {      // переливна рамка, як скрізь
+        const float g = 6;
+        shimmerStroke(1.f, x - g, y - g, w + 2 * g, h + 2 * g, [&] { nvgRoundedRect(vg, x - g + FOCUS_W / 2, y - g + FOCUS_W / 2, w + 2 * g - FOCUS_W, h + 2 * g - FOCUS_W, r + g - FOCUS_W / 2); });
+    };
 
     // розділи
-    const float LX = EDGE, LW = 300, TOP = 104;
+    const float LX = EDGE, LW = 280, TOP = 96, SH = 50;
     for (int i = 0; i < int(sets.size()); i++) {
-        float y = TOP + i * 52 + slide;
-        bool sel = i == si;
-        if (sel && !setInItems) strokeRound(LX - 14, y, LW, 46, R_S, FOCUS_W, accent());
-        if (sel && setInItems) fillRound(LX - 14, y + 13, 3, 20, 1.5f, accent());
-        textMid(sets[i].name, 17, sel ? Medium : Regular, LX + 4, y + 23, sel ? INK : INK2);
-        hits.push_back({ { LX - 14, y, LW, 46 }, HSetSec, i, 0 });
+        const float y = TOP + i * (SH + 4) + slide;
+        const bool sel = i == si;
+        if (sel) fillRound(LX, y, LW, SH, R_S, ROWC);
+        if (sel && !setInItems && zone == ZSet) focusRect(LX, y, LW, SH, R_S);
+        if (sets[i].icon >= 0) icon(sets[i].icon, LX + 28, y + SH / 2, 24, sel ? INK : INK2);
+        textMid(sets[i].name, 17, sel ? Medium : Regular, LX + 56, y + SH / 2, sel ? INK : INK2);
+        hits.push_back({ { LX, y, LW, SH }, HSetSec, i, 0 });
     }
-    fillRect(LX + LW + 10, TOP, 1, 720 - TOP - 80, LINE);
+    const float DX = LX + LW + 26;
+    fillRect(DX, TOP, 1, 720 - TOP - 70, SEP);
 
     // пункти
     const SetSection& sec = sets[si];
-    const float RX = LX + LW + 44, RW = 1280 - EDGE - RX, ROW = 58;
-    float contentH = sec.items.size() * ROW + (sec.note.empty() ? 0 : 90);
-    float viewH = 720 - TOP - 90;
+    const float RX = DX + 26, RW = 1280 - EDGE - RX;
+    auto rowH = [&](const SetItem& it) { return it.sub.empty() ? 62.f : 78.f; };
+    std::vector<float> ys(sec.items.size());
+    float acc = 0;
+    for (int i = 0; i < int(sec.items.size()); i++) { ys[i] = acc; acc += rowH(sec.items[i]) + 2; }
+    const float contentH = acc + (sec.note.empty() ? 0 : 90), viewH = 720 - TOP - 80;
     float target = 0;
     if (setInItems && !sec.items.empty()) {
-        float top = sj * ROW, bot = top + ROW;
+        const float top = ys[sj], bot = top + rowH(sec.items[sj]);
         target = std::clamp(setScroll, bot - viewH, top);
     }
     target = std::clamp(target, 0.f, std::max(0.f, contentH - viewH));
     setScroll = approach(setScroll, target, dt, 11);
-    scissor(RX - 16, TOP - 4, RW + 32, viewH + 8);
+    scissor(RX - 16, TOP - 10, RW + 32, viewH + 20);
     if (setKnob.size() != sec.items.size()) setKnob.assign(sec.items.size(), 0.f);
     float y = TOP - setScroll + slide;
-    for (int i = 0; i < int(sec.items.size()); i++, y += ROW) {
+    for (int i = 0; i < int(sec.items.size()); i++) {
         const SetItem& it = sec.items[i];
-        bool f = setInItems && i == sj;
-        float ps = f ? pressScale("set" + std::to_string(i)) : 1.f;
-        float dw = RW * (1 - ps) / 2, dh = 50 * (1 - ps) / 2;
-        if (f) strokeRound(RX - 14 + dw, y + dh, RW + 28 - 2 * dw, 50 - 2 * dh, R_S, FOCUS_W, accent());
-        if (i) fillRect(RX, y - 4, RW, 1, LINE);
-        const float cy = y + 25, rx = RX + RW;
-        Color lc = it.danger ? DANGER : it.kind == SInfo ? INK2 : INK;
-        int lw = textWidth(it.label, 17, Regular);
-        textMid(it.label, 17, Regular, RX, cy, lc, Left, int(RW * .62f));
-        int room = int(RW - std::min(float(lw), RW * .62f) - 40);
+        y = TOP - setScroll + slide + ys[i];
+        const float h = rowH(it);
+        const bool f = setInItems && i == sj;
+        const float ps = f ? pressScale("set" + std::to_string(i)) : 1.f;
+        const float dw = RW * (1 - ps) / 2, dh = h * (1 - ps) / 2;
+        if (f) { fillRound(RX + dw, y + dh, RW - 2 * dw, h - 2 * dh, R_S, ROWC); if (zone == ZSet) focusRect(RX + dw, y + dh, RW - 2 * dw, h - 2 * dh, R_S); }
+        const float lx = RX + 18, rx = RX + RW - 18;
+        const float ly = it.sub.empty() ? y + h / 2 : y + h / 2 - 11;
+        const Color lc = it.danger ? DANGER : it.kind == SInfo ? INK2 : INK;
+        textMid(it.label, 17, Regular, lx, ly, lc, Left, int(RW * .58f));
+        if (!it.sub.empty()) textMid(it.sub, 14, Regular, lx, ly + 23, INK3, Left, int(RW * .62f));
+        const float cy = y + h / 2;
+        const int room = int(RW * .4f);
         switch (it.kind) {
-        case SToggle: {
+        case SToggle: {                                       // перемикач у кольорі акценту
             setKnob[i] = approach(setKnob[i], it.on ? 1.f : 0.f, dt, 18);
-            float kv = setKnob[i], sx = rx - 44, sy = cy - 13;
-            fillRound(sx, sy, 44, 26, 13, mix(rgb(0x000000), INK, kv));
-            strokeRound(sx, sy, 44, 26, 13, 1.5f, withA(LINE2, 1 - kv));
-            fillCircle(sx + 13 + 18 * kv, sy + 13, 9, mix(INK3, rgb(0x000000), kv));
+            const float kv = setKnob[i], sx = rx - 46, sy = cy - 14;
+            fillRound(sx, sy, 46, 28, 14, mix(TRK, accent(), kv));
+            fillCircle(sx + 14 + 18 * kv, sy + 14, 11, INK);
             break;
         }
-        case SChoice: {
-            int vw = std::min(textWidth(it.value, 17, Regular), room - 40);
-            textMid(it.value, 17, Regular, rx - 22, cy, INK, Right, room - 40);
-            Color ac = f ? INK : INK3;
-            textMid("›", 20, Medium, rx, cy - 1, ac, Right);
-            textMid("‹", 20, Medium, rx - 22 - vw - 12, cy - 1, ac, Right);
+        case SChoice:
+            if (it.pct >= 0) {                               // відсотки — короткий повзунок
+                const float tw = 150, tx = rx - 46 - tw, p = std::clamp(it.pct / 100.f, 0.f, 1.f);
+                fillRound(tx, cy - 3, tw, 6, 3, TRK);
+                fillRound(tx, cy - 3, std::max(6.f, tw * p), 6, 3, INK);
+                fillCircle(tx + tw * p, cy, f ? 12 : 10, INK);
+                textMid(std::to_string(it.pct) + "%", 15, Regular, rx, cy, INK2, Right);
+            } else {                                          // значення й шевронка «⌄»: A відкриває список
+                const Color cc = f ? INK : INK3;
+                line(rx - 11, cy - 3, rx - 6, cy + 2, 2.2f, cc); line(rx - 6, cy + 2, rx - 1, cy - 3, 2.2f, cc);
+                const int vw = std::min(textWidth(it.value, 17, Regular), room - 30);
+                textMid(it.value, 17, Regular, rx - 22, cy, INK2, Right, room - 30);
+                if (it.swatch) fillCircle(rx - 22 - vw - 16, cy, 9, it.swatchC);
+            }
             break;
-        }
         case SAction:
             if (!it.value.empty()) textMid(it.value, 16, Regular, rx - 22, cy, INK2, Right, room - 22);
             textMid("›", 20, Medium, rx, cy - 1, f ? INK : INK3, Right);
@@ -275,20 +324,20 @@ void App::drawSettings(float dt) {
             textMid(it.value, 17, Medium, rx, cy, INK, Right, room);
             break;
         }
-        hits.push_back({ { RX - 14, y, RW + 28, 50 }, HSetItem, i, 0 });
+        hits.push_back({ { RX, y, RW, h }, HSetItem, i, 0 });
     }
     if (!sec.note.empty()) {
-        // примітка під пунктами, з перенесенням по словах
-        float ny = y + 14;
+        // примітка під пунктами (лише де справді потрібна), з перенесенням по словах
+        float ny = TOP - setScroll + slide + acc + 18;
         std::string cur, word;
         auto flush = [&] {
             std::string t = cur.empty() ? word : cur + " " + word;
-            if (textWidth(t, 14, Regular) > int(RW) && !cur.empty()) { text(cur, 14, Regular, RX, ny, INK3); ny += 21; cur = word; }
+            if (textWidth(t, 14, Regular) > int(RW - 36) && !cur.empty()) { text(cur, 14, Regular, RX + 18, ny, INK3); ny += 21; cur = word; }
             else cur = t;
             word.clear();
         };
         for (char c : sec.note) { if (c == ' ') flush(); else word += c; }
-        flush(); if (!cur.empty()) text(cur, 14, Regular, RX, ny, INK3);
+        flush(); if (!cur.empty()) text(cur, 14, Regular, RX + 18, ny, INK3);
     }
     resetScissor();
     nvgGlobalAlpha(vg, 1.f);

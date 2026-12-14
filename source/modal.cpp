@@ -74,8 +74,7 @@ void App::drawPeople(float a) {
     const float sc = .965f + .035f * a;
     nvgSave(vg);
     nvgTranslate(vg, 640, 360); nvgScale(vg, sc, sc); nvgTranslate(vg, -640, -360);
-    fillRound(x, y, W, H, R_L, withA(rgb(C_SURFACE), a));
-    strokeRound(x, y, W, H, R_L, 1, withA(rgb(0xece8e1, 20), a));
+    fillRound(x, y, W, H, R_L, withA(rgb(C_DIALOG), a));          // як решта вікон: сіре, без обвідки; вікна — R_L (style.hpp)
     hits.push_back({ { x, y, W, H }, HBlock, 0, 0 });
     textCentered(modal.title, 26, Semi, 640, y + PAD + 17, withA(INK, a));
     if (mi != peopleLast) { peopleLast = mi; peopleAt = time; }
@@ -88,7 +87,7 @@ void App::drawPeople(float a) {
         const bool f = i == mi;
         const float cx = x0 + i * SLOT;
         const float ps = pressScale("opt" + std::to_string(i)), s = (f ? 1.06f : 1.f) * ps, r = D / 2 * s;
-        if (o.icon == MIPlus) { fillCircle(cx, cy, r, withA(rgb(C_CARD), a)); line(cx - 12, cy, cx + 12, cy, 3, withA(INK2, a)); line(cx, cy - 12, cx, cy + 12, 3, withA(INK2, a)); }
+        if (o.icon == MIPlus) { fillCircle(cx, cy, r, withA(rgb(C_DIALOG_HI), a)); line(cx - 12, cy, cx + 12, cy, 3, withA(INK2, a)); line(cx, cy - 12, cx, cy + 12, 3, withA(INK2, a)); }
         else if (o.img) image(o.img, cx - r, cy - r, 2 * r, 2 * r, r, a);
         else { fillCircle(cx, cy, r, withA(rgb(PLACEHOLDER[i % 6]), a)); textCentered(firstLetter(o.label), 36, Semi, cx, cy, withA(INK, a)); }
         if (f && zone == ZModal) strokeCircle(cx, cy, (D / 2 + 9) * pop, FOCUS_W, withA(accent(), a * (.75f + .25f * breathe)));
@@ -102,8 +101,9 @@ void App::drawModal() {
     if (modalA < .01f) return;
     const float a = modalA;
     if (modal.people) { drawPeople(a); return; }
-    const Color SURF = rgb(C_SURFACE), SURF2 = rgb(C_CARD), DARKC = rgb(0x0c0c0c);   // палітра — style.hpp: темні, але не чорні, без переходів
-    const float W = 400, PAD = 24, IW = W - 2 * PAD;
+    // Як вікна Switch у темній темі: сіре вікно, кнопки на всю ширину знизу через тонку лінію, головна дія — кольоровим текстом
+    const Color SURF = rgb(C_DIALOG), SURF2 = rgb(C_DIALOG_HI), SEP = rgb(C_SEP_DIALOG);
+    const float W = 440, PAD = 28, IW = W - 2 * PAD, BAR = 64;
     fillRect(0, 0, 1280, 720, rgb(0x000000, Uint8(190 * a)));
     hits.push_back({ { 0, 0, 1280, 720 }, HShade, 0, 0 });
 
@@ -126,21 +126,19 @@ void App::drawModal() {
     const float topH = two ? 120 : hasCover ? (modal.pair ? 120 : 88) : hasAvatar ? 88 : modal.badge != MINone ? 72 : 0;
     const int n = int(modal.opts.size());
     const bool list = !modal.pair && n > 1;
-    const float ROW = 58, RGAP = 8, BTN = 54;
+    const float ROW = 58, RGAP = 8;
 
     float H = PAD + topH + (topH > 0 ? 22 : 0) + titleL.size() * 30;
     if (!subL.empty()) H += 8 + subL.size() * 22;
     if (!modal.stats.empty()) H += 16 + 64;
-    H += list ? 22 + n * (ROW + RGAP) - RGAP + 18 + 20 : 24 + BTN;
-    H += PAD;
+    H += list ? 22 + n * (ROW + RGAP) - RGAP + 18 + 20 + PAD : 28 + BAR;   // кнопки — смугою по низу вікна
 
     const float x = 640 - W / 2, y = 360 - H / 2 + (1 - a) * 12;
     const float sc = .965f + .035f * a;                                       // поява: легке збільшення
     nvgSave(vg);
     nvgTranslate(vg, 640, 360); nvgScale(vg, sc, sc); nvgTranslate(vg, -640, -360);
 
-    fillRound(x, y, W, H, R_L, withA(SURF, a));
-    strokeRound(x, y, W, H, R_L, 1, withA(rgb(0xece8e1, 26), a));
+    fillRound(x, y, W, H, R_L, withA(SURF, a));                                // вікна поверх усього — R_L (style.hpp)
     hits.push_back({ { x, y, W, H }, HBlock, 0, 0 });
 
     float cy = y + PAD;
@@ -212,25 +210,20 @@ void App::drawModal() {
         nvgGlobalAlpha(vg, 1);
         textMid(back, 13, Regular, gx + 8, cy + 10, withA(INK3, a));
     } else {
-        cy += 24;
-        const float bw = n == 2 ? (IW - 10) / 2 : IW;
+        const float by = y + H - BAR, cw = W / n;
+        fillRect(x, by, W, 1, withA(SEP, a));
         for (int i = 0; i < n; i++) {
             const Opt& o = modal.opts[i];
             const bool primary = n == 1 || i == 1;
-            const float ps = pressScale("opt" + std::to_string(i));
-            const float bx0 = x + PAD + i * (bw + 10);
-            const float ow = bw * ps, oh = BTN * ps, ox = bx0 + (bw - ow) / 2, oy = cy + (BTN - oh) / 2 - (i == mi ? 1 : 0);
-            fillRound(ox, oy, ow, oh, oh / 2, withA(primary ? INK : SURF2, a));
-            const std::string g = !o.glyph.empty() ? o.glyph : primary ? "A" : "B";
-            const float lw = textWidth(o.label, 16, Medium), cw = 24 + 10 + lw, sx = ox + ow / 2 - cw / 2;
-            fillCircle(sx + 12, oy + oh / 2, 12, withA(primary ? DARKC : INK, a));
-            textCentered(g, 12, Semi, sx + 12, oy + oh / 2, withA(primary ? INK : DARKC, a));
-            textMid(o.label, 16, Medium, sx + 34, oy + oh / 2, withA(primary ? DARKC : INK, a));
-            if (i == mi && zone == ZModal) { rt[0] = ox - 6; rt[1] = oy - 6; rt[2] = ow + 12; rt[3] = oh + 12; rt[4] = oh / 2 + 6; ring = true; }
-            hits.push_back({ { bx0, cy, bw, BTN }, HOpt, i, 0 });
+            const float cx0 = x + i * cw;
+            if (i > 0) fillRect(cx0, by, 1, BAR, withA(SEP, a));
+            if (pressScale("opt" + std::to_string(i)) < .995f) fillRect(cx0 + 1, by + 1, cw - 2, BAR - 2, withA(SURF2, a));   // натиснута
+            textMid(o.label, 18, Medium, cx0 + cw / 2, by + BAR / 2, withA(primary ? accent() : INK, a), Center, int(cw - 24));
+            if (i == mi && zone == ZModal) { rt[0] = cx0 + 6; rt[1] = by + 6; rt[2] = cw - 12; rt[3] = BAR - 12; rt[4] = R_S; ring = true; }
+            hits.push_back({ { cx0, by, cw, BAR }, HOpt, i, 0 });
         }
     }
-    if (ring) strokeRound(rt[0], rt[1], rt[2], rt[3], rt[4], FOCUS_W, withA(accent(), a));
+    if (ring) shimmerStroke(a, rt[0], rt[1], rt[2], rt[3], [&] { nvgRoundedRect(vg, rt[0] + FOCUS_W / 2, rt[1] + FOCUS_W / 2, rt[2] - FOCUS_W, rt[3] - FOCUS_W, rt[4] - FOCUS_W / 2); });   // перелив, як скрізь
     nvgRestore(vg);
 }
 

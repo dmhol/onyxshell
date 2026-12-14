@@ -69,7 +69,7 @@ static void log(const char* fmt, ...) {
     fclose(f);
 }
 
-static float nowSec() { return float(armTicksToNs(armGetSystemTick()) / 1000000ULL) / 1000.f; }
+static double nowSec() { return double(armTicksToNs(armGetSystemTick()) / 1000000ULL) / 1000.0; }
 
 // ---------- запобіжник: HOME-меню не може завершитися, а збій на старті не має зациклити консоль ----------
 [[noreturn]] static void fallBackToStockMenu(const char* why) {
@@ -241,10 +241,11 @@ static void closeGame() {
 // ---------- вікна: інтерфейс і Альбом ----------
 static AppletHolder g_ui, g_album;
 static bool g_uiOpen = false, g_uiReady = false, g_albumOpen = false, g_albumPending = false;
-static float g_uiStartedAt = 0, g_uiExitAskedAt = -1;
+static double g_uiStartedAt = 0, g_uiExitAskedAt = -1;
 static int g_uiQuickFails = 0;
 static bool g_bootMarked = false;
-static float g_readyAt = -1;
+static double g_readyAt = -1;
+static const char* kWantAlbum = "sdmc:/config/onyxshell/want_album";
 
 static void send(const Msg& m) {
     if (!g_uiOpen) return;
@@ -391,6 +392,7 @@ static void loaderEnd() {
 }
 
 static bool launchUi(u64 flags) {
+    remove(kWantAlbum);
     // Нова версія інтерфейсу: встановлювач кладе її поруч (поки інтерфейс працює, його файл відкритий і не замінюється)
     static bool checkedNew = false;
     if (!checkedNew) {
@@ -458,7 +460,7 @@ static void openAlbum() {
 // ---------- кнопка HOME ----------
 static ::Event g_homeEv;
 static bool g_homeOk = false;
-static float g_homeAt = -10;
+static double g_homeAt = -10;
 
 static void onHome() {
     if (nowSec() - g_homeAt < .4f) return;                     // те саме натискання прийшло іншим шляхом
@@ -475,6 +477,8 @@ static void onHome() {
 // ---------- команди від onyxoverlay (панель керування): підключення до служби — і є команда ----------
 enum OvCmd { OvSleep, OvSettings, OvPads, OvOff, OvReboot, OvCount };
 static Handle g_ovPort[OvCount];
+static double g_powerDeadline = -1;
+static bool g_powerOff = false;
 
 static void ovInit() {
     const char* names[OvCount] = { "onyx:slp", "onyx:set", "onyx:pad", "onyx:off", "onyx:rbt" };
@@ -486,6 +490,11 @@ static void ovInit() {
 }
 
 static void ovPoll() {
+    if (g_powerDeadline >= 0 && nowSec() >= g_powerDeadline) {
+        g_powerDeadline = -1;
+        log("power fallback -> %s", g_powerOff ? "shutdown" : "reboot");
+        if (R_SUCCEEDED(bpcInitialize())) { if (g_powerOff) bpcShutdownSystem(); else bpcRebootSystem(); }
+    }
     for (int i = 0; i < OvCount; i++) {
         if (g_ovPort[i] == INVALID_HANDLE || R_FAILED(svcWaitSynchronizationSingle(g_ovPort[i], 0))) continue;
         Handle sess;
@@ -494,9 +503,11 @@ static void ovPoll() {
         switch (i) {
         case OvSleep: { Result rc = appletStartSleepSequence(true); log("sleep: 0x%X", rc); break; }
         case OvOff: case OvReboot:
-            // вимикає інтерфейс (зберегти налаштування, екран зі значком, перезавантаження в Hekate, якщо так налаштовано)
-            if (g_uiReady) { appletRequestToGetForeground(); sendEvent(i == OvOff ? 1005 : 1006); }
-            else if (R_SUCCEEDED(bpcInitialize())) { if (i == OvOff) bpcShutdownSystem(); else bpcRebootSystem(); }
+            // вимикає інтерфейс (зберегти налаштування, екран зі значком, перезавантаження в Hekate, якщо так налаштовано);
+            // якщо інтерфейс завис і за 2,5 с не вимкнув сам — ядро гарантовано виконає дію напряму через bpc.
+            g_powerOff = (i == OvOff);
+            if (g_uiReady) { appletRequestToGetForeground(); sendEvent(g_powerOff ? 1005 : 1006); g_powerDeadline = nowSec() + 2.5; }
+            else if (R_SUCCEEDED(bpcInitialize())) { if (g_powerOff) bpcShutdownSystem(); else bpcRebootSystem(); }
             break;
         case OvSettings: case OvPads:
             if (!g_uiReady) break;                               // інтерфейс зараз закритий (Альбом, hbmenu)
@@ -508,7 +519,7 @@ static void ovPoll() {
 }
 
 // Утримання HOME: панель керування (onyxoverlay) — одразу поверх того, що на екрані. Без служби — як раніше, через меню.
-static float g_holdAt = -10;
+static double g_holdAt = -10;
 static void onHomeHold() {
     if (nowSec() - g_holdAt < 1.f) return;                     // те саме утримання прийшло двома шляхами
     g_holdAt = nowSec();
@@ -535,7 +546,7 @@ static void handleCommand(const Msg& m) {
     case CloseGame: closeGame(); reply(1); break;
     case MenuFront: { Result rc = appletRequestToGetForeground(); log("menu to foreground: 0x%X", rc); break; }
     case Sleep: { Result rc = appletStartSleepSequence(true); log("sleep: 0x%X", rc); break; }
-    case OpenAlbum: g_albumPending = true; log("ui asks for album"); break;
+    case OpenAlbum: remove(kWantAlbum); g_albumPending = true; g_uiReady = false; g_uiExitAskedAt = nowSec(); log("ui asks for album"); break;
     case Leaving: g_uiReady = false; log("ui leaving (homebrew next)"); break;
     default: log("unknown command %u", m.kind); break;
     }
@@ -551,15 +562,20 @@ static void pollUi() {
         appletStorageClose(&st);
         if (m.magic == MAGIC) handleCommand(m);
     }
-    if (g_uiExitAskedAt >= 0 && nowSec() - g_uiExitAskedAt > 6) {   // homebrew не закрилась по проханню
-        log("homebrew did not exit, terminate");
+    if (!g_albumPending && access(kWantAlbum, F_OK) == 0) {
+        remove(kWantAlbum);
+        g_albumPending = true; g_uiReady = false; g_uiExitAskedAt = nowSec();
+        log("ui asks for album (flag)");
+    }
+    if (g_uiExitAskedAt >= 0 && nowSec() - g_uiExitAskedAt > (g_albumPending ? 3.0 : 6.0)) {   // вікно не закрилось по проханню
+        log("%s did not exit, terminate", g_albumPending ? "ui (album)" : "homebrew");
         appletHolderTerminate(&g_ui); g_uiExitAskedAt = -1;
     }
     if (!appletHolderCheckFinished(&g_ui)) return;
     LibAppletExitReason why = appletHolderGetExitReason(&g_ui);
     appletHolderClose(&g_ui);
     g_uiOpen = false;
-    const bool quick = !g_uiReady && nowSec() - g_uiStartedAt < 10;
+    const bool quick = !g_uiReady && !g_albumPending && nowSec() - g_uiStartedAt < 10;
     log("ui finished, reason %d%s", int(why), quick ? " (before ready)" : "");
     g_uiReady = false;
     if (g_albumPending) { g_albumPending = false; openAlbum(); return; }

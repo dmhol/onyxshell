@@ -455,7 +455,7 @@ void App::handleTap(float x, float y) {
             if (it.kind == SInfo) return;
             bool act = it.kind == SAction;
             pressFx("set" + std::to_string(sj), act);
-            if (act) later([this] { settingsChange(0); }); else settingsChange(it.kind == SChoice ? 1 : 0);
+            if (act) later([this] { settingsChange(0); }); else settingsChange(0);   // вибір: торкання відкриває список
             return;
         }
         }

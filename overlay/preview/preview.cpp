@@ -57,7 +57,7 @@ int main(int argc, char** argv) {
     printf("gfx: %s%s\n", gfx::g_why, gfx::g_fullLayer ? " (applet layer)" : "");
     ACCENT = rgb(0x6b9bff);
     auto open = [] { ui = Ui{}; ui.slide = { 1, 0 }; refresh();
-                     for (int i = 0; i < TILES; i++) ui.tileFill[i] = tileOn(i) ? 1.f : 0.f; ui.autoFill = ui.autoB; ui.brightShown = ui.bright; ui.volShown = ui.vol; };
+                     ui.autoFill = ui.autoB; ui.planeFill = ui.plane; ui.brightShown = ui.bright; ui.volShown = ui.vol; };
 
     gfx::setLayerX(LX);                                                      // як show() в оверлеї
     open(); settle([](float dt) { draw(dt); }); dump("1_quick");
@@ -76,6 +76,10 @@ int main(int argc, char** argv) {
     gfx::clearShown();
     lui = {}; lui.on = true; lui.t0 = armGetSystemTick(); lui.fade = { 0, 0 };
     settle([](float dt) { drawLaunch(dt); }, 40); dump("11_launch");
+    gfx::setLayerX(LX);                                                      // стани батареї в рядку статусу
+    host::pct = 9;   open(); settle([](float dt) { draw(dt); }, 20); dump("12_battery_low");
+    host::pct = 64; host::charger = true; open(); settle([](float dt) { draw(dt); }, 20); dump("13_battery_charging");
+    host::pct = 100; open(); settle([](float dt) { draw(dt); }, 20); dump("14_battery_full");
     printf("ok\n");
     return 0;
 }

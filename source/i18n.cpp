@@ -11,7 +11,9 @@ static int cur = Uk;
 // { український рядок, англійський }. Ключі мають збігатися з текстом у коді літера в літеру.
 static const char* const EN[][2] = {
     // кольори, фони
-    { "Синій", "Blue" }, { "Бірюзовий", "Teal" }, { "Бурштин", "Amber" }, { "Корал", "Coral" }, { "Білий", "White" }, { "Від гри", "From game" }, { "Червоний", "Red" }, { "Рожевий", "Pink" }, { "Топографія", "Topography" },
+    { "Синій", "Blue" }, { "Бірюзовий", "Teal" }, { "Бурштин", "Amber" }, { "Корал", "Coral" }, { "Білий", "White" }, { "Від гри", "From game" }, { "Червоний", "Red" }, { "Системне вікно вибору мережі", "System network window" }, { "Коли на консолі один профіль", "When the console has one profile" },
+    { "Для ігор і системних вікон, після перезавантаження", "For games and system windows, after a restart" }, { "Може заважати бездротовим контролерам", "May interfere with wireless controllers" },
+    { "Там є всі системні налаштування; повернення — з hbmenu", "It has all system settings; come back from hbmenu" }, { "Рожевий", "Pink" }, { "Топографія", "Topography" },
     { "Чорний", "Black" }, { "Хвилі", "Waves" }, { "Зорі", "Stars" }, { "Туман", "Fog" },
     // час
     { "%u хв", "%u min" }, { "%u год %u хв", "%u h %u min" }, { "%u год", "%u h" },

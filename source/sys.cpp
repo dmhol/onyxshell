@@ -103,7 +103,7 @@ static void pruneLogoCache(const std::vector<Game>& games) {
         bool keep = false;
         for (const auto& g : games) if (g.id == u64(id)) { keep = true; break; }
         if (!keep) {
-            char p[128]; snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+            char p[300]; snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
             remove(p);
         }
     }
@@ -543,6 +543,7 @@ void showControllers() {
 }
 
 void showAlbum() {
+    if (FILE* f = fopen("sdmc:/config/onyxshell/want_album", "wb")) { fputc('1', f); fclose(f); }
     homeipc::Msg m; m.kind = homeipc::OpenAlbum;     // Альбом відкриє ядро, коли інтерфейс закриється
     ipcSend(m);
     g_quit = true;
@@ -657,9 +658,10 @@ void sleepNow() { homeipc::Msg m; m.kind = homeipc::Sleep; ipcSend(m); log("slee
 
 static void ipcSend(const homeipc::Msg& m) {
     AppletStorage st;
-    if (R_FAILED(appletCreateStorage(&st, sizeof m))) return;
+    Result rc = appletCreateStorage(&st, sizeof m);
+    if (R_FAILED(rc)) { log("create storage kind %u: 0x%X", m.kind, rc); return; }
     appletStorageWrite(&st, 0, &m, sizeof m);
-    Result rc = appletPushInteractiveOutData(&st);
+    rc = appletPushInteractiveOutData(&st);
     if (R_FAILED(rc)) log("to core kind %u: 0x%X", m.kind, rc);
 }
 

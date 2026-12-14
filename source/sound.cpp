@@ -1,8 +1,9 @@
 #include "sound.hpp"
 #include <switch.h>
-#include <SDL.h>
 #include "sys.hpp"
 #include <unistd.h>
+#include <malloc.h>
+#include <atomic>
 #include <vector>
 #include <string>
 #include <map>
@@ -187,23 +188,46 @@ const char* kNames[Count] = { "SeGameIconFocus", "SeGameIconDecide", "SeGameIcon
                               "SeUnlockKeyL", "SeUnlockKeyR", "SeUnlockKeyZL", "SeUnlockKeyZR", "SeUnlockStickL", "SeUnlockStickR",
                               "SeUnlockPlus", "SeUnlockMinus", "SeUnlockHome", "SeUnlockFocusTouch", "SeUnlockReset", "SeUnlock" };
 
+constexpr int FRAMES = 480, BUFS = 3;                             // 10 мс на буфер, 48 кГц стерео
+constexpr size_t BUF_BYTES = (FRAMES * 4 + 0xFFF) & ~size_t(0xFFF);
+
 Pcm pcms[Count];
-SDL_AudioDeviceID dev = 0;
-bool enabled = true;
+bool enabled = true, devOpen = false;
+std::atomic<bool> audioRun{ false };
+Thread audioThread{};
+Mutex audioMx{};
+AudioOutBuffer audioBufs[BUFS]{};
+int16_t* audioMem[BUFS]{};
 
 struct Voice { const int16_t* d = nullptr; size_t len = 0, pos = 0; };
 Voice voices[8];
 
-void mix(void*, Uint8* stream, int bytes) {
-    int16_t* out = (int16_t*)stream;
-    int n = bytes / 2;
-    // накладаємо всі активні голоси з обмеженням
-    for (int i = 0; i < n; i++) {
-        int acc = 0;
-        for (auto& v : voices) if (v.d && v.pos + i < v.len) acc += v.d[v.pos + i];
-        out[i] = int16_t(std::clamp(acc, -32768, 32767));
+void fillBuf(int16_t* out) {
+    memset(out, 0, FRAMES * 4);
+    mutexLock(&audioMx);
+    for (auto& v : voices) {
+        if (!v.d) continue;
+        const size_t n = std::min<size_t>(FRAMES * 2, v.len - v.pos);
+        for (size_t i = 0; i < n; i++) {
+            const int acc = out[i] + v.d[v.pos + i];
+            out[i] = int16_t(std::clamp(acc, -32768, 32767));
+        }
+        v.pos += n;
+        if (v.pos >= v.len) v = {};
     }
-    for (auto& v : voices) if (v.d) { v.pos += n; if (v.pos >= v.len) v = {}; }
+    mutexUnlock(&audioMx);
+}
+
+void audioLoop(void*) {
+    for (int i = 0; i < BUFS; i++) { fillBuf(audioMem[i]); audoutAppendAudioOutBuffer(&audioBufs[i]); }
+    while (audioRun.load(std::memory_order_relaxed)) {
+        AudioOutBuffer* done = nullptr; u32 cnt = 0;
+        // Кінцевий таймаут 100 мс (на відміну від SDL2 з UINT64_MAX, який намертво висів при закритті після сну).
+        if (R_FAILED(audoutWaitPlayFinish(&done, &cnt, 100'000'000ULL)) || !done) continue;
+        if (!audioRun.load(std::memory_order_relaxed)) break;
+        fillBuf((int16_t*)done->buffer);
+        audoutAppendAudioOutBuffer(done);
+    }
 }
 } // namespace
 
@@ -250,47 +274,70 @@ bool init() {
 
 static bool loadedOk = false;
 bool openDevice() {
-    if (SDL_InitSubSystem(SDL_INIT_AUDIO) < 0) { sys::log("sound: SDL audio init failed: %s", SDL_GetError()); return false; }
-    SDL_AudioSpec want{}, have{};
-    want.freq = 48000; want.format = AUDIO_S16SYS; want.channels = 2; want.samples = 512; want.callback = mix;
-    dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
-    if (!dev || have.freq != 48000 || have.channels != 2 || have.format != AUDIO_S16SYS) {
-        sys::log("sound: device %u freq %d ch %d fmt 0x%X: %s", unsigned(dev), have.freq, int(have.channels), unsigned(have.format), SDL_GetError());
-        if (dev) SDL_CloseAudioDevice(dev);
-        dev = 0;
+    if (devOpen) return true;
+    Result rc = audoutInitialize();
+    if (R_FAILED(rc)) { sys::log("sound: audoutInitialize failed 0x%X", rc); return false; }
+    rc = audoutStartAudioOut();
+    if (R_FAILED(rc)) { sys::log("sound: audoutStartAudioOut failed 0x%X", rc); audoutExit(); return false; }
+    for (int i = 0; i < BUFS; i++) {
+        if (!audioMem[i]) audioMem[i] = (int16_t*)memalign(0x1000, BUF_BYTES);
+        if (!audioMem[i]) { audoutStopAudioOut(); audoutExit(); return false; }
+        audioBufs[i] = AudioOutBuffer{};
+        audioBufs[i].buffer = audioMem[i];
+        audioBufs[i].buffer_size = BUF_BYTES;
+        audioBufs[i].data_size = FRAMES * 4;
+        audioBufs[i].data_offset = 0;
+    }
+    audioRun.store(true, std::memory_order_relaxed);
+    rc = threadCreate(&audioThread, audioLoop, nullptr, nullptr, 0x4000, 0x2B, -2);
+    if (R_SUCCEEDED(rc)) {
+        rc = threadStart(&audioThread);
+        if (R_FAILED(rc)) threadClose(&audioThread);
+    }
+    if (R_FAILED(rc)) {
+        sys::log("sound: thread failed 0x%X", rc);
+        audioRun.store(false, std::memory_order_relaxed);
+        audoutStopAudioOut();
+        audoutExit();
         return false;
     }
     sys::log("sound: device open");
-    SDL_PauseAudioDevice(dev, 0);
+    devOpen = true;
     loadedOk = true;
     return true;
 }
 
-// На час Альбому звук закриваємо (звільняємо аудіосесію), потім відкриваємо знову.
+// На час Альбому або виходу звук закриваємо: audoutStopAudioOut + таймаут 100 мс гарантують вихід без зависань.
 void suspend() {
-    if (!dev) return;
-    SDL_CloseAudioDevice(dev);
-    dev = 0;
+    if (!devOpen) return;
+    audioRun.store(false, std::memory_order_relaxed);
+    audoutStopAudioOut();
+    threadWaitForExit(&audioThread);
+    threadClose(&audioThread);
+    audoutExit();
+    mutexLock(&audioMx);
     for (auto& v : voices) v = {};
+    mutexUnlock(&audioMx);
+    devOpen = false;
 }
-void resume() { if (loadedOk && !dev) openDevice(); }
+void resume() { if (loadedOk && !devOpen) openDevice(); }
 
 void play(Id id) {
     if (id >= 0 && id < Count && (!strncmp(kNames[id], "Startup", 7) || !strncmp(kNames[id], "Ent", 3)))
         sys::log("sound %s", kNames[id]);                    // звуки відкриття/входу — у журнал (звіряти зі стандартним меню); рух фокусу — ні
-    if (!dev || !enabled || id < 0 || id >= Count || pcms[id].lr.empty()) return;
-    SDL_LockAudioDevice(dev);
+    if (!devOpen || !enabled || id < 0 || id >= Count || pcms[id].lr.empty()) return;
+    mutexLock(&audioMx);
     Voice* slot = &voices[0];
     for (auto& v : voices) { if (!v.d) { slot = &v; break; } if (v.pos > slot->pos) slot = &v; }
     *slot = { pcms[id].lr.data(), pcms[id].lr.size(), 0 };
-    SDL_UnlockAudioDevice(dev);
+    mutexUnlock(&audioMx);
 }
 
 void setEnabled(bool on) { enabled = on; }
 
 void shutdown() {
-    if (dev) SDL_CloseAudioDevice(dev);
-    dev = 0;
+    suspend();
+    for (auto*& m : audioMem) { free(m); m = nullptr; }
 }
 
 } // namespace snd

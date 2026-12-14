@@ -37,7 +37,7 @@ u32 __nx_applet_type = AppletType_OverlayApplet;
 
 // Пам'ять служби — з системного пулу, тож купа своя й невелика (кадри, шрифти, кеш літер).
 void __libnx_initheap(void) {
-    static char heap[0xE00000];   // 14 МБ (більше системний оверлей не отримує): два буфери шару 1280×768 RGBA8888 (7,9 МБ), смуга 520×720 (1,5 МБ), шрифти, латки GIF
+    static char heap[0xE00000];   // 14 МБ (більше системний оверлей не отримує): два буфери шару 1280×768 RGBA8888 (7,9 МБ), робоча смуга 520×720 (1,5 МБ), шрифти, латки GIF
     extern char* fake_heap_start;
     extern char* fake_heap_end;
     fake_heap_start = heap;
@@ -103,13 +103,12 @@ void olog(const char* fmt, ...) {
 
 namespace {
 // ---------- кольори (як в onyxshell) ----------
-const Col INK = rgb(0xece8e1), INK2 = rgb(0xa8a39b), INK3 = rgb(0x77726b);
-// Скло (без розмиття): панель — напівпрозорий темний шар, крізь нього видно гру чи меню; картки — світлі напівпрозорі шари.
-// Так немає великих рівних темно-сірих площ, які на OLED «зернять».
-const Col PANEL = rgb(0x000000, .96f),   /* крізь панель гру видно лише ледь-ледь */ CARD = rgb(0xffffff, .09f), CARD2 = rgb(0xffffff, .15f), LINE = rgb(0xffffff, .10f);
+// Як швидкі налаштування Switch 2 у темній темі: нейтральний сірий фон, світліші рядки, чисто сірий текст
+const Col INK = rgb(style::C_INK), INK2 = rgb(style::C_INK2), INK3 = rgb(style::C_INK3);
+const Col PANEL = rgb(style::C_BG), CARD = rgb(style::C_ROW), CARD2 = rgb(style::C_ROW_HI), LINE = rgb(0xffffff, .06f);
 unsigned ACCENT_HEX = 0x6b9bff;
 Col ACCENT = rgb(0x6b9bff);                                      // колір акценту оболонки (theme.ini), читається при кожному відкритті
-const Col DARK = rgb(C_ON_INK), TRACK = rgb(0xffffff, .22f), ON = rgb(C_ON);
+const Col DARK = rgb(style::C_INK_DARK), TRACK = rgb(style::C_TRACK), ON = rgb(style::C_INK);
 
 // ---------- пружина для анімацій ----------
 struct Spring {
@@ -153,7 +152,7 @@ const char* T(const char* uk) {
     { "Режим польоту", "Airplane mode" },
     { "Сховати", "Hide" },
     { "Контролери", "Controllers" }, { "Сон", "Sleep" }, { "Закрити гру", "Close game" },
-    { "Налаштування", "Settings" }, { "Живлення", "Power" },
+    { "Налаштування", "Settings" }, { "Живлення", "Power" }, { "Автояскравість", "Auto-brightness" }, { "Режим польоту", "Airplane mode" },
     { "Перезавантажити", "Restart" }, { "Вимкнути", "Power off" }, { "Змінити хват і порядок", "Change grip and order" },
     { "Закрити гру?", "Close the game?" }, { "Ні", "No" }, { "Так", "Yes" }, { "Очистити все", "Clear all" }, { "ГБ", "GB" },
     { "Режим сну", "Sleep mode" }, { "Заряджено", "Charged" }, { "Заряджається", "Charging" }, { "Низький заряд", "Battery low" },
@@ -265,7 +264,6 @@ int wifiBars() {                                                 // 0..3 — я�
 }
 u32 batteryPct() { u32 p = 100; if (okPsm) psmGetBatteryChargePercentage(&p); return p; }
 bool charging() { PsmChargerType c = PsmChargerType_Unconnected; if (okPsm) psmGetChargerType(&c); return c != PsmChargerType_Unconnected; }
-bool docked() { return appletGetOperationMode() == AppletOperationMode_Console; }
 bool hapticsOn() {                                               // як в оболонці: config.ini haptics=
     bool on = true;
     if (FILE* f = fopen("sdmc:/config/onyxshell/config.ini", "r")) {
@@ -313,10 +311,11 @@ std::string clockNow() {
 }
 
 // ---------- стан панелі ----------
-// Панель керування (як Quick Access у Steam Deck): справа на всю висоту, зліва смуга вкладок («Швидкі», «Сповіщення»),
-// внизу смуги — Налаштування й Живлення. Одна й та сама панель і в меню, і в грі; лаунчер лише відкриває її.
-enum Row { RTiles1, RTiles2, RVol, RBright, RSys };              // RSys — «Налаштування» і «Живлення» внизу
-enum Tile { TWifi, TBt, TPlane, TPads, TILES };
+// Панель керування — як швидкі налаштування Switch 2: справа на всю висоту, рядки пунктів, унизу круглі кнопки
+// налаштувань і живлення. Одна й та сама панель і в меню, і в грі; лаунчер лише відкриває її.
+// Рядки, як у швидких налаштуваннях Switch 2: сон, автояскравість, яскравість, гучність, режим польоту, контролери;
+// унизу — круглі кнопки налаштувань оболонки й живлення
+enum Row { RSleep, RAuto, RBright, RVol, RPlane, RPads, RSys };
 
 // Розмітка шару 520×720 (у пікселях екрана 1280×720)
 constexpr float LX = 1280 - gfx::W;                               // де стоїть панель на екрані
@@ -327,13 +326,13 @@ struct Ui {
     int row = 0, col = 0;
     std::vector<int> rows;
     float bright = .5f, vol = .5f, temp = 0;
-    bool wifi = true, bt = true, plane = false, autoB = false, charging = false, docked = false;
+    bool wifi = true, bt = true, plane = false, autoB = false, charging = false;
     int bars = 0; u32 pct = 100;
     s64 sdFree = 0, sdTotal = 0;
     std::string clock;
-    float tileFill[TILES] = {}, brightShown = .5f, volShown = .5f, autoFill = 0, knobB = 0, knobV = 0;
-    Spring slide, ring[5], pop[TILES];
-    Spring press[16];                                             // «підстрибування» при натисканні: 6–7 налаштування / живлення, 9–11 пункти живлення
+    float brightShown = .5f, volShown = .5f, autoFill = 0, planeFill = 0, knobB = 0, knobV = 0;
+    Spring slide, ring[5];
+    Spring press[16];                                             // «підстрибування» при натисканні: 0–5 рядки, 6–7 налаштування / живлення, 9–11 пункти живлення
     bool power = false; int prow = 0;
     bool ringInit = false;
     std::vector<Hit> hits;
@@ -343,27 +342,21 @@ float pressK(int k) { return 1.f + ui.press[k].x * .03f; }      // масшта�
 void pressFx(int k) { ui.press[k].v = -2.5f; }
 
 void buildRows() {
-    ui.rows = { RTiles1, RTiles2, RVol, RBright, RSys };
+    ui.rows = { RSleep, RAuto, RBright, RVol, RPlane, RPads, RSys };
     ui.row = std::clamp(ui.row, 0, std::max(0, int(ui.rows.size()) - 1));
 }
-int colsOf(int row) { return row == RVol ? 1 : 2; }
+int colsOf(int row) { return row == RSys ? 2 : 1; }
 
 void refresh() {
     ui.bright = brightness(); ui.vol = volume(); ui.autoB = autoBrightness();
     ui.wifi = wifiOn(); ui.bt = btOn(); ui.plane = !ui.wifi && !ui.bt; ui.bars = wifiBars();
-    ui.pct = batteryPct(); ui.charging = charging(); ui.docked = docked();
+    ui.pct = batteryPct(); ui.charging = charging();
     sdSpace(ui.sdFree, ui.sdTotal);
     ui.clock = clockNow();
     ui.temp = temperature();
 }
 
-bool tileOn(int t) { return t == TWifi ? ui.wifi : t == TBt ? ui.bt : t == TPlane ? ui.plane : false; }
-void toggleTile(int t) {
-    if (t == TWifi) { ui.wifi = !ui.wifi; setWifi(ui.wifi); if (ui.wifi) ui.plane = false; }
-    else if (t == TBt) { ui.bt = !ui.bt; setBt(ui.bt); if (ui.bt) ui.plane = false; }
-    else if (t == TPlane) { ui.plane = !ui.plane; setWifi(!ui.plane); setBt(!ui.plane); ui.wifi = ui.bt = !ui.plane; }
-    if (t >= 0 && t < TILES) ui.pop[t].v = -2.5f;                 // плитка «підстрибує», як у меню
-}
+void togglePlane() { ui.plane = !ui.plane; setWifi(!ui.plane); setBt(!ui.plane); ui.wifi = ui.bt = !ui.plane; }   // режим польоту: Wi-Fi і Bluetooth разом
 
 // ---------- значки (k — масштаб: 1 ≈ 22 px) ----------
 // Значки — спільні векторні (source/icons.hpp), той самий вигляд, що в доці лаунчера; тут лише «перо» для нашого рушія.
@@ -376,14 +369,14 @@ struct OvPen : icons::Pen {
     }
     void arc(float cx, float cy, float r, float a0, float a1, float w) override { gfx::arc(cx, cy, r, a0, a1, w, c); }
     void dot(float cx, float cy, float r) override { circle(cx, cy, r, c); }
+    void fill(const float* xy, int n) override { polygon(xy, n, c); }
+    void fillPaths(const float* xy, const int* counts, const bool*, int nc) override { polygons(xy, counts, nc, c); }   // парність сама робить отвори
     void bar(float x0, float y0, float x1, float y1, float w) override {   // рівні кінці: коротший на пів товщини з кожного боку
         const float dx = x1 - x0, dy = y1 - y0, l = std::max(1e-3f, std::sqrt(dx * dx + dy * dy)), e = std::min(w / 2, l / 2) / l;
         line(x0 + dx * e, y0 + dy * e, x1 - dx * e, y1 - dy * e, w, c);
     }
 };
 void ico(icons::Id id, float cx, float cy, Col c, float k = 1) { OvPen p(c); icons::draw(p, id, cx, cy, 25 * k); }
-void iconWifi(float cx, float cy, Col c, float k = 1) { ico(icons::Wifi, cx, cy, c, k); }
-void iconBt(float cx, float cy, Col c, float k = 1) { ico(icons::Bluetooth, cx, cy, c, k); }
 void iconPlane(float cx, float cy, Col c, float k = 1) { ico(icons::Plane, cx, cy, c, k); }
 void iconPad(float cx, float cy, Col c, float k = 1) { ico(icons::Controller, cx, cy, c, k); }
 void iconSpeaker(float cx, float cy, Col c, float k = 1) { ico(icons::Speaker, cx, cy, c, k); }
@@ -417,22 +410,12 @@ void iconOsd(int kind, float cx, float cy, Col c) {               // плашк�
 // Рядок статусу: годинник, Wi-Fi (або літак), відсоток, батарея — ті самі розміри й кольори, що в лаунчері (App::drawStatus).
 void drawStatus(float right, float cy) {
     const bool low = ui.pct <= 15 && !ui.charging;
-    const Col dim = rgb(style::C_ICON_DIM), soft = alpha(INK, .55f), red = rgb(style::C_BAT_LOW);
-    float x = right - 34;
-    const float by = cy - 10;
-    roundStroke(x + 1, by + 3, 28, 14, 4, 1.6f, low ? red : soft);
-    round(x + 30.2f, by + 7.5f, 2.2f, 5, 1, soft);
-    round(x + 3.5f, by + 5.5f, std::max(2.f, 23.f * ui.pct / 100.f), 9, 2, ui.charging ? rgb(style::C_BAT_CHARGE) : low ? red : INK);
-    if (ui.charging) {                                            // блискавка з чорною обвідкою: спершу трохи більша чорна, зверху світла
-        auto bolt = [&](float k, Col c) {
-            const float ox = x + 15.5f, oy = by + 10;
-            auto P = [&](float px, float py, float& rx, float& ry) { rx = ox + (px - 15.5f) * k; ry = oy + (py - 10) * k; };
-            float ax, ay, bx, bby, cx2, cy2, dx, dy, ex, ey, fx, fy;
-            P(17.5f, 2.2f, ax, ay); P(10.5f, 10.6f, bx, bby); P(15.2f, 10.6f, cx2, cy2); P(13.2f, 17.8f, dx, dy); P(20.6f, 8.9f, ex, ey); P(15.8f, 8.9f, fx, fy);
-            tri(ax, ay, bx, bby, cx2, cy2, c); tri(ax, ay, cx2, cy2, fx, fy, c);
-            tri(fx, fy, ex, ey, dx, dy, c); tri(fx, fy, dx, dy, cx2, cy2, c);
-        };
-        bolt(1.22f, rgb(0x000000)); bolt(1.f, INK);
+    const Col dim = rgb(style::C_ICON_DIM), red = rgb(style::C_BAT_LOW);
+    const float bh = 18, bw = bh * 54 / 32;                       // батарея — за стоковим значком (icons::battery), як у лаунчері
+    float x = right - bw;
+    {
+        OvPen frame(low ? red : INK), level(ui.charging ? rgb(style::C_BAT_CHARGE) : low ? red : INK), bolt(INK), edge(rgb(0x000000));
+        icons::battery(frame, level, ui.charging ? &bolt : nullptr, &edge, x, cy - bh / 2, bh, ui.pct / 100.f);
     }
     const Col pc = low ? red : INK;
     x -= 10;
@@ -448,16 +431,13 @@ void drawStatus(float right, float cy) {
         line(cx - 4.5f, cy + 9.5f, cx, cy + 6, 2.4f, INK); line(cx, cy + 6, cx + 4.5f, cy + 9.5f, 2.4f, INK);
     } else {
         const bool conn = ui.wifi && ui.bars >= 0;
-        const float fx = x + 12, fy = cy + 7;
-        for (int k = 1; k <= 3; k++) arc(fx, fy, 4.6f * k + 1.4f, -3 * float(M_PI) / 4, -float(M_PI) / 4, 2.6f, conn && ui.bars >= k ? INK : dim);
-        circle(fx, fy, 1.9f, conn ? INK : dim);
+        for (int p = 0; p < 3; p++) {                             // сектор — є з'єднання; середня — 2 рівні; зовнішня — 3
+            OvPen pen(conn && (p == 0 || ui.bars >= p + 1) ? INK : dim);
+            icons::wifiPart(pen, p, x + 12, cy, 26);
+        }
     }
     x -= 14;
     text(ui.clock, 20, Semi, x, cy, INK, Right);
-    if (ui.docked) {                                              // режим дока: значок телевізора, лівіше годинника
-        const float tx = x - textWidth(ui.clock, 20, Semi) - 22 - 24, ty = cy - 9;
-        roundStroke(tx, ty, 24, 15, 3, 1.6f, INK2); line(tx + 7, ty + 19, tx + 17, ty + 19, 1.6f, INK2);
-    }
 }
 
 void focusRing(float rt[5], bool has, float dt) {
@@ -515,78 +495,62 @@ void draw(float dt) {
     float y = 72;
     const float X = ox + MX0;
 
-    {
-        // плитки 2×2
-        {
-            const float G = 10, tw = (MW - G) / 2, th = 96;
-            const char* labels[TILES] = { "Wi-Fi", "Bluetooth", "Літак", "Контролери" };
-            for (int i = 0; i < TILES; i++) {
-                const int r = i / 2, c = i % 2, row = r == 0 ? RTiles1 : RTiles2;
-                const bool on = tileOn(i);
-                ui.tileFill[i] += ((on ? 1.f : 0.f) - ui.tileFill[i]) * std::min(1.f, dt * 14);
-                ui.pop[i].step(0, dt, 6, .45f);
-                const float s = 1 + ui.pop[i].x * .02f;
-                const float x = X + c * (tw + G), yy = y + r * (th + G), cx = x + tw / 2, cy = yy + th / 2;
-                round(cx - tw * s / 2, cy - th * s / 2, tw * s, th * s, R_S, mixc(CARD, ON, ui.tileFill[i]));
-                const Col ic = mixc(INK2, DARK, ui.tileFill[i]);
-                if (i == TWifi) iconWifi(cx, cy - 14, ic, 1.3f); else if (i == TBt) iconBt(cx, cy - 12, ic, 1.25f);
-                else if (i == TPlane) iconPlane(cx, cy - 12, ic, 1.25f); else iconPad(cx, cy - 12, ic, 1.3f);
-                text(T(labels[i]), 15, Medium, cx, cy + 24, mixc(INK2, DARK, ui.tileFill[i]), Center);
-                if (focused(row) && ui.col == c) target(x, yy, tw, th, R_S);
-                ui.hits.push_back({ x, yy, tw, th, 0, row, c });
-            }
-            y += 2 * th + G + 14;
-        }
-        // повзунки: гучність; яскравість з кнопкою «A» (автояскравість) у кінці, як в Android
-        for (int r : { RVol, RBright }) {
-            const float h = 64;
-            round(X, y, MW, h, R_S, CARD);
-            const float v = r == RBright ? ui.bright : ui.vol;
-            float& shown = r == RBright ? ui.brightShown : ui.volShown;
+    // перемикач у рядку (як у Switch): доріжка 46×28, кружечок; увімкнене — колір акценту
+    auto toggle = [&](float rx, float cy, float f) {
+        round(rx - 46, cy - 14, 46, 28, 14, mixc(TRACK, ACCENT, f));
+        circle(rx - 46 + 14 + 18 * f, cy, 11, ON);
+    };
+    const float RH = 62, RG = 8;
+    for (int r : { RSleep, RAuto, RBright, RVol, RPlane, RPads }) {
+        const float pk = pressK(r), cy = y + RH / 2;
+        round(X + MW * (1 - pk) / 2, y + RH * (1 - pk) / 2, MW * pk, RH * pk, R_S, CARD);
+        const float ix = X + 32, tx = X + 62;
+        switch (r) {
+        case RSleep: iconMoon(ix, cy, INK2, 1.f); text(T("Режим сну"), 17, Medium, tx, cy, INK); break;
+        case RAuto:
+            ui.autoFill += ((ui.autoB ? 1.f : 0.f) - ui.autoFill) * std::min(1.f, dt * 14);
+            circle(ix, cy, 11, INK2); text("A", 13, Semi, ix, cy, CARD, Center);
+            text(T("Автояскравість"), 17, Medium, tx, cy, INK);
+            toggle(X + MW - 18, cy, ui.autoFill);
+            break;
+        case RPlane:
+            ui.planeFill += ((ui.plane ? 1.f : 0.f) - ui.planeFill) * std::min(1.f, dt * 14);
+            iconPlane(ix, cy, INK2, 1.f); text(T("Режим польоту"), 17, Medium, tx, cy, INK);
+            toggle(X + MW - 18, cy, ui.planeFill);
+            break;
+        case RPads: iconPad(ix, cy, INK2, 1.f); text(T("Контролери"), 17, Medium, tx, cy, INK); break;
+        default: {                                               // повзунки: яскравість; гучність — з числом рівня
+            const bool vol = r == RVol;
+            const float v = vol ? ui.vol : ui.bright;
+            float& shown = vol ? ui.volShown : ui.brightShown;
             shown = ui.dragRow == r ? v : shown + (v - shown) * std::min(1.f, dt * 18);
-            float& kn = r == RBright ? ui.knobB : ui.knobV;
-            const bool fs = (focused(r) && ui.col == 0) || ui.dragRow == r;
+            float& kn = vol ? ui.knobV : ui.knobB;
+            const bool fs = focused(r) || ui.dragRow == r;
             kn += ((fs ? 1.f : 0.f) - kn) * std::min(1.f, dt * 14);
-            const float iy = y + h / 2;
-            if (r == RBright) iconSun(X + 30, iy, INK2, 1.15f); else iconSpeaker(X + 30, iy, INK2, 1.15f);
-            const float autoD = 40, tx = X + 62, tw = MW - 62 - 22 - (r == RBright ? autoD + 14 : 0);
-            round(tx, iy - 5, tw, 10, 5, TRACK);
-            round(tx, iy - 5, std::max(10.f, tw * shown), 10, 5, ON);
-            circle(tx + tw * shown, iy, 13 + 2 * kn, ON);
-            if (focused(r) && ui.col == 0) target(X, y, r == RBright ? MW - autoD - 22 : MW, h, R_S);
-            ui.hits.push_back({ tx - 24, y - 6, tw + 48, h + 12, 0, r, 0 });
-            if (r == RBright) {
-                ui.autoFill += ((ui.autoB ? 1.f : 0.f) - ui.autoFill) * std::min(1.f, dt * 14);
-                const float acx = X + MW - 16 - autoD / 2;
-                circle(acx, iy, autoD / 2, mixc(CARD2, ON, ui.autoFill));
-                text("A", 16, Semi, acx, iy, mixc(INK2, DARK, ui.autoFill), Center);
-                if (focused(r) && ui.col == 1) target(acx - autoD / 2, iy - autoD / 2, autoD, autoD, autoD / 2);
-                ui.hits.push_back({ acx - autoD / 2 - 6, y, autoD + 12, h, 0, r, 1 });
-            }
-            y += h + 12;
+            if (vol) iconSpeaker(ix, cy, INK2, 1.f); else iconSun(ix, cy, INK2, 1.f);
+            const float trx = tx, trw = MW - (trx - X) - (vol ? 58 : 22);
+            round(trx, cy - 3, trw, 6, 3, TRACK);
+            round(trx, cy - 3, std::max(6.f, trw * shown), 6, 3, ON);
+            circle(trx + trw * shown, cy, 11 + 2 * kn, ON);
+            if (vol) { char b[8]; snprintf(b, sizeof b, "%d", int(std::lround(v * volumeSteps()))); text(b, 15, Medium, X + MW - 20, cy, INK2, Right); }
+            ui.hits.push_back({ trx - 20, y, trw + 40, RH, 0, r, 0 });
+            break;
         }
-        // «Налаштування» оболонки й вікно живлення (раніше — на боковій смузі)
-        {
-            const float G = 10, bw = (MW - G) / 2, bh = 64;
-            const char* lb[2] = { "Налаштування", "Живлення" };
-            for (int c = 0; c < 2; c++) {
-                const float pk = pressK(6 + c), x = X + c * (bw + G), cy = y + bh / 2;
-                round(x + bw * (1 - pk) / 2, y + bh * (1 - pk) / 2, bw * pk, bh * pk, R_S, CARD);
-                if (c == 0) iconGear(x + 30, cy, INK2, 1.05f); else iconPower(x + 30, cy, INK2, 1.05f);
-                text(T(lb[c]), 16, Medium, x + 56, cy, INK, Left, bw - 66);
-                if (focused(RSys) && ui.col == c) target(x, y, bw, bh, R_S);
-                ui.hits.push_back({ x, y, bw, bh, 0, RSys, c });
-            }
-            y += bh + 12;
         }
-        // рядок унизу: температура й місце на SD (без фокуса)
-        char t[24]; snprintf(t, sizeof t, "%.0f °C", ui.temp);
-        char g[24]; snprintf(g, sizeof g, "%.0f %s", ui.sdFree / 1e9, T("ГБ"));
-        const float sy = y + 14;
-        text(T("Температура"), 15, Medium, X + 6, sy, INK3);
-        text(t, 15, Medium, X + 6 + textWidth(T("Температура"), 15, Medium) + 8, sy, INK2);
-        text(g, 15, Medium, X + MW - 6, sy, INK2, Right);
-        text(T("Вільно на SD"), 15, Medium, X + MW - 6 - textWidth(g, 15, Medium) - 8, sy, INK3, Right);
+        if (focused(r)) target(X, y, MW, RH, R_S);
+        if (r != RBright && r != RVol) ui.hits.push_back({ X, y, MW, RH, 0, r, 0 });
+        y += RH + RG;
+    }
+    // унизу праворуч — круглі кнопки: налаштування оболонки й вікно живлення
+    {
+        const float D = 62, by = gfx::H - 22 - D;
+        for (int c = 0; c < 2; c++) {
+            const float pk = pressK(6 + c), bx = X + MW - (2 - c) * D - (1 - c) * 10, cx = bx + D / 2, cy = by + D / 2;
+            circle(cx, cy, D / 2 * pk, CARD);
+            if (c == 0) iconGear(cx, cy, INK2, 1.f); else iconPower(cx, cy, INK2, 1.f);
+            if (focused(RSys) && ui.col == c) target(bx, by, D, D, D / 2);
+            ui.hits.push_back({ bx, by, D, D, 0, RSys, c });
+        }
     }
     focusRing(rt, hasRing, dt);
     end();
@@ -785,10 +749,8 @@ void drawLaunch(float dt) {
 bool animating() {
     if (ui.slide.moving(1)) return true;
     for (auto& s : ui.ring) if (std::fabs(s.v) > .01f) return true;
-    for (auto& p : ui.pop) if (p.moving(0)) return true;
     for (auto& sp : ui.press) if (sp.moving(0)) return true;
-    for (int i = 0; i < TILES; i++) if (std::fabs(ui.tileFill[i] - (tileOn(i) ? 1.f : 0.f)) > .01f) return true;
-    if (std::fabs(ui.autoFill - (ui.autoB ? 1.f : 0.f)) > .01f) return true;
+    if (std::fabs(ui.autoFill - (ui.autoB ? 1.f : 0.f)) > .01f || std::fabs(ui.planeFill - (ui.plane ? 1.f : 0.f)) > .01f) return true;
     if (std::fabs(ui.brightShown - ui.bright) > .002f || std::fabs(ui.volShown - ui.vol) > .002f) return true;
     return (ui.knobB > .002f && ui.knobB < .998f) || (ui.knobV > .002f && ui.knobV < .998f);
 }
@@ -797,12 +759,10 @@ enum Act { ActNone, ActHide };
 
 Act activate(int row, int col) {
     switch (row) {
-    case RTiles1: { const int t = col == 0 ? TWifi : TBt; toggleTile(t); osnd::play(tileOn(t) ? snd::ToggleOn : snd::ToggleOff); break; }
-    case RTiles2:
-        if (col == 0) { toggleTile(TPlane); osnd::play(ui.plane ? snd::ToggleOn : snd::ToggleOff); }
-        else { ui.pop[TPads].v = -2.5f; osnd::play(snd::Decide); coreCommand("onyx:pad"); return ActHide; }
-        break;
-    case RBright: if (col == 1) { ui.autoB = !ui.autoB; setAutoBrightness(ui.autoB); osnd::play(ui.autoB ? snd::ToggleOn : snd::ToggleOff); } break;
+    case RSleep: pressFx(RSleep); osnd::play(snd::Decide); coreCommand("onyx:slp"); return ActHide;
+    case RAuto: pressFx(RAuto); ui.autoB = !ui.autoB; setAutoBrightness(ui.autoB); osnd::play(ui.autoB ? snd::ToggleOn : snd::ToggleOff); break;
+    case RPlane: pressFx(RPlane); togglePlane(); osnd::play(ui.plane ? snd::ToggleOn : snd::ToggleOff); break;
+    case RPads: pressFx(RPads); osnd::play(snd::Decide); coreCommand("onyx:pad"); return ActHide;
     case RSys:
         pressFx(6 + col); osnd::play(snd::Decide);
         if (col == 0) { coreCommand("onyx:set"); return ActHide; }   // налаштування оболонки
@@ -836,8 +796,8 @@ Act handleButtons(u64 down) {
     const int row = ui.rows[ui.row], cols = colsOf(row);
     ui.col = std::min(ui.col, cols - 1);
     const int d = (down & HidNpadButton_AnyLeft) ? -1 : (down & HidNpadButton_AnyRight) ? 1 : 0;
-    // повзунок у фокусі: ← → міняють значення; з краю → на яскравості — до кнопки «A»
-    if (d && (row == RVol || row == RBright) && ui.col == 0) {
+    // повзунок у фокусі: ← → міняють значення
+    if (d && (row == RVol || row == RBright)) {
         float& v = row == RBright ? ui.bright : ui.vol;
         const bool atEdge = (d < 0 && v <= 0.f) || (d > 0 && v >= 1.f);
         if (!atEdge) {
@@ -904,8 +864,7 @@ int main(int argc, char** argv) {
         visible = true; ui.slide = { 0, 0 }; ui.ringInit = false; ui.row = 0; ui.col = 0;
         ui.power = power; ui.prow = 0;
         refresh();
-        for (int i = 0; i < TILES; i++) ui.tileFill[i] = tileOn(i) ? 1.f : 0.f;
-        ui.autoFill = ui.autoB ? 1.f : 0.f; ui.brightShown = ui.bright; ui.volShown = ui.vol;
+        ui.autoFill = ui.autoB ? 1.f : 0.f; ui.planeFill = ui.plane ? 1.f : 0.f; ui.brightShown = ui.bright; ui.volShown = ui.vol;
         refreshTick = shownAt = armGetSystemTick(); lastSig.clear();
         if (R_FAILED(appletBeginToWatchShortHomeButtonMessage())) takeInput(true);   // кнопки — лише панелі, гра їх не бачить
         dirty = true;

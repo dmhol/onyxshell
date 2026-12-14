@@ -27,9 +27,9 @@ namespace ui {
 
 
 // ---------- палітра й розміри (як у макеті) ----------
-inline const Color INK = rgb(0xece8e1), INK2 = rgb(0xa8a39b), INK3 = rgb(0x77726b);
-inline const Color RAISE = rgb(0x000000), RAISE2 = rgb(0x46423e), DANGER = rgb(0xf09a8f);
-inline const Color LINE = withA(INK, .12f), LINE2 = withA(INK, .2f);
+// текст і значки — ті самі сірі, що в оверлеї (style.hpp)
+inline const Color INK = rgb(style::C_INK), INK2 = rgb(style::C_INK2), INK3 = rgb(style::C_INK3);
+inline const Color DANGER = rgb(0xf09a8f);
 // Номер кольору зберігається в config.ini, тож нові кольори додаються в кінець; порядок у налаштуваннях — ACCENT_ORDER
 inline const uint32_t ACCENTS[8] = { 0x6b9bff, 0x4fc7b0, 0xf0a95e, 0xf2827a, 0xece8e1, 0xece8e1, 0xe8504f, 0xf07ac0 };
 inline const char* ACCENT_NAMES[8] = { "Синій", "Бірюзовий", "Бурштин", "Корал", "Білий", "Від гри", "Червоний", "Рожевий" };
@@ -101,27 +101,25 @@ enum SetKind { SToggle, SChoice, SAction, SInfo };
 struct SetItem {
     SetKind kind; std::string label, value;     // value — для вибору, дії й відомостей
     bool on = false, danger = false;
-    std::function<void(int)> change;            // перемикач/дія: 0; вибір: -1 / +1
+    std::function<void(int)> change;            // перемикач/дія: 0; вибір: зсув на d варіантів
+    std::string sub;                            // короткий підпис під пунктом — лише там, де без нього незрозуміло
+    std::vector<std::string> opts; int cur = 0; // варіанти вибору: A відкриває їх списком
+    int pct = -1;                               // ≥ 0 — вибір показано повзунком (відсотки)
+    bool swatch = false; Color swatchC{};       // кружечок кольору біля значення (колір акценту)
 };
-struct SetSection { std::string name, note; std::vector<SetItem> items; };
+struct SetSection { std::string name, note; std::vector<SetItem> items; int icon = -1; };
 struct Rect { float x, y, w, h; };
 struct Hit { Rect r; HitKind kind; int idx, sub; };
 
-// Панель керування (згори): плитки-перемикачі й рядки фокусу
-// Центр керування — панель зліва з вкладками (L / R), як ігровий оверлей: пункти кожної вкладки — рядки фокуса.
-constexpr int CC_TABS = 5;
-
-struct DockItem { const char* name; const char* icon; };
+struct DockItem { const char* name; int icon; };   // icon — векторний значок (source/icons.hpp)
 // Швидкі налаштування в доку немає: вони відкриваються кнопкою −, утриманням HOME або свайпом від правого краю.
 // Homebrew у доку немає: hbmenu відкривається, як і в стандартному меню, через Альбом з утриманою R
 // Бібліотека — не в меню: між головним екраном і бібліотекою перемикають бампери L / R
 constexpr int DOCK_N = 6;   // п'ятий — hbmenu: значок Kefir, якщо hbmenu.nro — Kefir Hub; без hbmenu.nro його немає (dockAt)
 inline const DockItem DOCK[DOCK_N] = {
-    { "Альбом", "album" }, { "Пошук", "search" }, { "Контролери", "controller" },
-    { "Налаштування", "settings" }, { "hbmenu", "hbmenu" }, { "Живлення", "power" } };
-// значки — векторні (source/icons.hpp)
+    { "Альбом", icons::Album }, { "Пошук", icons::Search }, { "Контролери", icons::Controller },
+    { "Налаштування", icons::Settings }, { "hbmenu", icons::Homebrew }, { "Живлення", icons::Power } };   // hbmenu (Kefir Hub) — перед «Живленням»
 constexpr int DOCK_ALBUM = 0;
-inline const int DOCK_ICON[DOCK_N] = { icons::Album, icons::Search, icons::Controller, icons::Settings, icons::Homebrew, icons::Power };   // hbmenu (Kefir Hub) — перед «Живленням»
 
 class App {
 public:
@@ -172,6 +170,11 @@ private:
         // переливна рамка, як на Switch 2, з кольору акценту (налаштування): градієнт між двома зсувами відтінку, що повільно
         // обертається, і світліший відблиск під іншим кутом. Синій акцент дає фіолетовий → синій, як у Switch 2.
         const float rr = rad + g + t;
+        // відступ між плиткою і рамкою — суцільний темний (як фон теми на Switch), щоб не просвічувало світле тло
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, ex + t, ey + t, ew - 2 * t, eh - 2 * t, std::max(0.f, rr - t));
+        nvgRoundedRect(vg, x, y, w, h, rad); nvgPathWinding(vg, NVG_HOLE);
+        nvgFillColor(vg, nvgRGBA(0, 0, 0, Uint8(255 * std::clamp(alpha, 0.f, 1.f)))); nvgFill(vg);
         shimmerStroke(alpha, ex, ey, ew, eh, [&] { nvgRoundedRect(vg, ex + t / 2, ey + t / 2, ew - t, eh - t, std::max(0.f, rr - t / 2)); });
     }   // прямокутники плиток у ряду (для екрана запуску) і рамка фокуса
     float scroll = 0, ringX = 0, ringA = 0, capA = 0, modalA = 0;

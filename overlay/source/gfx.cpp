@@ -379,6 +379,46 @@ void roundStrokeShimmer(float x, float y, float w, float h, float r, float t, Co
         }
 }
 
+// Суцільний многокутник (і увігнутий): по 4 підрядки на піксель, правило парності, згладжені краї по горизонталі.
+void polygon(const float* xy, int n, Col c) { polygons(xy, &n, 1, c); }
+
+// Кілька контурів разом за правилом парності (отвори — контури всередині інших)
+void polygons(const float* xy, const int* counts, int nc, Col c) {
+    int n = 0; for (int k = 0; k < nc; k++) n += counts[k];
+    if (n < 3) return;
+    float minY = xy[1], maxY = xy[1];
+    for (int i = 1; i < n; i++) { minY = std::min(minY, xy[2 * i + 1]); maxY = std::max(maxY, xy[2 * i + 1]); }
+    const int y0 = std::max(0, int(std::floor(minY))), y1 = std::min(H, int(std::ceil(maxY)) + 1);
+    std::vector<float> cov(W + 2), xs;
+    for (int py = y0; py < y1; py++) {
+        std::fill(cov.begin(), cov.end(), 0.f);
+        bool any = false;
+        for (int sub = 0; sub < 4; sub++) {
+            const float sy = py + (sub + .5f) / 4;
+            xs.clear();
+            for (int k = 0, o = 0; k < nc; o += counts[k], k++)
+                for (int i = 0; i < counts[k]; i++) {
+                    const int a = o + i, b = o + (i + 1) % counts[k];
+                    const float ax = xy[2 * a], ay = xy[2 * a + 1], bx = xy[2 * b], by = xy[2 * b + 1];
+                    if ((ay <= sy && by > sy) || (by <= sy && ay > sy)) xs.push_back(ax + (sy - ay) / (by - ay) * (bx - ax));
+                }
+            std::sort(xs.begin(), xs.end());
+            for (size_t k = 0; k + 1 < xs.size(); k += 2) {
+                const float a = std::max(0.f, xs[k]), b = std::min(float(W), xs[k + 1]);
+                if (b <= a) continue;
+                any = true;
+                const int ia = int(a), ib = int(b);
+                if (ia == ib) { cov[ia] += (b - a) / 4; continue; }
+                cov[ia] += (ia + 1 - a) / 4;
+                for (int x = ia + 1; x < ib; x++) cov[x] += .25f;
+                if (ib < W) cov[ib] += (b - ib) / 4;
+            }
+        }
+        if (!any) continue;
+        for (int px = 0; px < W; px++) if (cov[px] > 0) blend(px, py, c, clamp01(cov[px]));
+    }
+}
+
 void circle(float cx, float cy, float r, Col c) {
     const int x0 = std::max(0, int(cx - r) - 1), x1 = std::min(W, int(cx + r) + 2);
     const int y0 = std::max(0, int(cy - r) - 1), y1 = std::min(H, int(cy + r) + 2);

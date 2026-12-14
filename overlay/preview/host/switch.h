@@ -26,6 +26,7 @@ inline u64 fakeDown = 0;                       // кнопки, «натисну
 inline float bright = .62f, vol = .45f;
 inline bool wifi = true, bt = true, autoB = true, hasGame = true;
 inline u32 pct = 64;
+inline bool charger = false;
 inline const char* gameName = "The Legend of a Very Long Game Name: Definitive Edition";
 inline unsigned char* iconJpg = nullptr; inline size_t iconSize = 0;
 inline u8 fb[2048 * 720 * 4];
@@ -198,7 +199,7 @@ inline Result timeToCalendarTimeWithMyRule(u64, TimeCalendarTime* c, TimeCalenda
 enum PsmChargerType { PsmChargerType_Unconnected = 0, PsmChargerType_EnoughPower = 1 };
 inline Result psmInitialize() { return 0; } inline void psmExit() {}
 inline Result psmGetBatteryChargePercentage(u32* p) { *p = host::pct; return 0; }
-inline Result psmGetChargerType(PsmChargerType* c) { *c = PsmChargerType_Unconnected; return 0; }
+inline Result psmGetChargerType(PsmChargerType* c) { *c = host::charger ? PsmChargerType(1) : PsmChargerType_Unconnected; return 0; }
 
 // ---------- зображення ----------
 typedef struct { u64 id; } ViDisplay;

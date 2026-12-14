@@ -22,6 +22,20 @@ struct NvgPen : icons::Pen {
     }
     void dot(float cx, float cy, float r) override { nvgBeginPath(vg); nvgCircle(vg, cx, cy, r); nvgFillColor(vg, c); nvgFill(vg); }
     void bar(float x0, float y0, float x1, float y1, float w) override { nvgBeginPath(vg); nvgMoveTo(vg, x0, y0); nvgLineTo(vg, x1, y1); stroke(w, NVG_BUTT); }
+    void fill(const float* xy, int n) override {
+        nvgBeginPath(vg); nvgMoveTo(vg, xy[0], xy[1]);
+        for (int i = 1; i < n; i++) nvgLineTo(vg, xy[2 * i], xy[2 * i + 1]);
+        nvgClosePath(vg); nvgFillColor(vg, c); nvgFill(vg);
+    }
+    void fillPaths(const float* xy, const int* counts, const bool* hole, int nc) override {
+        nvgBeginPath(vg);
+        for (int k = 0, o = 0; k < nc; o += counts[k], k++) {
+            nvgMoveTo(vg, xy[2 * o], xy[2 * o + 1]);
+            for (int i = 1; i < counts[k]; i++) nvgLineTo(vg, xy[2 * (o + i)], xy[2 * (o + i) + 1]);
+            nvgClosePath(vg); nvgPathWinding(vg, hole[k] ? NVG_HOLE : NVG_SOLID);
+        }
+        nvgFillColor(vg, c); nvgFill(vg);
+    }
 };
 
 void App::icon(int i, float cx, float cy, float size, Color c) { NvgPen p(c); icons::draw(p, icons::Id(i), cx, cy, size); }
@@ -48,20 +62,13 @@ void App::keyGlyph(const std::string& k, float& x, float y, bool measureOnly, fl
 float App::drawStatus(float right, float cy, bool interactive, bool withClock) {
     using namespace style;
     const bool low = pw.percent <= 15 && !pw.charger;
-    const Color dim = rgb(C_ICON_DIM), soft = withA(INK, .55f);
-    // батарея 34×20: обвідка, «носик», заливка за рівнем; зарядка — зелена заливка й блискавка
-    float x = right - 34;
-    const float by = cy - 10;
-    strokeRound(x + 1, by + 3, 28, 14, 4, 1.6f, low ? rgb(C_BAT_LOW) : soft);
-    fillRound(x + 30.2f, by + 7.5f, 2.2f, 5, 1, soft);
-    const Color fill = pw.charger ? rgb(C_BAT_CHARGE) : low ? rgb(C_BAT_LOW) : INK;
-    fillRound(x + 3.5f, by + 5.5f, std::max(2.f, 23.f * pw.percent / 100.f), 9, 2, fill);
-    if (pw.charger) {
-        nvgBeginPath(vg);
-        nvgMoveTo(vg, x + 17.5f, by + 2.2f); nvgLineTo(vg, x + 10.5f, by + 10.6f); nvgLineTo(vg, x + 15.2f, by + 10.6f);
-        nvgLineTo(vg, x + 13.2f, by + 17.8f); nvgLineTo(vg, x + 20.6f, by + 8.9f); nvgLineTo(vg, x + 15.8f, by + 8.9f); nvgClosePath(vg);
-        nvgFillColor(vg, nvgRGBA(INK.r, INK.g, INK.b, 255)); nvgFill(vg);
-        nvgStrokeColor(vg, nvgRGBA(0, 0, 0, 255)); nvgStrokeWidth(vg, 1.2f); nvgLineJoin(vg, NVG_ROUND); nvgStroke(vg);
+    const Color dim = rgb(C_ICON_DIM);
+    // батарея — за стоковим значком (icons::battery): біла; мало заряду — червона; зарядка — зелена з блискавкою
+    const float bh = 18, bw = bh * 54 / 32;
+    float x = right - bw;
+    {
+        NvgPen frame(low ? rgb(C_BAT_LOW) : INK), level(pw.charger ? rgb(C_BAT_CHARGE) : low ? rgb(C_BAT_LOW) : INK), bolt(INK), edge(rgb(0x000000));
+        icons::battery(frame, level, pw.charger ? &bolt : nullptr, &edge, x, cy - bh / 2, bh, pw.percent / 100.f);
     }
     const float batX = x;
     // відсоток: число й дрібніший «%»
@@ -84,16 +91,10 @@ float App::drawStatus(float right, float cy, bool interactive, bool withClock) {
         line(cx - 4.5f, cyy + 9.5f, cx, cyy + 6, 2.4f, INK); line(cx, cyy + 6, cx + 4.5f, cyy + 9.5f, 2.4f, INK);
     } else {
         const bool conn = nt.wifiEnabled && nt.connected;
-        const float fx = wx + 12, fy = cy - 10 + 17;
-        nvgLineCap(vg, NVG_ROUND);
-        for (int k = 1; k <= 3; k++) {
-            const Color c = conn && nt.bars >= k ? INK : dim;
-            nvgBeginPath(vg);
-            nvgArc(vg, fx, fy, 4.6f * k + 1.4f, -3 * NVG_PI / 4, -NVG_PI / 4, NVG_CW);
-            nvgStrokeWidth(vg, 2.6f); nvgStrokeColor(vg, nvgRGBA(c.r, c.g, c.b, c.a)); nvgStroke(vg);
+        for (int p = 0; p < 3; p++) {                             // сектор — є з'єднання; середня — 2 рівні; зовнішня — 3 (той самий значок, що в оверлеї)
+            NvgPen pen(conn && (p == 0 || nt.bars >= p + 1) ? INK : dim);
+            icons::wifiPart(pen, p, wx + 12, cy, 26);
         }
-        nvgLineCap(vg, NVG_BUTT);
-        fillCircle(fx, fy, 1.9f, conn ? INK : dim);
     }
     if (interactive) hits.push_back({ { wx - 6, 24, 36, 56 }, HTopIcon, 2, 0 });              // Wi-Fi -> Налаштування → Інтернет
     if (!withClock) return x;                                 // екран блокування: там свій великий годинник
@@ -112,7 +113,7 @@ void App::drawTop() {
     const float ps = pressScale("top"), ar = AV / 2 * ps;
     fillCircle(acx, acy, ar + RING, rgb(0x000000, 110));                    // обводка — той самий прозорий чорний, що й капсула доку
     if (curUser >= 0 && avatars[curUser]) image(avatars[curUser], acx - ar, acy - ar, 2 * ar, 2 * ar, ar);
-    else { fillCircle(acx, acy, ar, RAISE2); textCentered(firstLetter(uname), 17, Semi, acx, acy, INK); }
+    else { fillCircle(acx, acy, ar, rgb(C_ROW_HI)); textCentered(firstLetter(uname), 17, Semi, acx, acy, INK); }
     if (zone == ZTop) {
         const float fr = ar + RING + 4 + FOCUS_W;
         shimmerStroke(1.f, acx - fr, acy - fr, 2 * fr, 2 * fr, [&] { nvgCircle(vg, acx, acy, fr - FOCUS_W / 2); });
@@ -121,23 +122,17 @@ void App::drawTop() {
 
 
 
-    // праворуч: годинник, Wi-Fi, відсоток, батарея (drawStatus — той самий рядок і на екрані блокування); далі док і контролери
+    // праворуч: годинник, Wi-Fi, відсоток, батарея (drawStatus — той самий рядок і на екрані блокування); далі контролери
     float x = drawStatus(1280 - EDGE, DOCK_Y, true, true);
     const float cy = DOCK_Y;
-    if (pw.docked) {                                                               // режим дока: значок телевізора
-        x -= 22;
-        float tx = x - 24, ty = cy - 9;
-        strokeRound(tx, ty, 24, 15, 3, 1.6f, INK2);
-        line(tx + 7, ty + 19, tx + 17, ty + 19, 1.6f, INK2);
-        x -= 24;
-    }
     x -= 20;
 
-    auto joy = [&](bool left, int bat) {
-        float jx = x - 30;
-        fillRound(jx + (left ? 0 : 4), cy - 8, 8, 16, 4, INK2);
-        for (int i = 0; i < 4; i++) fillRound(jx + 12 + i * 5, cy - 4, 3, 9, 1, i < bat ? INK : withA(INK3, .45f));
-        x -= 42;
+    auto joy = [&](bool left, int bat) {                     // контролер: значок як у стоковому меню (той самий, що в доці) і заряд
+        (void)left;
+        const float jx = x - 48;
+        icon(icons::Controller, jx + 12, cy, 24, INK2);
+        for (int i = 0; i < 4; i++) fillRound(jx + 28 + i * 5, cy - 4, 3, 9, 1, i < bat ? INK : withA(INK3, .45f));
+        x -= 58;
     };
     float padRight = x;
     if (pads.pro) joy(true, pads.proBat);
@@ -153,7 +148,7 @@ void App::drawRow(float dt) {
     if (!shelf.empty() || n == 0) text(shelf, 14, Medium, EDGE, BOTTOM - BIGS - 34, INK2);
     if (n == 0) {
         if (!loading) {
-            strokeRound(EDGE, BOTTOM - SMALL, 520, SMALL, R_S, 1, LINE2);
+            strokeRound(EDGE, BOTTOM - SMALL, 520, SMALL, R_S, 1, rgb(C_SEP_DIALOG));
             text(query.empty() ? T("Ігор не знайдено") : T("Нічого не знайдено"), 16, Regular, EDGE + 260, BOTTOM - SMALL / 2, INK2, Center);
         }
         ringA = approach(ringA, 0, dt, 20);
@@ -182,7 +177,7 @@ void App::drawRow(float dt) {
     float x = EDGE - vs;
     for (int i = 0; i < n; i++) {
         Tile& t = tiles[view[i]];
-        t.sp.step(i == gi ? 1.f : 0.f, dt, 4.2f, .74f);
+        t.sp.step(i == gi && zone == ZRow ? 1.f : 0.f, dt, 4.2f, .74f);   // збільшена лише, поки фокус у ряду ігор
         foc[i] = std::clamp(t.sp.x, -.1f, 1.15f);
         float w = SMALL + (BIGS - SMALL) * foc[i];
         tileRects[i] = { x, BOTTOM - w, w, w };
@@ -227,7 +222,7 @@ void App::drawRow(float dt) {
         const Rect r = tileRects[gi];
         const std::string& name = tiles[view[gi]].g.name;
         if (gi != nameGi) { nameGi = gi; nameA = 0; }
-        nameA = approach(nameA, 1.f, dt, 12);
+        nameA = approach(nameA, zone == ZRow ? 1.f : 0.f, dt, 12);   // назва — лише, поки фокус у ряду ігор
         const float maxW = 1280 - 2 * EDGE, tw = std::min(maxW, float(textWidth(name, 22, Medium)));
         const float cx = std::clamp(r.x + r.w / 2, EDGE + tw / 2, 1280 - EDGE - tw / 2);   // довга назва не виходить за краї
         text(name, 22, Medium, cx - tw / 2, BOTTOM - BIGS - 42 + (1 - nameA) * 4, withA(INK, nameA), Left, int(maxW));
@@ -273,7 +268,7 @@ void App::drawDock(float dt) {
             }
             nvgSave(vg);
             nvgTranslate(vg, cx, cy + dy); nvgRotate(vg, rot); nvgScale(vg, sc, sc); nvgTranslate(vg, -cx, -cy);
-            icon(item == 4 && kefir ? icons::Kefir : DOCK_ICON[item], cx, cy, 24 * r / DOCK_R, mix(withA(INK, .85f), INK, dockFoc[i]));
+            icon(item == 4 && kefir ? icons::Kefir : DOCK[item].icon, cx, cy, 24 * r / DOCK_R, mix(withA(INK, .85f), INK, dockFoc[i]));
             nvgRestore(vg);
         }
         hits.push_back({ { cx - 32, cy - 32, 64, 64 }, HDock, i, 0 });
