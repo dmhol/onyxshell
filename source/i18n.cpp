@@ -42,7 +42,7 @@ static const char* const EN[][2] = {
     { "Програму відкрито як аплет. Відкрий hbmenu через будь-яку гру з утриманням R — тоді ігри запускатимуться.",
       "The app is running as an applet. Open hbmenu through any game while holding R, and games will start." },
     { "Зрозуміло", "Got it" },
-    { "Версія %s", "Version %s" }, { "Продовжити", "Resume" }, { "Запустити", "Start" }, { "Закрити гру", "Close game" }, { "Утримуй, щоб закрити", "Hold to close" },
+    { "Версія %s", "Version %s" }, { "Продовжити", "Resume" }, { "Запустити", "Start" }, { "Закрити гру", "Close game" },
     { "Інформація", "Info" }, { "Видалити", "Delete" }, { "Видалити «%s»?", "Delete “%s”?" },
     { "Гру буде видалено з консолі. Щоб грати знову, її доведеться встановити заново.", "The game will be removed from the console. To play it again you'll need to reinstall it." },
     { "Не вдалося видалити «%s»", "Couldn't delete “%s”" }, { "«%s» видалено", "“%s” deleted" }, { "Награно", "Played" }, { "Награно %s", "Played %s" }, { "Запусків", "Launches" },

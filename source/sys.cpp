@@ -589,7 +589,6 @@ extern "C" void __wrap_appletHolderJoin(AppletHolder* h) {
 // ---------- вібрація: спільна з onyxoverlay (source/haptics.hpp) ----------
 void vibrateTick()  { haptics::tick(); }
 void vibratePress() { haptics::press(); }
-void vibrateRamp(float k) { haptics::vPulse({ .08f + .22f * k, 140.f, .05f + .1f * k, 280.f }, 14000000ULL); }   // утримання: сильніше ближче до кінця
 void vibrateUpdate() { haptics::update(); }
 
 // ---------- журнал і Альбом ----------

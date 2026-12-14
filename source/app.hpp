@@ -146,7 +146,7 @@ private:
     // анімації
     std::vector<Rect> tileRects; Spring rowRing[4];
     Spring ringPop{ 1.f, 0.f }; int ringFor = -1;      // «підскок» рамки при зміні вибраної гри (ряд і бібліотека)
-    void holdRing(float x, float y, float w, float h, float rad, float p);
+    void askCloseGame();
     void gameRing(float x, float y, float w, float h, float rad, float alpha, int key, float dt) {
         if (key != ringFor) { ringFor = key; ringPop = { 1.07f, 0.f }; }   // нова гра — рамка з'являється трохи більшою
         ringPop.step(1.f, dt, 7.f, .42f);
@@ -158,10 +158,6 @@ private:
         strokeRound(ex, ey, ew, eh, rad + g + t, t, withA(c, alpha));
     }   // прямокутники плиток у ряду (для екрана запуску) і рамка фокуса
     float scroll = 0, ringX = 0, ringA = 0, capA = 0, modalA = 0;
-    // закриття запущеної гри: утримати X на її плитці HOLD_CLOSE с (кільце по рамці фокуса), відпустив — скасовано
-    static constexpr float HOLD_CLOSE = .9f;
-    float holdX = 0, holdTickAt = 0;
-    bool holdDone = false;
     bool ringInit = false;
     Spring ringSp;
     std::string lastFocusSig;

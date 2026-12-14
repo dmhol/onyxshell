@@ -108,7 +108,6 @@ std::string keyName(u64 key);
 
 void vibrateTick();
 void vibratePress();
-void vibrateRamp(float k);                // k 0…1
 void vibrateUpdate();                     // кожен кадр: гасить вібрацію після короткого імпульсу
 
 void init();

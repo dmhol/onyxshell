@@ -87,6 +87,20 @@ void App::updateStatus() {
 }
 
 // ---------- дії ----------
+void App::askCloseGame() {
+    Modal m = gameModal(tileOf(sys::game::id()), T("Закрити гру?"));
+    m.pair = true;
+    m.opts = { { T("Ні"), "", false, [this] { closeModal(); } },
+               { T("Закрити"), "", false, [this] {
+                   closeModal();
+                   const u64 gid = sys::game::id();
+                   sys::game::close();
+                   gameShown = false;
+                   rebuildView(gid);
+               } } };
+    openModal(std::move(m));
+}
+
 void App::launch(int idx) {
     if (idx < 0 || idx >= int(view.size())) return;
     const auto& g = tiles[view[idx]].g;
@@ -338,6 +352,7 @@ void App::press(u64 k) {
         if (k & HidNpadButton_AnyUp) zone = ZDock;
         if ((k & HidNpadButton_A) && n) { pressFx("tile" + std::to_string(gi)); int g = gi; later([this, g] { launch(g); }, .16f); }
         if ((k & HidNpadButton_Plus) && n) openOptions(gi);
+        if ((k & HidNpadButton_X) && n && isActive(gi)) askCloseGame();   // як у стоковому меню: X на запущеній грі — підтвердження
 
         if ((k & HidNpadButton_B) && !query.empty()) { snd::play(snd::Back); query.clear(); rebuildView(); }
     } else if (zone == ZDock) {
@@ -373,22 +388,6 @@ void App::input(float dt) {
     }
     if (down && !pending) press(down);
 
-    // утримання X на плитці запущеної гри — закрити її (без вікон: кільце по рамці й вібрація, що наростає)
-    const bool holding = zone == ZRow && !pending && (held & HidNpadButton_X) && !view.empty() && isActive(gi);
-    if (!holding) { holdDone = false; holdX = std::max(0.f, holdX - dt / .25f); holdTickAt = 0; }
-    else if (!holdDone) {
-        holdX = std::min(1.f, holdX + dt / HOLD_CLOSE);
-        if (holdX >= holdTickAt) { sys::vibrateRamp(holdX); holdTickAt = holdX + .16f; }
-        if (holdX >= 1.f) {
-            holdDone = true; holdX = 0;
-            sys::vibratePress(); snd::play(snd::Back);
-            const u64 gid = sys::game::id();
-            sys::game::close();
-            sys::log("closed %016lX by holding X", (unsigned long)gid);
-            gameShown = false;
-            rebuildView(gid);
-        }
-    }
 
     // сенсорний екран
     HidTouchScreenState ts{};

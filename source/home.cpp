@@ -189,7 +189,6 @@ void App::drawRow(float dt) {
         const float ps = pressScale("tile" + std::to_string(gi));
         float w = r.w * ps, tx = r.x + (r.w - w) / 2, ty = r.y + (r.h - r.h * ps);
         if (ringA > .01f) gameRing(tx, ty, w, r.h * ps, R_S, ringA, gi, dt);
-        if (holdX > .005f && isActive(gi)) holdRing(tx, ty, w, r.h * ps, R_S, holdX);
     }
     capA = 1;
 }
@@ -253,7 +252,7 @@ void App::drawHints() {
         h.push_back({ "R", T("Бібліотека") });
         h.push_back({ "−", T("Панель керування") });
         h.push_back({ "+", T("Опції") });
-        if (sys::game::active() && isActive(gi)) h.push_back({ "X", T("Утримуй, щоб закрити") });
+        if (sys::game::active() && isActive(gi)) h.push_back({ "X", T("Закрити гру") });
         h.push_back({ "A", isActive(gi) ? T("Продовжити") : T("Запустити") });
         break;
     case ZDock: h = { { "B", T("Назад") }, { "A", T("Відкрити") } }; break;
@@ -437,42 +436,6 @@ void App::drawLock() {
         float cx = hx - 16 - (2 - i) * 18;
         if (i < lockN) fillCircle(cx, 628, 5, INK); else strokeCircle(cx, 628, 5, 1.5f, INK3);
     }
-}
-
-// Прогрес утримання X: світла лінія по рамці фокуса (той самий контур, що й у gameRing), від середини верху за годинниковою.
-void App::holdRing(float x, float y, float w, float h, float rad, float p) {
-    const float g = 4, t = FOCUS_W;
-    const float ex = x - g - t, ey = y - g - t, ew = w + 2 * (g + t), eh = h + 2 * (g + t), r = rad + g + t;
-    const float L = ex + t / 2, T0 = ey + t / 2, R = ex + ew - t / 2, B = ey + eh - t / 2, rr = r - t / 2;
-    const float sw = R - L - 2 * rr, sh = B - T0 - 2 * rr, arc = float(M_PI) / 2 * rr;
-    const float total = 2 * sw + 2 * sh + 4 * arc;
-    float left = std::clamp(p, 0.f, 1.f) * total;
-    const float cx = (L + R) / 2;
-    nvgBeginPath(vg);
-    nvgMoveTo(vg, cx, T0);
-    // відрізки й дуги по черзі
-    float px = cx, py = T0;
-    auto line = [&](float len, float x2, float y2) {
-        if (left <= 0 || len <= 0) return;
-        const float k = std::min(1.f, left / len);
-        px += (x2 - px) * k; py += (y2 - py) * k; nvgLineTo(vg, px, py); left -= len;
-    };
-    auto corner = [&](float ccx, float ccy, float a0) {
-        if (left <= 0) return;
-        const float k = std::min(1.f, left / arc);
-        nvgArc(vg, ccx, ccy, rr, a0, a0 + float(M_PI) / 2 * k, NVG_CW);
-        px = ccx + rr * std::cos(a0 + float(M_PI) / 2 * k); py = ccy + rr * std::sin(a0 + float(M_PI) / 2 * k);
-        left -= arc;
-    };
-    line(sw / 2, R - rr, T0);           corner(R - rr, T0 + rr, -float(M_PI) / 2);
-    line(sh, R, B - rr);                corner(R - rr, B - rr, 0);
-    line(sw, L + rr, B);                corner(L + rr, B - rr, float(M_PI) / 2);
-    line(sh, L, T0 + rr);               corner(L + rr, T0 + rr, float(M_PI));
-    line(sw / 2, cx, T0);
-    nvgStrokeWidth(vg, t);
-    nvgLineCap(vg, NVG_ROUND);
-    nvgStrokeColor(vg, nvgRGBA(0xec, 0xe8, 0xe1, 255));
-    nvgStroke(vg);
 }
 
 } // namespace ui
