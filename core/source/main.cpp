@@ -118,59 +118,12 @@ static void ensureSave(u64 app, u64 owner, AccountUid uid, FsSaveDataType type, 
     log("save data type %d for %016lX: created 0x%X (%lu KB)", int(type), (unsigned long)app, rc, (unsigned long)(size >> 10));
 }
 
-static void writeAtomic(const char* path, const void* data, size_t n) {
-    char tmp[128]; snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    FILE* f = fopen(tmp, "wb");
-    if (!f) return;
-    const bool ok = fwrite(data, 1, n, f) == n;
-    fclose(f);
-    if (ok) { remove(path); rename(tmp, path); } else remove(tmp);
-}
-
-// Закешувати логотипи гри ще до appletCreateApplication, поки ns не зайнята монтуванням гри на 2,5 с:
-// тоді onyxoverlay показує заставку миттєво навіть на найпершому запуску нової гри.
-static void precacheLogos(u64 id, u8 logoType) {
-    const char* dir = "sdmc:/config/onyxshell/logos";
-    char pTag[96], pPng[96], pGif[96], pNone[96];
-    snprintf(pTag, sizeof pTag, "%s/%016lX.tag", dir, (unsigned long)id);
-    snprintf(pPng, sizeof pPng, "%s/%016lX.png", dir, (unsigned long)id);
-    snprintf(pGif, sizeof pGif, "%s/%016lX.gif", dir, (unsigned long)id);
-    snprintf(pNone, sizeof pNone, "%s/%016lX.none", dir, (unsigned long)id);
-    struct stat st{};
-    const bool hasTag = stat(pTag, &st) == 0;
-    const bool hasAssets = (stat(pPng, &st) == 0 && stat(pGif, &st) == 0) || stat(pNone, &st) == 0;
-    if (hasTag && hasAssets) return;
-    mkdir(dir, 0777);
-    if (!hasTag) writeAtomic(pTag, &logoType, 1);
-    if (hasAssets) return;
-    u8* buf = (u8*)malloc(1 << 20);
-    if (!buf) return;
-    Service am{};
-    if (R_SUCCEEDED(nsGetApplicationManagerInterface(&am))) {
-        int got = 0;
-        const struct { const char* name; const char* out; } items[2] = { { "NintendoLogo.png", pPng }, { "StartupMovie.gif", pGif } };
-        for (auto& it : items) {
-            if (stat(it.out, &st) == 0) { got++; continue; }
-            s64 size = 0; char path[0x301] = {}; strncpy(path, it.name, sizeof path - 1);
-            Result rc = serviceDispatchInOut(&am, 40, id, size,
-                .buffer_attrs = { SfBufferAttr_HipcMapAlias | SfBufferAttr_Out, SfBufferAttr_HipcMapAlias | SfBufferAttr_In },
-                .buffers = { { buf, 1 << 20 }, { path, sizeof path } });
-            if (R_SUCCEEDED(rc) && size > 0 && size <= (1 << 20)) { writeAtomic(it.out, buf, size_t(size)); got++; }
-        }
-        serviceClose(&am);
-        if (!got) { const u8 z = 0; writeAtomic(pNone, &z, 1); }
-        log("logos precached for %016lX (%d files, type %u)", (unsigned long)id, got, unsigned(logoType));
-    }
-    free(buf);
-}
-
 static void prepareGame(u64 id, AccountUid uid) {
     if (R_FAILED(nsInitialize())) return;
     Result t = nsTouchApplication(id);
     auto* d = (NsApplicationControlData*)malloc(sizeof(NsApplicationControlData));
     u64 sz = 0;
     Result rc = d ? nsGetApplicationControlData(NsApplicationControlSource_Storage, id, d, sizeof *d, &sz) : -1;
-    if (R_SUCCEEDED(rc)) precacheLogos(id, d->nacp.logo_type);
     nsExit();
     log("prepare %016lX: touch 0x%X, control 0x%X", (unsigned long)id, t, rc);
     if (R_SUCCEEDED(rc)) {

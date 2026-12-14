@@ -56,6 +56,22 @@ inline int rrect(float x, float y, float w, float h, float r, float* v) {
     return n / 2;
 }
 
+// Прямокутник з окремими радіусами кутів (ліво-верх, право-верх, право-низ, ліво-низ; 0 — гострий кут)
+inline int rrect4(float x, float y, float w, float h, float tl, float tr, float br, float bl, float* v) {
+    int n = 0;
+    const float r[4] = { tr, br, bl, tl }, cxs[4] = { x + w - tr, x + w - br, x + bl, x + tl }, cys[4] = { y + tr, y + h - br, y + h - bl, y + tl };
+    for (int c = 0; c < 4; c++) {
+        if (r[c] <= 0) { const float px[4] = { x + w, x + w, x, x }, py[4] = { y, y + h, y + h, y }; v[n++] = px[c]; v[n++] = py[c]; continue; }
+        for (int i = 0; i <= 6; i++) { const float a = (-90 + c * 90 + i * 15) * float(M_PI) / 180; v[n++] = cxs[c] + r[c] * std::cos(a); v[n++] = cys[c] + r[c] * std::sin(a); }
+    }
+    return n / 2;
+}
+// Коло як многокутник (24 точки)
+inline int circlePts(float cx, float cy, float r, float* v) {
+    for (int i = 0; i < 24; i++) { const float a = i * 15 * float(M_PI) / 180; v[2 * i] = cx + r * std::cos(a); v[2 * i + 1] = cy + r * std::sin(a); }
+    return 24;
+}
+
 // Батарея — за стоковим значком (SVG 54×32: рамка товщиною 4, «носик», заливка рівня 32×16). (x, y) — лівий верхній кут,
 // h — висота; повертає ширину. Кольори задають пера: рамка й носик — frame, рівень — level, блискавка (зарядка) — boltEdge / bolt.
 inline float battery(Pen& frame, Pen& level, Pen* bolt, Pen* boltEdge, float x, float y, float h, float pct) {
@@ -80,39 +96,6 @@ inline float battery(Pen& frame, Pen& level, Pen* bolt, Pen* boltEdge, float x, 
         bolt->fill(w2, 6);
     }
     return 54 * k;
-}
-
-// Те саме для шляху з кількома контурами (оп-код 3 — кінець контуру): заповнює counts, повертає кількість контурів.
-// hole[i] — контур лежить усередині непарної кількості інших (правило evenodd).
-inline int svgContours(const float* d, float ox, float oy, float k, float* v, int cap, int* counts, bool* hole, int maxc) {
-    int n = 0, nc = 0, start = 0; float px = 0, py = 0;
-    for (int i = 0; d[i] >= 0;) {
-        const int op = int(d[i]);
-        if (op == 3) { if (nc < maxc && n > start) counts[nc++] = (n - start) / 2; start = n; i += 1; continue; }
-        if (op == 0 || op == 2) { px = d[i + 1]; py = d[i + 2]; if (n + 2 <= cap) { v[n++] = ox + px * k; v[n++] = oy + py * k; } i += 3; }
-        else {
-            for (int s2 = 1; s2 <= 6 && n + 2 <= cap; s2++) {
-                const float u = s2 / 6.f, m = 1 - u;
-                v[n++] = ox + (m * m * m * px + 3 * m * m * u * d[i + 1] + 3 * m * u * u * d[i + 3] + u * u * u * d[i + 5]) * k;
-                v[n++] = oy + (m * m * m * py + 3 * m * m * u * d[i + 2] + 3 * m * u * u * d[i + 4] + u * u * u * d[i + 6]) * k;
-            }
-            px = d[i + 5]; py = d[i + 6]; i += 7;
-        }
-    }
-    if (n > start && nc < maxc) counts[nc++] = (n - start) / 2;
-    int off[16] = {}; for (int c = 1; c < nc && c < 16; c++) off[c] = off[c - 1] + counts[c - 1];
-    for (int c = 0; c < nc; c++) {                                 // глибина вкладення першої точки контуру
-        const float tx = v[2 * off[c]], ty = v[2 * off[c] + 1]; int depth = 0;
-        for (int o = 0; o < nc; o++) {
-            if (o == c) continue;
-            bool in = false; const float* q = v + 2 * off[o]; const int m = counts[o];
-            for (int a = 0, b = m - 1; a < m; b = a++)
-                if ((q[2 * a + 1] > ty) != (q[2 * b + 1] > ty) && tx < (q[2 * b] - q[2 * a]) * (ty - q[2 * a + 1]) / (q[2 * b + 1] - q[2 * a + 1]) + q[2 * a]) in = !in;
-            depth += in;
-        }
-        hole[c] = depth % 2 == 1;
-    }
-    return nc;
 }
 
 // Wi-Fi — за стоковим значком (SVG 45×32): три суцільні частини. part: 0 — нижній сектор, 1 — середня дуга, 2 — зовнішня.
@@ -184,33 +167,21 @@ inline void draw(Pen& pen, Id id, float cx, float cy, float size) {
     case Search:
         t.ring(10.5f, 10.5f, 6); t.poly({ 15, 15, 20, 20 });
         break;
-    case Controller: {                     // контролер — точна геометрія зі стокового значка (SVG 66×66, лінія 5), перерахована в сітку 24
-        // контур: відрізки й кубічні криві Безьє (координати SVG)
-        static const float seg[][8] = {   // {x0,y0,c1x,c1y,c2x,c2y,x1,y1}; пряма — коли контрольні точки збігаються з кінцями
-            { 45.3905f, 3.0856f, 46.1715f, 2.30455f, 47.4379f, 2.30455f, 48.2189f, 3.0856f },
-            { 48.2189f, 3.0856f, 48.2189f, 3.0856f, 53.8758f, 8.74245f, 53.8758f, 8.74245f },
-            { 53.8758f, 8.74245f, 60.1241f, 14.9908f, 60.1241f, 25.1215f, 53.8758f, 31.3699f },
-            { 53.8758f, 31.3699f, 53.8758f, 31.3699f, 31.3697f, 53.876f, 31.3697f, 53.876f },
-            { 31.3697f, 53.876f, 25.1213f, 60.1243f, 14.9906f, 60.1244f, 8.74224f, 53.876f },
-            { 8.74224f, 53.876f, 8.74224f, 53.876f, 3.08539f, 48.2191f, 3.08539f, 48.2191f },
-            { 3.08539f, 48.2191f, 2.30434f, 47.4381f, 2.30434f, 46.1717f, 3.08539f, 45.3907f },
-            { 3.08539f, 45.3907f, 3.08539f, 45.3907f, 45.3905f, 3.0856f, 45.3905f, 3.0856f } };
-        const float q = 24.f / 66;
-        float v[2 * 64]; int n = 0;
-        for (auto& g : seg) {
-            const bool straight = g[2] == g[0] && g[3] == g[1] && g[4] == g[6] && g[5] == g[7];
-            const int steps = straight ? 1 : 10;
-            for (int k = 0; k < steps && n < 2 * 63; k++) {
-                const float u = float(k) / steps, m = 1 - u;
-                const float x = m * m * m * g[0] + 3 * m * m * u * g[2] + 3 * m * u * u * g[4] + u * u * u * g[6];
-                const float y = m * m * m * g[1] + 3 * m * m * u * g[3] + 3 * m * u * u * g[5] + u * u * u * g[7];
-                v[n++] = x * q; v[n++] = y * q;
-            }
+    case Controller: {                     // Joy-Con у стилі значка «Оболонки» (сітка 36): рамка 2,88 заокругленим боком донизу, нахил 45°,
+                                           // кнопки сіткою 2×2 (при нахилі — ромб) і стік; розміри підібрано, щоб і на 24 px кнопки не зливались
+        const float q = size / 36.f, cs = std::cos(float(M_PI) / 4), sn = std::sin(float(M_PI) / 4);
+        float v[2 * 200]; int counts[7]; bool hole[7] = { false, true, false, false, false, false, false }; int n = 0;
+        auto add = [&](int c, int pts) { counts[c] = pts; n += pts; };
+        add(0, rrect4(0, 0, 17.2f, 35.67f, 0, 9.15f, 9.15f, 0, v + n * 2));                  // рамка: зовнішній контур
+        add(1, rrect4(2.87f, 2.88f, 11.45f, 29.92f, 0, 6.27f, 6.27f, 0, v + n * 2));         //        отвір
+        const float bx[4] = { 5.9f, 10.7f, 5.9f, 10.7f }, by[4] = { 9.8f, 9.8f, 14.6f, 14.6f };
+        for (int b = 0; b < 4; b++) add(2 + b, circlePts(bx[b], by[b], 1.65f, v + n * 2));  // кнопки
+        add(6, circlePts(8.3f, 25, 3.2f, v + n * 2));                                       // стік
+        for (int i = 0; i < n; i++) {                                                        // центр фігури → центр значка, масштаб 0,9, нахил 45°
+            const float x = (v[2 * i] - 8.6f) * .9f, y = (v[2 * i + 1] - 17.83f) * .9f;
+            v[2 * i] = cx + (x * cs - y * sn) * q; v[2 * i + 1] = cy + (x * sn + y * cs) * q;
         }
-        t.polyv(v, n / 2, true, 5 * q);
-        t.dot(26.2988f * q, 40.5623f * q, 5.29036f * q);                                 // стік
-        for (auto pt : { std::pair<float, float>{ 45.3906f, 21.4697f }, { 45.3906f, 29.955f }, { 36.9062f, 29.955f }, { 36.9062f, 21.4697f } })
-            t.dot(pt.first * q, pt.second * q, 3 * q);                                    // кнопки
+        pen.fillPaths(v, counts, hole, 7);
         break;
     }
     case Settings:                         // порожнє кільце й вісім коротких променів з рівними кінцями (шестірня Switch 2)
@@ -272,12 +243,16 @@ inline void draw(Pen& pen, Id id, float cx, float cy, float size) {
         t.poly({ ex - tx * 3.6f + nx * 3.2f, ey - ty * 3.6f + ny * 3.2f, ex, ey, ex - tx * 3.6f - nx * 3.2f, ey - ty * 3.6f - ny * 3.2f });
         break;
     }
-    case Joycons: {                        // пара Joy-Con (розділ «Оболонка»): лівий контуром зі стіком, правий суцільний з кнопкою; SVG 36×36
-        static const float d[] = { 0, 5.554f, 10.7f, 1, 5.554f, 11.14f, 5.64f, 11.58f, 5.809f, 11.98f, 1, 5.977f, 12.39f, 6.224f, 12.76f, 6.536f, 13.07f, 1, 6.847f, 13.38f, 7.217f, 13.63f, 7.624f, 13.8f, 1, 8.031f, 13.97f, 8.467f, 14.05f, 8.907f, 14.05f, 1, 9.797f, 14.05f, 10.65f, 13.7f, 11.28f, 13.07f, 1, 11.91f, 12.44f, 12.26f, 11.59f, 12.26f, 10.7f, 1, 12.26f, 10.26f, 12.17f, 9.825f, 12.01f, 9.418f, 1, 11.84f, 9.011f, 11.59f, 8.641f, 11.28f, 8.33f, 1, 10.97f, 8.019f, 10.6f, 7.771f, 10.19f, 7.603f, 1, 9.784f, 7.434f, 9.347f, 7.348f, 8.907f, 7.348f, 1, 8.467f, 7.348f, 8.031f, 7.434f, 7.624f, 7.603f, 1, 7.217f, 7.771f, 6.847f, 8.019f, 6.536f, 8.33f, 1, 6.224f, 8.641f, 5.977f, 9.011f, 5.809f, 9.418f, 1, 5.64f, 9.825f, 5.554f, 10.26f, 5.554f, 10.7f, 3, 0, 26.52f, 1.46e-06f, 2, 21.01f, 1.46e-06f, 1, 20.98f, -5.609e-05f, 20.95f, 0.005913f, 20.92f, 0.01757f, 1, 20.89f, 0.02923f, 20.86f, 0.04634f, 20.84f, 0.06793f, 1, 20.82f, 0.08952f, 20.8f, 0.1152f, 20.79f, 0.1434f, 1, 20.78f, 0.1716f, 20.77f, 0.2019f, 20.77f, 0.2324f, 2, 20.77f, 35.41f, 1, 20.77f, 35.55f, 20.89f, 35.67f, 21.03f, 35.67f, 2, 26.52f, 35.67f, 1, 31.58f, 35.67f, 35.67f, 31.58f, 35.67f, 26.52f, 2, 35.67f, 9.146f, 1, 35.67f, 4.095f, 31.58f, 1.46e-06f, 26.52f, 1.46e-06f, 3, 0, 27.83f, 23.23f, 1, 27.36f, 23.23f, 26.89f, 23.13f, 26.45f, 22.95f, 1, 26.01f, 22.77f, 25.62f, 22.5f, 25.28f, 22.17f, 1, 24.95f, 21.83f, 24.68f, 21.44f, 24.5f, 21.f, 1, 24.32f, 20.56f, 24.22f, 20.09f, 24.22f, 19.62f, 1, 24.23f, 18.67f, 24.62f, 17.76f, 25.29f, 17.09f, 1, 25.97f, 16.43f, 26.88f, 16.05f, 27.83f, 16.05f, 1, 28.78f, 16.05f, 29.69f, 16.43f, 30.37f, 17.09f, 1, 31.04f, 17.76f, 31.43f, 18.67f, 31.44f, 19.62f, 1, 31.44f, 20.58f, 31.06f, 21.49f, 30.38f, 22.17f, 1, 29.7f, 22.85f, 28.79f, 23.23f, 27.83f, 23.23f, 3, 0, 16.94f, 1.46e-06f, 2, 9.146f, 1.46e-06f, 1, 4.095f, 1.46e-06f, 0, 4.095f, 0, 9.146f, 2, 0, 26.52f, 1, 0, 31.58f, 4.095f, 35.67f, 9.146f, 35.67f, 2, 16.94f, 35.67f, 1, 17.01f, 35.67f, 17.08f, 35.64f, 17.13f, 35.59f, 1, 17.18f, 35.54f, 17.2f, 35.48f, 17.2f, 35.41f, 2, 17.2f, 0.2612f, 1, 17.2f, 0.2268f, 17.2f, 0.1928f, 17.18f, 0.161f, 1, 17.17f, 0.1293f, 17.15f, 0.1005f, 17.13f, 0.0762f, 1, 17.1f, 0.05193f, 17.07f, 0.03271f, 17.04f, 0.01964f, 1, 17.01f, 0.006561f, 16.98f, -0.0001135f, 16.94f, 1.46e-06f, 3, 0, 14.33f, 32.8f, 2, 9.146f, 32.8f, 1, 7.471f, 32.8f, 5.896f, 32.14f, 4.712f, 30.96f, 1, 4.128f, 30.38f, 3.665f, 29.69f, 3.35f, 28.93f, 1, 3.034f, 28.16f, 2.873f, 27.35f, 2.876f, 26.52f, 2, 2.876f, 9.146f, 1, 2.876f, 7.471f, 3.528f, 5.896f, 4.712f, 4.713f, 1, 5.293f, 4.128f, 5.984f, 3.665f, 6.745f, 3.35f, 1, 7.506f, 3.035f, 8.322f, 2.874f, 9.146f, 2.876f, 2, 14.33f, 2.876f, 2, 14.33f, 32.8f, 3, -1 };
-        const float k = size / 24.f * 21.f / 36.f;
-        float v[2 * 200]; int counts[8]; bool hole[8];
-        const int nc = svgContours(d, cx - 18 * k, cy - 18 * k, k, v, 2 * 200, counts, hole, 8);
-        pen.fillPaths(v, counts, hole, nc);
+    case Joycons: {                        // пара Joy-Con (розділ «Оболонка»), сітка SVG 36×36: лівий — рамка 2,88 зі стіком, правий — суцільний з кнопкою-отвором
+        const float k = size / 24.f * 21.f / 36.f, ox = cx - 18 * k, oy = cy - 18 * k;
+        float v[2 * 160]; int counts[5]; bool hole[5] = { false, true, false, false, true }; int n = 0;
+        auto add = [&](int c, int pts) { counts[c] = pts; n += pts; };
+        add(0, rrect4(ox, oy, 17.2f * k, 35.67f * k, 9.15f * k, 0, 0, 9.15f * k, v + n * 2));                          // лівий: зовнішній контур
+        add(1, rrect4(ox + 2.88f * k, oy + 2.88f * k, 11.45f * k, 29.92f * k, 6.27f * k, 0, 0, 6.27f * k, v + n * 2));  //        отвір рамки
+        add(2, circlePts(ox + 8.91f * k, oy + 10.7f * k, 3.35f * k, v + n * 2));                                         // стік
+        add(3, rrect4(ox + 20.77f * k, oy, 14.9f * k, 35.67f * k, 0, 9.15f * k, 9.15f * k, 0, v + n * 2));            // правий
+        add(4, circlePts(ox + 27.83f * k, oy + 19.64f * k, 3.6f * k, v + n * 2));                                        // кнопка (отвір)
+        pen.fillPaths(v, counts, hole, 5);
         break;
     }
     case Person:                           // профіль: голова й плечі

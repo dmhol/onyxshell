@@ -90,24 +90,18 @@ void refreshRecordTimes(std::vector<Game*>& games) {
     }
 }
 
-static void pruneLogoCache(const std::vector<Game>& games) {
-    if (games.empty()) return;
+// Колишній кеш логотипів заставки (напис видавця й анімація з гри): заставка їх більше не показує — прибрати теку з SD
+static void removeOldLogoCache() {
     const char* dir = "sdmc:/config/onyxshell/logos";
     DIR* d = opendir(dir);
     if (!d) return;
     while (dirent* e = readdir(d)) {
         if (e->d_name[0] == '.') continue;
-        char* end = nullptr;
-        const unsigned long long id = strtoull(e->d_name, &end, 16);
-        if (!end || end - e->d_name != 16 || *end != '.') continue;
-        bool keep = false;
-        for (const auto& g : games) if (g.id == u64(id)) { keep = true; break; }
-        if (!keep) {
-            char p[300]; snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
-            remove(p);
-        }
+        char p[300]; snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        remove(p);
     }
     closedir(d);
+    rmdir(dir);
 }
 
 void startLoadingGames(AccountUid user) {
@@ -140,7 +134,7 @@ void startLoadingGames(AccountUid user) {
                 }
                 offset += count;
             }
-            pruneLogoCache(out);
+            removeOldLogoCache();
         }
         std::lock_guard<std::mutex> lk(gamesMx);
         loaded = std::move(out);

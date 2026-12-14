@@ -3,6 +3,7 @@
 // Збирати: python preview/preview.py (викликає компілятор Visual Studio).
 #include "host/switch.h"
 #include <string>
+#include <chrono>
 
 inline void* framebufferBegin(Framebuffer* fb, u32* stride) {
     static u8 aux[1280 * 720 * 4];
@@ -14,13 +15,13 @@ inline void* framebufferBegin(Framebuffer* fb, u32* stride) {
 #define main overlay_main
 #include "../source/gfx.cpp"
 #include "../source/main.cpp"
-#include "../source/splash.cpp"
 #undef main
 
 extern "C" { u64 __nx_vi_layer_id = 0; char* fake_heap_start = nullptr; char* fake_heap_end = nullptr; }
 
 // Шар на консолі блочно-лінійний (так само пише gfx.cpp): розгортаємо в звичайні рядки перед збереженням.
-static void unswizzle(u32 bpp) {
+// Повертає розгорнуту копію кадру (сам буфер не чіпає: оверлей дописує в нього лише смугу панелі)
+static const u8* unswizzle(u32 bpp) {
     const u32 stride = 1280 * bpp, wb = stride >> 6;
     static u8 lin[1280 * 720 * 4];
     for (u32 y = 0; y < 720; y++)
@@ -30,18 +31,18 @@ static void unswizzle(u32 bpp) {
             const u32 off = ((xi >> 5) << 8) | ((yi >> 1) << 6) | (((xi >> 4) & 1) << 5) | ((yi & 1) << 4);
             memcpy(lin + y * stride + x, host::fb + gob * 512 + off, 16);
         }
-    memcpy(host::fb, lin, size_t(stride) * 720);
+    return lin;
 }
 
 static void dump(const char* name) {
-    unswizzle(getenv("ONYX_FALLBACK") ? 2 : 4);
+    const u8* lin = unswizzle(getenv("ONYX_FALLBACK") ? 2 : 4);
     std::string p = std::string("out/") + name + ".rgba";
     if (getenv("ONYX_FALLBACK")) {                                         // запасний шлях: кадр 1280×720 RGBA4444
         p = std::string("out/fb_") + name + ".rgba4444";
-        if (FILE* f = fopen(p.c_str(), "wb")) { fwrite(host::fb, 1, size_t(1280) * 720 * 2, f); fclose(f); }
+        if (FILE* f = fopen(p.c_str(), "wb")) { fwrite(lin, 1, size_t(1280) * 720 * 2, f); fclose(f); }
         return;
     }
-    if (FILE* f = fopen(p.c_str(), "wb")) { fwrite(host::fb, 1, size_t(1280) * 720 * 4, f); fclose(f); }
+    if (FILE* f = fopen(p.c_str(), "wb")) { fwrite(lin, 1, size_t(1280) * 720 * 4, f); fclose(f); }
 }
 // кілька «кадрів» по 16 мс — пружини доходять до кінця
 static void settle(void (*frame)(float), int n = 120) { for (int i = 0; i < n; i++) { host::extraNs += 16'000'000ULL; frame(.016f); } }
@@ -61,6 +62,20 @@ int main(int argc, char** argv) {
 
     gfx::setLayerX(LX);                                                      // як show() в оверлеї
     open(); settle([](float dt) { draw(dt); }); dump("1_quick");
+    if (getenv("ONYX_BENCH")) {                                              // заміри: скільки займає кадр і з чого він складається
+        auto ms = [](auto f) { auto t0 = std::chrono::steady_clock::now(); for (int i = 0; i < 200; i++) f(); return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 200; };
+        const double full = ms([] { draw(.016f); });
+        const double out = ms([] { gfx::end(); });
+        const double clr = ms([] { gfx::begin(); });
+        printf("bench: draw() %.3f ms, of which end() %.3f ms, begin() %.3f ms, drawing %.3f ms\n", full, out, clr, full - out - clr);
+        vui = {}; vui.on = true; vui.kind = 0; vui.level = 7; vui.max = 15; vui.slide = { 1, 0 }; vui.shown = 7 / 15.f;
+        gfx::setLayerX((1280 - gfx::W) / 2.f);
+        const double osdMs = ms([] { drawOsd(.016f); });
+        static u8 movie[270 * 80 * 4]; for (auto& b : movie) b = 200;
+        const double spl = ms([] { gfx::splashFrame(1.f, nullptr, 0, 0, 0, 0, 0, movie, 270, 80, 982, 626, 1.f); });
+        printf("bench: osd %.3f ms, splash frame %.3f ms\n", osdMs, spl);
+        gfx::setLayerX(LX);
+    }
     press(HidNpadButton_AnyRight); settle([](float dt) { draw(dt); }); dump("2_focus_tile");
     press(HidNpadButton_AnyLeft);
     press(HidNpadButton_AnyDown); press(HidNpadButton_AnyDown); press(HidNpadButton_AnyDown);
@@ -75,7 +90,9 @@ int main(int argc, char** argv) {
     gfx::setLayerX((1280 - gfx::W) / 2.f);                                   // як повідомлення 55 в оверлеї
     gfx::clearShown();
     lui = {}; lui.on = true; lui.t0 = armGetSystemTick(); lui.fade = { 0, 0 };
-    settle([](float dt) { drawLaunch(dt); }, 40); dump("11_launch");
+    settle([](float dt) { drawLaunch(dt); }, 3); dump("11_launch_a_apart");          // ~0,05 с: половинки розсунуті
+    settle([](float dt) { drawLaunch(dt); }, 37); dump("11_launch_b_snap");          // ~0,64 с: клацнули
+    settle([](float dt) { drawLaunch(dt); }, 230); dump("11_launch_c_fade");         // ~4,3 с: перед згасанням
     gfx::setLayerX(LX);                                                      // стани батареї в рядку статусу
     host::pct = 9;   open(); settle([](float dt) { draw(dt); }, 20); dump("12_battery_low");
     host::pct = 64; host::charger = true; open(); settle([](float dt) { draw(dt); }, 20); dump("13_battery_charging");

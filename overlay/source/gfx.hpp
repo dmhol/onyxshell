@@ -33,6 +33,8 @@ void round(float x, float y, float w, float h, float r, Col c, float sx = 1.f); 
 void roundStroke(float x, float y, float w, float h, float r, float t, Col c);
 void roundStrokeShimmer(float x, float y, float w, float h, float r, float t, Col c0, Col c1, Col h0, Col h1, float ha, float dx, float dy);
 void circle(float cx, float cy, float r, Col c);
+void stripToRgba(u8* dst, int w, int h);                            // лівий верхній прямокутник смуги → RGBA (пряма прозорість)
+void setActiveRows(int rows);                                       // скільки рядків зверху малюємо (решта — прозора й не виводиться)
 void polygon(const float* xy, int n, Col c);                       // суцільний (і увігнутий) многокутник
 void polygons(const float* xy, const int* counts, int nc, Col c);  // кілька контурів, отвори — за правилом парності
 void line(float x1, float y1, float x2, float y2, float w, Col c);

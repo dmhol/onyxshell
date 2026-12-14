@@ -42,6 +42,26 @@ inline void blend(int x, int y, Col c, float cov) {
 }
 inline float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 
+// Відрізок рядка однаковим покриттям: колір рахуємо раз, непрозорий — просто записуємо, напівпрозорий — цілими числами.
+// Так суцільні площі (фон панелі, середина рядків) не рахуються попіксельно з дробами — це головне на процесорі Switch.
+static void span(int y, int xa, int xb, Col c, float cov) {
+    if (y < 0 || y >= H) return;
+    xa = std::max(xa, 0); xb = std::min(xb, W);
+    if (xb <= xa || cov <= 0.f) return;
+    const float a = c.a * std::min(cov, 1.f);
+    const u32 a8 = u32(a * 255.f + .5f);
+    if (!a8) return;
+    u32* p = (u32*)(g_px + (size_t(y) * W + xa) * 4);
+    const u32 r = u32(c.r * a * 255.f + .5f), g = u32(c.g * a * 255.f + .5f), b = u32(c.b * a * 255.f + .5f);
+    if (a8 >= 255) { const u32 v = r | (g << 8) | (b << 16) | (255u << 24); for (int i = 0, n = xb - xa; i < n; i++) p[i] = v; return; }
+    const u32 ia = 255 - a8;
+    for (int i = 0, n = xb - xa; i < n; i++) {
+        const u32 d = p[i];
+        const u32 dr = d & 255, dg = (d >> 8) & 255, db = (d >> 16) & 255, da = d >> 24;
+        p[i] = ((r + (dr * ia + 127) / 255)) | ((g + (dg * ia + 127) / 255) << 8) | ((b + (db * ia + 127) / 255) << 16) | ((a8 + (da * ia + 127) / 255) << 24);
+    }
+}
+
 const Glyph& glyph(u32 cp, int size, int f) {
     const u64 key = (u64(cp) << 16) | (u64(size) << 1) | u64(f);
     auto it = g_glyphs.find(key);
@@ -135,10 +155,11 @@ static bool initAppletLayer() {
 // ще 3,5 МБ — у системного оверлея пам'яті обмаль.
 static u8 g_band[FW * 4 * 8];
 
-static void bandToBlockLinear(u8* fbuf, u32 stride, int band) {
+static void bandToBlockLinear(u8* fbuf, u32 stride, int band, u32 bx0 = 0, u32 bx1 = ~0u) {   // bx0..bx1 — стовпці блоків (по 64 байти)
     const u32 widthBlocks = stride >> 6;
-    u8* out = fbuf + (size_t(band >> 4) * widthBlocks * 16 + u32(band & 15)) * 512;
-    for (u32 bx = 0; bx < widthBlocks; bx++, out += 16 * 512) {
+    bx1 = std::min(bx1, widthBlocks);
+    u8* out = fbuf + (size_t(band >> 4) * widthBlocks * 16 + u32(band & 15)) * 512 + size_t(bx0) * 16 * 512;
+    for (u32 bx = bx0; bx < bx1; bx++, out += 16 * 512) {
         const u8* in = g_band + bx * 64;
         u8* o = out;
         for (u32 i = 0; i < 32; i++, o += 16) {          // порядок 16-байтних шматків усередині GOB
@@ -147,6 +168,41 @@ static void bandToBlockLinear(u8* fbuf, u32 stride, int band) {
             memcpy(o, in + y * stride + x, 16);
         }
     }
+}
+
+// Що вже лежить у кожному з буферів шару: стовпці [a, b), де є вміст (поза ними — прозоро). Дає змогу переписувати лише
+// смугу панелі (520 з 1280 px) плюс те місце, де вона була в цьому буфері минулого разу.
+struct BufCols { const u8* p = nullptr; int a = 0, b = FW, ya = 0, yb = FH; int splashBg = -1; u32 splashLogoK = 0; const u8* splashLogo = nullptr; };
+static BufCols g_cols[3];
+static BufCols& colsOf(const u8* p) {
+    for (auto& c : g_cols) if (c.p == p) return c;
+    for (auto& c : g_cols) if (!c.p) { c.p = p; c.a = 0; c.b = FW; c.ya = 0; c.yb = FH; return c; }   // новий буфер: вміст невідомий — увесь
+    return g_cols[0];
+}
+
+// Лише прямокутник [xa, xb) × [ya, yb) кадру плюс те місце, де вміст був у цьому буфері минулого разу (його стираємо):
+// row(y, рядок, ua, ub) заповнює [ua, ub) для рядків у [ya, yb), решта рядків об'єднаної області — прозорі.
+template <class RowFn> static bool emitCols(int xa, int xb, int ya, int yb, int bpp, RowFn row) {
+    u32 stride = 0;
+    u8* out = (u8*)framebufferBegin(&g_fb, &stride);
+    if (!out) return false;
+    BufCols& bc = colsOf(out);
+    int ua = xa, ub = xb, va = ya, vb = yb;
+    if (bc.b > bc.a && bc.yb > bc.ya) { ua = std::min(ua, bc.a); ub = std::max(ub, bc.b); va = std::min(va, bc.ya); vb = std::max(vb, bc.yb); }
+    const int ppb = 64 / bpp;                                     // пікселів у блоці
+    ua = std::max(0, ua / ppb * ppb); ub = std::min(FW, (ub + ppb - 1) / ppb * ppb);
+    const int b0 = std::max(0, va / 8), b1 = std::min(FH / 8, (vb + 7) / 8);
+    for (int band = b0; band < b1; band++) {
+        for (int r = 0; r < 8; r++) {
+            const int y = band * 8 + r;
+            u8* p = g_band + size_t(r) * stride;
+            if (y >= ya && y < yb) row(y, p, ua, ub); else memset(p + size_t(ua) * bpp, 0, size_t(ub - ua) * bpp);
+        }
+        bandToBlockLinear(out, stride, band, u32(ua / ppb), u32(ub / ppb));
+    }
+    framebufferEnd(&g_fb);
+    bc.a = xa; bc.b = xb; bc.ya = ya; bc.yb = yb; bc.splashBg = -1;
+    return true;
 }
 
 template <class RowFn> static bool emitFrame(RowFn row) {
@@ -158,6 +214,7 @@ template <class RowFn> static bool emitFrame(RowFn row) {
         bandToBlockLinear(out, stride, band);
     }
     framebufferEnd(&g_fb);
+    BufCols& bc = colsOf(out); bc.a = 0; bc.b = FW; bc.ya = 0; bc.yb = FH; bc.splashBg = -1;   // увесь кадр переписано
     return true;
 }
 
@@ -210,11 +267,26 @@ void splashFrame(float bgAlpha,
     } else {
         const u32 a8 = u32(std::clamp(bgAlpha, 0.f, 1.f) * 255.f + .5f);
         const u32 bg = a8 << 24;
-        emitFrame([&](int y, u8* p) {
-            u32* row = (u32*)p;
-            for (int x = 0; x < FW; x++) row[x] = bg;
-            if (a8 > 0) { blitRow32(row, y, a8, logo, lw, lh, lx, ly, kl); blitRow32(row, y, a8, movie, mw, mh, mx, my, km); }
-        });
+        u32 stride = 0;
+        u8* out = (u8*)framebufferBegin(&g_fb, &stride);
+        if (!out) return;
+        BufCols& bc = colsOf(out);
+        // у цьому буфері вже той самий фон і лого — змінився лише кадр анімації: переписуємо тільки її прямокутник
+        const bool part = movie && bc.splashBg == int(a8) && bc.splashLogoK == kl && bc.splashLogo == logo && mw > 0 && mh > 0;
+        const int xa = part ? std::max(0, mx / 16 * 16) : 0, xb = part ? std::min(FW, (mx + mw + 15) / 16 * 16) : FW;
+        const int b0 = part ? std::max(0, my / 8) : 0, b1 = part ? std::min(FH / 8, (my + mh + 7) / 8) : FH / 8;
+        for (int band = b0; band < b1; band++) {
+            for (int r = 0; r < 8; r++) {
+                const int y = band * 8 + r;
+                u32* row = (u32*)(g_band + size_t(r) * stride);
+                for (int x = xa; x < xb; x++) row[x] = bg;
+                if (a8 > 0) { blitRow32(row, y, a8, logo, lw, lh, lx, ly, kl); blitRow32(row, y, a8, movie, mw, mh, mx, my, km); }
+            }
+            bandToBlockLinear(out, stride, band, u32(xa / 16), u32(xb / 16));
+        }
+        framebufferEnd(&g_fb);
+        bc.a = 0; bc.b = FW; bc.ya = 0; bc.yb = FH;
+        bc.splashBg = int(a8); bc.splashLogoK = kl; bc.splashLogo = logo;
     }
     unpark();
 }
@@ -253,7 +325,23 @@ void exit() {
     g_ok = false;
 }
 
-void begin() { memset(g_px, 0, W * H * 4); }
+// Скільки рядків зверху зайнято (індикатор гучності — лише смужка вгорі): решту не чистимо й не виводимо
+static int g_rows = H;
+void setActiveRows(int rows) { g_rows = std::clamp(rows, 1, int(H)); }
+void begin() { memset(g_px, 0, size_t(W) * g_rows * 4); }
+
+// Лівий верхній прямокутник робочої смуги w×h → RGBA з прямою прозорістю (для полотна анімації заставки)
+void stripToRgba(u8* dst, int w, int h) {
+    w = std::min(w, int(W)); h = std::min(h, int(H));
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const u8* s = g_px + (size_t(y) * W + x) * 4; u8* d = dst + (size_t(y) * w + x) * 4;
+            const u32 a = s[3];
+            if (!a) { d[0] = d[1] = d[2] = d[3] = 0; continue; }
+            d[0] = u8(std::min<u32>(255, (s[0] * 255u + a / 2) / a)); d[1] = u8(std::min<u32>(255, (s[1] * 255u + a / 2) / a));
+            d[2] = u8(std::min<u32>(255, (s[2] * 255u + a / 2) / a)); d[3] = u8(a);
+        }
+}
 
 static inline u32 unpremul(u32 px) {
     const u32 a = px >> 24;
@@ -284,14 +372,21 @@ void end() {
     }
     // Кадр 1280×720 у 32 бітах: смуга 520×720 копіюється у зсув g_offX, решта рядка — прозора.
     const int x0 = std::clamp(g_offX, 0, FW), x1 = std::clamp(g_offX + W, 0, FW);
-    emitFrame([&](int y, u8* p) {
-        u32* row = (u32*)p;
-        const u32* src = (const u32*)(g_px + size_t(y) * W * 4);
-        if (g_stretch) { for (int x = 0; x < FW; x++) row[x] = unpremul(src[x * W / FW]); return; }
-        if (x0 > 0) memset(row, 0, size_t(x0) * 4);
-        for (int x = x0; x < x1; x++) row[x] = unpremul(src[x - g_offX]);
-        if (x1 < FW) memset(row + x1, 0, size_t(FW - x1) * 4);
-    });
+    if (g_stretch) {
+        emitFrame([&](int y, u8* p) {
+            u32* row = (u32*)p;
+            const u32* src = (const u32*)(g_px + size_t(y) * W * 4);
+            for (int x = 0; x < FW; x++) row[x] = unpremul(src[x * W / FW]);
+        });
+    } else {
+        emitCols(x0, x1, 0, g_rows, 4, [&](int y, u8* p, int ua, int ub) {   // лише смуга панелі (і лише зайняті рядки) й місце, де вона була
+            u32* row = (u32*)p;
+            const u32* src = (const u32*)(g_px + size_t(y) * W * 4);
+            if (x0 > ua) memset(row + ua, 0, size_t(x0 - ua) * 4);
+            for (int x = x0; x < x1; x++) row[x] = unpremul(src[x - g_offX]);
+            if (ub > x1) memset(row + x1, 0, size_t(ub - x1) * 4);
+        });
+    }
     unpark();
 }
 
@@ -304,6 +399,7 @@ void clearShown() {
         if (!out) break;
         memset(out, 0, g_fb.fb_size);                        // увесь буфер (з вирівнюванням висоти до блоку)
         framebufferEnd(&g_fb);
+        BufCols& bc = colsOf(out); bc.a = bc.b = 0; bc.ya = bc.yb = 0; bc.splashBg = -1;   // порожній
     }
 }
 
@@ -312,7 +408,11 @@ void rect(float x, float y, float w, float h, Col c) {
     const int x1 = std::min(W, int(std::ceil(x + w))), y1 = std::min(H, int(std::ceil(y + h)));
     for (int py = y0; py < y1; py++) {
         const float cy = clamp01(std::min(py + 1.f, y + h) - std::max(float(py), y));
-        for (int px = x0; px < x1; px++) blend(px, py, c, cy * clamp01(std::min(px + 1.f, x + w) - std::max(float(px), x)));
+        const float cl = clamp01(std::min(x0 + 1.f, x + w) - std::max(float(x0), x)), cr = clamp01(std::min(x1 + 0.f, x + w) - std::max(float(x1 - 1), x));
+        if (x1 - x0 <= 2) { for (int px = x0; px < x1; px++) blend(px, py, c, cy * clamp01(std::min(px + 1.f, x + w) - std::max(float(px), x))); continue; }
+        blend(x0, py, c, cy * cl);                                // краї — з частковим покриттям, середина — одним відрізком
+        span(py, x0 + 1, x1 - 1, c, cy);
+        blend(x1 - 1, py, c, cy * cr);
     }
 }
 
@@ -339,11 +439,18 @@ void round(float x, float y, float w, float h, float r, Col c, float sx) {
     const int x0 = std::max(0, int(x) - 1), y0 = std::max(0, int(y) - 1);
     const int x1 = std::min(W, int(x + w) + 2), y1 = std::min(H, int(y + h) + 2);
     for (int py = y0; py < y1; py++) {
-        const bool inner = py > y + r + 1 && py < y + h - r - 2;
-        for (int px = x0; px < x1; px++) {
-            if (inner && px > x + 1 && px < x + w - 2) { blend(px, py, c, 1.f); continue; }
-            blend(px, py, c, clamp01(.5f - roundDist(px + .5f, py + .5f, x, y, w, h, r)));
+        if (py > y + r + 1 && py < y + h - r - 2) {               // середні рядки: точно рахуємо лише крайні пікселі
+            const int ia = int(x) + 2, ib = int(x + w) - 2;
+            for (int px = x0; px < ia; px++) blend(px, py, c, clamp01(.5f - roundDist(px + .5f, py + .5f, x, y, w, h, r)));
+            span(py, ia, ib, c, 1.f);
+            for (int px = ib; px < x1; px++) blend(px, py, c, clamp01(.5f - roundDist(px + .5f, py + .5f, x, y, w, h, r)));
+            continue;
         }
+        // рядки біля кутів: між кутами покриття залежить лише від рядка
+        const int ma = int(std::ceil(x + r)) + 1, mb = int(x + w - r) - 1;
+        for (int px = x0; px < std::min(ma, x1); px++) blend(px, py, c, clamp01(.5f - roundDist(px + .5f, py + .5f, x, y, w, h, r)));
+        if (mb > ma) span(py, ma, mb, c, clamp01(.5f - roundDist(ma + .5f, py + .5f, x, y, w, h, r)));
+        for (int px = std::max(mb, ma); px < x1; px++) blend(px, py, c, clamp01(.5f - roundDist(px + .5f, py + .5f, x, y, w, h, r)));
     }
 }
 
@@ -351,11 +458,15 @@ void roundStroke(float x, float y, float w, float h, float r, float t, Col c) {
     r = std::min(r, std::min(w, h) / 2);
     const int x0 = std::max(0, int(x) - 1), y0 = std::max(0, int(y) - 1);
     const int x1 = std::min(W, int(x + w) + 2), y1 = std::min(H, int(y + h) + 2);
-    for (int py = y0; py < y1; py++)
+    for (int py = y0; py < y1; py++) {
+        const bool mid = py > y + std::max(r, t) + 1 && py < y + h - std::max(r, t) - 2;   // середні рядки: лише смужки біля країв
+        const int la = int(x + t) + 2, rb = int(x + w - t) - 2;
         for (int px = x0; px < x1; px++) {
+            if (mid && px == la && rb > la) px = rb;
             const float d = roundDist(px + .5f, py + .5f, x, y, w, h, r);   // лінія всередину: між -t і 0
             blend(px, py, c, clamp01(.5f - d) * clamp01(d + t + .5f));
         }
+    }
 }
 
 // Обвідка з переливом (рамка фокуса, як на Switch 2): основний градієнт c0 → c1 уздовж (dx, dy), поверх — відблиск h0 → h1
@@ -367,8 +478,11 @@ void roundStrokeShimmer(float x, float y, float w, float h, float r, float t, Co
     auto mixc = [](Col a, Col b, float k) { k = clamp01(k); return Col{ a.r + (b.r - a.r) * k, a.g + (b.g - a.g) * k, a.b + (b.b - a.b) * k, a.a + (b.a - a.a) * k }; };
     const int x0 = std::max(0, int(x) - 1), y0 = std::max(0, int(y) - 1);
     const int x1 = std::min(W, int(x + w) + 2), y1 = std::min(H, int(y + h) + 2);
-    for (int py = y0; py < y1; py++)
+    for (int py = y0; py < y1; py++) {
+        const bool mid = py > y + std::max(r, t) + 1 && py < y + h - std::max(r, t) - 2;   // середні рядки: лише смужки біля країв
+        const int la = int(x + t) + 2, rb = int(x + w - t) - 2;
         for (int px = x0; px < x1; px++) {
+            if (mid && px == la && rb > la) px = rb;
             const float d = roundDist(px + .5f, py + .5f, x, y, w, h, r);
             const float cov = clamp01(.5f - d) * clamp01(d + t + .5f);
             if (cov <= 0) continue;
@@ -377,6 +491,7 @@ void roundStrokeShimmer(float x, float y, float w, float h, float r, float t, Co
             Col hc = mixc(h0, h1, .5f + (ux * px2 + uy * py2) / m2 * .5f); hc.a *= ha;
             blend(px, py, hc, cov);
         }
+    }
 }
 
 // Суцільний многокутник (і увігнутий): по 4 підрядки на піксель, правило парності, згладжені краї по горизонталі.

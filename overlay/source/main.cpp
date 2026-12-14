@@ -22,13 +22,6 @@ using namespace style;
 #include "../../source/haptics.hpp"
 #include "../../source/theme.hpp"
 #include "osnd.hpp"
-#include "splash.hpp"
-#define STB_IMAGE_IMPLEMENTATION
-#define STBI_ONLY_JPEG
-#define STBI_ONLY_PNG
-#define STBI_NO_STDIO
-#include "stb_image.h"
-#undef STB_IMAGE_IMPLEMENTATION
 
 using namespace gfx;
 
@@ -454,6 +447,7 @@ void focusRing(float rt[5], bool has, float dt) {
 
 // ---------- вікно живлення (утримання кнопки живлення або значок на смузі) ----------
 void drawPower(float dt) {
+    setActiveRows(gfx::H);
     begin();
     ui.hits.clear();
     const float ox = (1 - ui.slide.x) * (gfx::W + 40);
@@ -479,6 +473,7 @@ void drawPower(float dt) {
 
 // ---------- панель ----------
 void draw(float dt) {
+    setActiveRows(gfx::H);
     begin();
     ui.hits.clear();
     buildRows();
@@ -532,12 +527,13 @@ void draw(float dt) {
             round(trx, cy - 3, trw, 6, 3, TRACK);
             round(trx, cy - 3, std::max(6.f, trw * shown), 6, 3, ON);
             circle(trx + trw * shown, cy, 11 + 2 * kn, ON);
+            if (focused(r)) { const float kr = 15; target(trx + trw * shown - kr, cy - kr, 2 * kr, 2 * kr, kr); }   // фокус — на кружечку повзунка
             if (vol) { char b[8]; snprintf(b, sizeof b, "%d", int(std::lround(v * volumeSteps()))); text(b, 15, Medium, X + MW - 20, cy, INK2, Right); }
             ui.hits.push_back({ trx - 20, y, trw + 40, RH, 0, r, 0 });
             break;
         }
         }
-        if (focused(r)) target(X, y, MW, RH, R_S);
+        if (focused(r) && r != RBright && r != RVol) target(X, y, MW, RH, R_S);
         if (r != RBright && r != RVol) ui.hits.push_back({ X, y, MW, RH, 0, r, 0 });
         y += RH + RG;
     }
@@ -561,6 +557,7 @@ void draw(float dt) {
 struct VolUi { bool on = false; int level = 0, max = 15; bool mute = false; float shown = 0, value = 0; Spring slide; u64 until = 0; int kind = 0, icon = 0; std::string text; } vui;
 
 void drawOsd(float dt) {
+    setActiveRows(100);                                           // плашка лише вгорі (до ~82 px): решту екрана не чистимо й не виводимо
     begin();
     const float slideY = (1 - vui.slide.x) * 110;
     if (vui.kind == 1) {                                          // плашка з текстом
@@ -589,24 +586,19 @@ void drawOsd(float dt) {
 
 // ---------- екран запуску гри — як у стандартного системного оверлея (overlayDisp / SmaBase.bflyt) ----------
 // Система (повідомлення 55) просить показати логотип гри. Як справжній оверлей, беремо з самої гри два файли її розділу логотипів
-// (ns, IApplicationManagerInterface 40 GetApplicationLogoData): NintendoLogo.png — логотип видавця, StartupMovie.gif — стартова анімація.
-// Отримання й розбір — у фоновому потоці (splash.cpp), кеш на SD. Чорне тло на весь екран, логотип і анімація — кожен у своєму шарі
-// рівно свого розміру. 56 — гра дозволила ховати, 57 — сховати негайно.
+// (ns, IApplicationManagerInterface 40 GetApplicationLogoData): NintendoLogo.png — напис видавця вгорі ліворуч.
+// Внизу праворуч замість анімації гри (майже завжди — стандартний логотип Switch) — наша: пара Joy-Con з'їжджається й клацає,
+// як на Switch 2 (перегляд — shell-preview/launch-anim.html). 56 — гра дозволила ховати, 57 — сховати негайно.
 //
 // Вмикається по кроках (на консолі впала Зельда, коли анімація крутилась довше за мить; тоді GIF розбирався на ходу старим stb).
 // Крок — число у sdmc:/config/onyxshell/splash.txt (читається на кожному запуску гри, без перезбирання):
-//   0 — лише чорне тло (файли отримуються й розбираються, все — у журнал)
-//   1 — + логотип видавця
+//   0, 1 — лише чорне тло (1 раніше додавав напис видавця з гри — тепер його немає)
 //   2 — + перший кадр анімації (нерухомо)
-//   3 — повна анімація
+//   3 — повна анімація Joy-Con
 constexpr int kSplashStageDefault = 3;
 const char* kSplashStageFile = "sdmc:/config/onyxshell/splash.txt";
-// Розмітка зі стокового overlayDisp (lyt/StartupMovie.szs/blyt/SmaBase.bflyt, екран 1280×720):
-// P_01 (NintendoLogo.png 160×40): top-left (44, 34); для LicensedBy (CorporateLogo.bflan) — "Licensed by" по центру (124, 24) + лого (44, 46)
-// P_00 (StartupMovie.gif 256×80): origin right-bottom у (1238, 706) -> top-left (982, 626); P_TM ("TM" 14×8) — центр (1242, 690)
-constexpr float SPLASH_LOGO_X = 44.f, SPLASH_LOGO_Y = 34.f;
-inline float SPLASH_MOVIE_X(int w) { return 1238.f - float(w); }
-inline float SPLASH_MOVIE_Y(int h) { return 706.f - float(h); }
+// Наша анімація: знак 72×72 з правим нижнім кутом у (1216, 676); полотно 136×104 з запасом на розсунуті половинки й віддалення
+constexpr int JOY_CW = 136, JOY_CH = 104, JOY_X = 1216 - 72 - 32, JOY_Y = 676 - 72 - 16;
 
 int splashStage() {
     int s = kSplashStageDefault;
@@ -616,25 +608,18 @@ int splashStage() {
 
 struct LaunchUi {
     bool on = false, ready = false, force = false; u64 t0 = 0; float readyAt = 0; Spring fade;
-    u64 appId = 0;
     int stage = kSplashStageDefault;
-    splash::Result* res = nullptr;                // готові логотип і латки анімації
-    float resAt = 0;                              // коли результат прийшов (с від початку екрана)
-    u8* logoBuf = nullptr; int lw = 0, lh = 0; float lx = SPLASH_LOGO_X, ly = SPLASH_LOGO_Y;
-    u8* canvas = nullptr; int cw = 0, ch = 0;     // поточний кадр анімації (+ значок TM для стандартних 256×80)
-    int frame = -1, pass = 0, framesShown = 0; float frameAt = 0; bool movieDone = false, movieDirty = false;
-    float bgA = -1, logoA = -1, movieA = -1;      // останні показані прозорості — шар оновлюється лише на зміну
-    bool logoUp = false, movieUp = false;
+    u8* canvas = nullptr;                         // поточний кадр анімації Joy-Con (JOY_CW×JOY_CH, пряма прозорість)
+    float joyKey[4] = { 1e9f, 0, 0, 0 };          // параметри намальованого кадру: перемальовуємо лише на зміну
+    int framesShown = 0; bool movieDirty = false;
+    float bgA = -1, movieA = -1;                  // останні показані прозорості — шар оновлюється лише на зміну
 } lui;
 
 void launchHide() {
-    if (lui.res || lui.canvas) olog("splash: hide, %d movie frames shown", lui.framesShown);
-    free(lui.logoBuf); lui.logoBuf = nullptr; lui.lw = lui.lh = 0;
-    free(lui.canvas); lui.canvas = nullptr; lui.cw = lui.ch = 0;
-    if (lui.res) { splash::release(lui.res); lui.res = nullptr; }
-    splash::drop();
-    lui.frame = -1; lui.pass = 0; lui.framesShown = 0; lui.movieDone = lui.movieDirty = false;
-    lui.bgA = lui.logoA = lui.movieA = -1; lui.logoUp = lui.movieUp = false;
+    if (lui.canvas) olog("splash: hide, %d animation frames drawn", lui.framesShown);
+    free(lui.canvas); lui.canvas = nullptr; lui.joyKey[0] = 1e9f;
+    lui.framesShown = 0; lui.movieDirty = false;
+    lui.bgA = lui.movieA = -1;
 }
 
 // Криві зі стокового overlayDisp (SmaBase_In.bflan: 6 кадрів 0.1 с ease-out; SmaBase_Out.bflan: 12 кадрів 0.2 с ease-in; Invisible: 1 кадр).
@@ -654,23 +639,47 @@ float splashAlpha(float t, float since) {
     return std::min(inA, outA);
 }
 
-inline float splashItemAlpha(float resAt, float dtRes) { return resAt <= .12f ? 1.f : std::clamp((dtRes + .016f) / .1f, 0.f, 1.f); }
-inline bool splashMovieLoops(int loops, int pass) { return loops == 0 || (loops > 0 && pass <= loops); }
-
-void buildLogoSprite() {
-    const splash::Image& lg = lui.res->logo;
-    if (!lg.px || lg.w <= 0 || lg.h <= 0) return;
-    if (lui.res->logoType <= 1) {                                // LicensedByNintendo / DistributedByNintendo (CorporateLogo.bflan)
-        const int w = std::max(160, lg.w), h = lg.h + 36, ox = (w - lg.w) / 2;
-        lui.logoBuf = (u8*)calloc(size_t(w) * h, 4);
-        if (lui.logoBuf) {
-            gfx::textToRgba(lui.logoBuf, w, h, lui.res->logoType == 1 ? "Distributed by" : "Licensed by", 15, Medium, w * .5f, 14.f);
-            for (int y = 0; y < lg.h; y++) memcpy(lui.logoBuf + (size_t(36 + y) * w + ox) * 4, lg.px + size_t(y) * lg.w * 4, size_t(lg.w) * 4);
-            lui.lw = w; lui.lh = h; lui.lx = SPLASH_LOGO_X - float(ox); lui.ly = 10.f;   // лого на (44, 46), текст — центр (124, 24)
-            return;
+// Анімація Joy-Con, цикл 5,2 с (як у перегляді): половинки розсунуті й нахилені, пауза, різке «клац» з відскоком,
+// тримаються, згасають; нове коло проявляється з віддаленням. dx — зсув лівої половинки (у сітці значка 36), rot — нахил (°).
+struct JoyPose { float dx, rot, scale, alpha; };
+JoyPose joyPose(float t) {
+    const float p = std::fmod(t, 5.2f) / 5.2f * 100.f;
+    auto lerp = [](float a, float b, float u) { return a + (b - a) * u; };
+    JoyPose q{ 0, 0, 1, 1 };
+    if (p < 9) { q.dx = -9; q.rot = -10; }
+    else if (p < 14) { const float u = (p - 9) / 5, e = u * u * u; q.dx = lerp(-9, 1, e); q.rot = lerp(-10, 1.5f, e); }        // з прискоренням
+    else if (p < 16.5f) { const float u = (p - 14) / 2.5f, e = 1 - (1 - u) * (1 - u); q.dx = lerp(1, -1, e); q.rot = lerp(1.5f, -.5f, e); }   // відскок
+    else if (p < 19) { const float u = (p - 16.5f) / 2.5f; q.dx = lerp(-1, 0, u); q.rot = lerp(-.5f, 0, u); }
+    if (p < 6) { const float u = p / 6, e = 1 - (1 - u) * (1 - u); q.scale = lerp(1.12f, 1, e); }                              // віддалення на початку кола
+    q.alpha = p < 84 ? 1.f : p < 92 ? 1 - (p - 84) / 8 : 0.f;
+    return q;
+}
+// Кадр анімації на полотно: половинки з тих самих фігур, що й значок «Оболонки» (icons::Joycons), кожна — зі своїм зсувом і нахилом
+void drawJoyFrame(u8* canvas, const JoyPose& q) {
+    setActiveRows(JOY_CH);
+    begin();                                                      // малюємо в робочу смугу (панелі зараз немає) і копіюємо
+    float v[2 * 80]; int counts[3];
+    auto half = [&](bool left) {
+        int n = 0;
+        if (left) {
+            counts[0] = icons::rrect4(0, 0, 17.2f, 35.67f, 9.15f, 0, 0, 9.15f, v); n += counts[0];
+            counts[1] = icons::rrect4(2.88f, 2.88f, 11.45f, 29.92f, 6.27f, 0, 0, 6.27f, v + n * 2); n += counts[1];
+            counts[2] = icons::circlePts(8.91f, 10.7f, 3.35f, v + n * 2); n += counts[2];
+        } else {
+            counts[0] = icons::rrect4(20.77f, 0, 14.9f, 35.67f, 0, 9.15f, 9.15f, 0, v); n += counts[0];
+            counts[1] = icons::circlePts(27.83f, 19.64f, 3.6f, v + n * 2); n += counts[1];
         }
-    }
-    lui.lw = lg.w; lui.lh = lg.h; lui.lx = SPLASH_LOGO_X; lui.ly = SPLASH_LOGO_Y;
+        const float px = left ? 8.6f : 28.22f, py = 17.835f, dx = left ? q.dx : -q.dx;
+        const float a = (left ? q.rot : -q.rot) * float(M_PI) / 180, c = std::cos(a), s = std::sin(a);
+        for (int i = 0; i < n; i++) {
+            const float x = v[2 * i] - px, y = v[2 * i + 1] - py;
+            const float gx = px + dx + x * c - y * s, gy = py + x * s + y * c;              // нахил навколо центру половинки
+            v[2 * i] = 32 + (18 + (gx - 18) * q.scale) * 2; v[2 * i + 1] = 16 + (18 + (gy - 18) * q.scale) * 2;   // віддалення, сітка 36 → 72 px
+        }
+        polygons(v, counts, left ? 3 : 2, rgb(0xffffff));
+    };
+    half(true); half(false);
+    stripToRgba(canvas, JOY_CW, JOY_CH);
 }
 
 void drawLaunch(float dt) {
@@ -680,69 +689,27 @@ void drawLaunch(float dt) {
     const float a = splashAlpha(t, since);
     lui.fade.x = a;
 
-    // результат фонового потоку
-    if (!lui.res && lui.appId) {
-        if (splash::Result* r = splash::take()) {
-            if (r->app != lui.appId) splash::release(r);
-            else {
-                lui.res = r; lui.resAt = t;
-                buildLogoSprite();
-                lui.bgA = -1;
-                olog("splash: ready at %.2f s (stage %d, logoType %u)", t, lui.stage, unsigned(r->logoType));
-            }
-        }
-    }
-
-    const u8* lpx = nullptr; int lw = 0, lh = 0, lx = 0, ly = 0;
     const u8* mpx = nullptr; int mw = 0, mh = 0, mx = 0, my = 0;
-    float itemA = 0.f;
-
-    if (lui.res && lui.stage >= 1) {
-        itemA = splashItemAlpha(lui.resAt, t - lui.resAt);
-        lpx = lui.logoBuf ? lui.logoBuf : lui.res->logo.px;
-        if (lpx && lui.lw > 0) {
-            lw = lui.lw; lh = lui.lh; lx = int(std::lround(lui.lx)); ly = int(std::lround(lui.ly));
-            if (!lui.logoUp) { lui.logoUp = true; olog("splash: draw logo %dx%d at %d,%d", lw, lh, lx, ly); }
-        }
-        const splash::Movie& mv = lui.res->movie;
-        if (lui.stage >= 2 && mv.n > 0) {
-            if (!lui.canvas) {
-                const bool stdTm = mv.w == 256 && mv.h == 80;
-                lui.cw = stdTm ? 270 : mv.w; lui.ch = mv.h;
-                lui.canvas = (u8*)calloc(size_t(lui.cw) * lui.ch, 4);
-                if (!lui.canvas) { olog("splash: no memory for movie canvas"); lui.stage = 1; }
-                else {
-                    if (stdTm) gfx::textToRgba(lui.canvas, lui.cw, lui.ch, "TM", 9, Semi, 260.f, 64.f);
-                    mv.apply(0, lui.canvas, lui.cw); lui.frame = 0; lui.frameAt = t; lui.movieDirty = true; lui.framesShown = 1;
-                }
+    float joyA = 0.f;
+    if (lui.stage >= 2) {                                         // наша анімація — одразу, не чекає на файли гри
+        if (!lui.canvas) lui.canvas = (u8*)calloc(size_t(JOY_CW) * JOY_CH, 4);
+        if (lui.canvas) {
+            const JoyPose q = joyPose(lui.stage >= 3 ? t : 0.f);
+            joyA = q.alpha;
+            const float key[4] = { q.dx, q.rot, q.scale, 0 };
+            if (std::fabs(key[0] - lui.joyKey[0]) > .02f || std::fabs(key[1] - lui.joyKey[1]) > .02f || std::fabs(key[2] - lui.joyKey[2]) > .0005f) {
+                drawJoyFrame(lui.canvas, q);
+                for (int k = 0; k < 4; k++) lui.joyKey[k] = key[k];
+                lui.movieDirty = true; lui.framesShown++;
             }
-            if (lui.canvas && lui.stage >= 3 && !lui.movieDone) {
-                for (int guard = 0; guard < mv.n + 1 && t - lui.frameAt >= mv.fr[lui.frame].delayMs / 1000.f; guard++) {
-                    lui.frameAt += mv.fr[lui.frame].delayMs / 1000.f;
-                    int next = lui.frame + 1;
-                    if (next >= mv.n) {
-                        lui.pass++;
-                        olog("splash: movie pass %d done at %.2f s", lui.pass, t);
-                        if (!splashMovieLoops(mv.loops, lui.pass)) { lui.movieDone = true; break; }
-                        for (int y = 0; y < mv.h; y++) memset(lui.canvas + size_t(y) * lui.cw * 4, 0, size_t(mv.w) * 4);
-                        next = 0;
-                    }
-                    mv.apply(next, lui.canvas, lui.cw);
-                    lui.frame = next; lui.movieDirty = true; lui.framesShown++;
-                    if (lui.framesShown <= 3 || lui.framesShown % 30 == 0) olog("splash: movie frame %d (#%d) at %.2f s", next, lui.framesShown, t);
-                }
-            }
-            if (lui.canvas) {
-                mpx = lui.canvas; mw = lui.cw; mh = lui.ch;
-                mx = int(std::lround(SPLASH_MOVIE_X(mv.w))); my = int(std::lround(SPLASH_MOVIE_Y(mv.h)));
-                if (!lui.movieUp) { lui.movieUp = true; olog("splash: draw movie %dx%d at %d,%d", mw, mh, mx, my); }
-            }
+            if (std::fabs(joyA - lui.movieA) > .002f) lui.movieDirty = true;
+            mpx = lui.canvas; mw = JOY_CW; mh = JOY_CH; mx = JOY_X; my = JOY_Y;
         }
     }
 
-    if (std::fabs(a - lui.bgA) > .002f || std::fabs(itemA - lui.logoA) > .002f || lui.movieDirty) {
-        gfx::splashFrame(a, lpx, lw, lh, lx, ly, itemA, mpx, mw, mh, mx, my, itemA);
-        lui.bgA = a; lui.logoA = itemA; lui.movieDirty = false;
+    if (std::fabs(a - lui.bgA) > .002f || lui.movieDirty) {
+        gfx::splashFrame(a, nullptr, 0, 0, 0, 0, 0.f, mpx, mw, mh, mx, my, joyA);
+        lui.bgA = a; lui.movieA = joyA; lui.movieDirty = false;
     }
 }
 
@@ -882,8 +849,8 @@ int main(int argc, char** argv) {
         closing = false; vui.on = false;
         launchHide();
         gfx::clearShown();
-        lui.on = true; lui.ready = lui.force = false; lui.t0 = armGetSystemTick(); lui.readyAt = 0; lui.fade = { 0.f, 0.f }; lui.appId = 0;
-        lui.stage = splashStage(); lui.resAt = 0;
+        lui.on = true; lui.ready = lui.force = false; lui.t0 = armGetSystemTick(); lui.readyAt = 0; lui.fade = { 0.f, 0.f };
+        lui.stage = splashStage();
         gfx::setLayerFull(false); gfx::setLayerX((1280 - gfx::W) / 2.f);
         olog("launch screen: start (stage %d)", lui.stage);
     };
@@ -920,7 +887,6 @@ int main(int argc, char** argv) {
                 Result r70 = hosversionAtLeast(21, 0, 0) ? serviceDispatch(appletGetServiceSession_Functions(), 70) : 0;
                 olog("logo: app %016lX (0x%X), health warning %d (0x%X / 0x%X), cmd70 0x%X", (unsigned long)logoId, r2, int(hw), r31, r30, r70);
                 if (!lui.on && !visible) startLaunch();
-                if (lui.on && logoId && logoId != lui.appId) { lui.appId = logoId; splash::start(logoId); }   // логотип і анімація самої гри у фоні
             }
             else if ((msg == 56 || msg == 57) && lui.on) {
                 lui.ready = true; lui.readyAt = float(armTicksToNs(armGetSystemTick() - lui.t0)) / 1e9f; if (msg == 57) lui.force = true;
@@ -1025,7 +991,6 @@ int main(int argc, char** argv) {
                 svcSleepThread(16'000'000);
                 continue;
             }
-            splash::update();
             // яскравість змінилась не з панелі (налаштування оболонки, система) і без автояскравості — той самий повзунок зверху
             if (okLbl && armTicksToNs(now - brightPoll) > 250'000'000ULL) {
                 brightPoll = now;
