@@ -1,12 +1,30 @@
 // Малювання головного екрана: верхній рядок, ряд ігор, меню-значки, підказки, бібліотека, блокування.
 #include "app.hpp"
+#include "icons.hpp"
 
 namespace ui {
 
-void App::icon(int i, float cx, float cy, float size, Color c) {
-    if (i < 0 || i >= int(sizeof icons / sizeof icons[0]) || !icons[i]) return;
-    imageTint(icons[i], cx - size / 2, cy - size / 2, size, size, c);
-}
+// Векторні значки (source/icons.hpp — ті самі, що в onyxoverlay) через nanovg.
+struct NvgPen : icons::Pen {
+    NVGcolor c;
+    explicit NvgPen(Color col) : c(nvgRGBA(col.r, col.g, col.b, col.a)) {}
+    void stroke(float w, int cap) { nvgStrokeWidth(vg, w); nvgStrokeColor(vg, c); nvgLineCap(vg, cap); nvgLineJoin(vg, NVG_ROUND); nvgStroke(vg); nvgLineCap(vg, NVG_BUTT); nvgLineJoin(vg, NVG_MITER); }
+    void poly(const float* xy, int n, float w, bool closed) override {
+        nvgBeginPath(vg); nvgMoveTo(vg, xy[0], xy[1]);
+        for (int i = 1; i < n; i++) nvgLineTo(vg, xy[2 * i], xy[2 * i + 1]);
+        if (closed) nvgClosePath(vg);
+        stroke(w, NVG_ROUND);
+    }
+    void arc(float cx, float cy, float r, float a0, float a1, float w) override {
+        nvgBeginPath(vg);
+        if (a1 - a0 >= 2 * NVG_PI - 1e-3f) nvgCircle(vg, cx, cy, r); else nvgArc(vg, cx, cy, r, a0, a1, NVG_CW);
+        stroke(w, NVG_ROUND);
+    }
+    void dot(float cx, float cy, float r) override { nvgBeginPath(vg); nvgCircle(vg, cx, cy, r); nvgFillColor(vg, c); nvgFill(vg); }
+    void bar(float x0, float y0, float x1, float y1, float w) override { nvgBeginPath(vg); nvgMoveTo(vg, x0, y0); nvgLineTo(vg, x1, y1); stroke(w, NVG_BUTT); }
+};
+
+void App::icon(int i, float cx, float cy, float size, Color c) { NvgPen p(c); icons::draw(p, icons::Id(i), cx, cy, size); }
 
 // ---------- малювання ----------
 // Кнопка-підказка як на Switch: білий кружок із темною літерою; + і − намальовані лініями, рівно по центру.
@@ -255,7 +273,7 @@ void App::drawDock(float dt) {
             }
             nvgSave(vg);
             nvgTranslate(vg, cx, cy + dy); nvgRotate(vg, rot); nvgScale(vg, sc, sc); nvgTranslate(vg, -cx, -cy);
-            icon(item == 4 && kefir ? ICON_KEFIR : DOCK_ICON[item], cx, cy, (item == 4 && kefir ? 19 : 24) * r / DOCK_R, mix(withA(INK, .85f), INK, dockFoc[i]));   // K без полів — менша
+            icon(item == 4 && kefir ? icons::Kefir : DOCK_ICON[item], cx, cy, 24 * r / DOCK_R, mix(withA(INK, .85f), INK, dockFoc[i]));
             nvgRestore(vg);
         }
         hits.push_back({ { cx - 32, cy - 32, 64, 64 }, HDock, i, 0 });

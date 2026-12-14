@@ -1,5 +1,6 @@
 // Спливні вікна (як у Xbox / SteamOS) і їхні значки.
 #include "app.hpp"
+#include "icons.hpp"
 
 namespace ui {
 
@@ -28,9 +29,9 @@ void App::mIcon(int k, float cx, float cy, Color c) {
         polygon(tri, 3, c);
         break;
     }
-    case MIPower: icon(5, cx, cy, 22, c); break;
-    case MIAlbum: icon(0, cx, cy, 22, c); break;
-    case MIKefir: icon(kefir ? ICON_KEFIR : ICON_HOMEBREW, cx, cy, kefir ? 18 : 22, c); break;
+    case MIPower: icon(icons::Power, cx, cy, 22, c); break;
+    case MIAlbum: icon(icons::Album, cx, cy, 22, c); break;
+    case MIKefir: icon(kefir ? icons::Kefir : icons::Homebrew, cx, cy, 22, c); break;
     case MIPen:
         line(cx - 7, cy + 7, cx + 5, cy - 5, 2, c); line(cx + 3, cy - 7, cx + 7, cy - 3, 2, c);
         line(cx - 8, cy + 8, cx - 8, cy + 4, 2, c); line(cx - 8, cy + 8, cx - 4, cy + 8, 2, c);

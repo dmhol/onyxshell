@@ -9,6 +9,7 @@
 #include <cstring>
 #include <cstdio>
 #include "../../source/style.hpp"
+#include "../../source/icons.hpp"
 using namespace style;
 #include <cstdlib>
 #include <cstdarg>
@@ -365,63 +366,37 @@ void toggleTile(int t) {
 }
 
 // ---------- значки (k — масштаб: 1 ≈ 22 px) ----------
-void iconWifi(float cx, float cy, Col c, float k = 1, int lit = 3, Col dim = Col{ 0, 0, 0, 0 }) {
-    for (int i = 1; i <= 3; i++) arc(cx, cy + 7 * k, (4.6f * i + 1.4f) * k, -3 * float(M_PI) / 4, -float(M_PI) / 4, 2.6f * k, i <= lit ? c : dim);
-    circle(cx, cy + 7 * k, 1.9f * k, lit > 0 ? c : dim);            // крапка, як у рядку статусу
-}
-void iconBt(float cx, float cy, Col c, float k = 1) {
-    const float w = 2.f * k;
-    line(cx - 5 * k, cy - 5 * k, cx + 5 * k, cy + 5 * k, w, c); line(cx + 5 * k, cy + 5 * k, cx, cy + 10 * k, w, c); line(cx, cy + 10 * k, cx, cy - 10 * k, w, c);
-    line(cx, cy - 10 * k, cx + 5 * k, cy - 5 * k, w, c); line(cx + 5 * k, cy - 5 * k, cx - 5 * k, cy + 5 * k, w, c);
-}
-void iconPlane(float cx, float cy, Col c, float k = 1) {
-    line(cx, cy - 10 * k, cx, cy + 7 * k, 3 * k, c);
-    tri(cx - 11 * k, cy + 3 * k, cx, cy - 4 * k, cx, cy + 1.5f * k, c); tri(cx + 11 * k, cy + 3 * k, cx, cy - 4 * k, cx, cy + 1.5f * k, c);
-    tri(cx - 5 * k, cy + 10 * k, cx, cy + 6 * k, cx, cy + 8.5f * k, c); tri(cx + 5 * k, cy + 10 * k, cx, cy + 6 * k, cx, cy + 8.5f * k, c);
-}
-void iconPad(float cx, float cy, Col c, float k = 1) {
-    roundStroke(cx - 11 * k, cy - 7 * k, 22 * k, 14 * k, 7 * k, 2 * k, c);
-    line(cx - 6 * k, cy - 3 * k, cx - 6 * k, cy + 3 * k, 2 * k, c); line(cx - 9 * k, cy, cx - 3 * k, cy, 2 * k, c);
-    circle(cx + 5 * k, cy - 1 * k, 1.6f * k, c); circle(cx + 8 * k, cy + 2 * k, 1.6f * k, c);
-}
-void iconSpeaker(float cx, float cy, Col c, float k = 1) {
-    rect(cx - 8 * k, cy - 4 * k, 5 * k, 8 * k, c);
-    tri(cx - 4 * k, cy - 4 * k, cx + 3 * k, cy - 9 * k, cx + 3 * k, cy + 9 * k, c); tri(cx - 4 * k, cy - 4 * k, cx + 3 * k, cy + 9 * k, cx - 4 * k, cy + 4 * k, c);
-    arc(cx + 4 * k, cy, 7 * k, -float(M_PI) / 4, float(M_PI) / 4, 1.9f * k, c);
-}
-void iconSun(float cx, float cy, Col c, float k = 1) {
-    roundStroke(cx - 4.5f * k, cy - 4.5f * k, 9 * k, 9 * k, 4.5f * k, 1.9f * k, c);
-    for (int i = 0; i < 8; i++) { const float a = i * float(M_PI) / 4; line(cx + std::cos(a) * 7.5f * k, cy + std::sin(a) * 7.5f * k, cx + std::cos(a) * 10 * k, cy + std::sin(a) * 10 * k, 1.9f * k, c); }
-}
+// Значки — спільні векторні (source/icons.hpp), той самий вигляд, що в доці лаунчера; тут лише «перо» для нашого рушія.
+struct OvPen : icons::Pen {
+    Col c;
+    explicit OvPen(Col col) : c(col) {}
+    void poly(const float* xy, int n, float w, bool closed) override {
+        for (int i = 0; i + 1 < n; i++) line(xy[2 * i], xy[2 * i + 1], xy[2 * i + 2], xy[2 * i + 3], w, c);
+        if (closed && n > 2) line(xy[2 * n - 2], xy[2 * n - 1], xy[0], xy[1], w, c);
+    }
+    void arc(float cx, float cy, float r, float a0, float a1, float w) override { gfx::arc(cx, cy, r, a0, a1, w, c); }
+    void dot(float cx, float cy, float r) override { circle(cx, cy, r, c); }
+    void bar(float x0, float y0, float x1, float y1, float w) override {   // рівні кінці: коротший на пів товщини з кожного боку
+        const float dx = x1 - x0, dy = y1 - y0, l = std::max(1e-3f, std::sqrt(dx * dx + dy * dy)), e = std::min(w / 2, l / 2) / l;
+        line(x0 + dx * e, y0 + dy * e, x1 - dx * e, y1 - dy * e, w, c);
+    }
+};
+void ico(icons::Id id, float cx, float cy, Col c, float k = 1) { OvPen p(c); icons::draw(p, id, cx, cy, 25 * k); }
+void iconWifi(float cx, float cy, Col c, float k = 1) { ico(icons::Wifi, cx, cy, c, k); }
+void iconBt(float cx, float cy, Col c, float k = 1) { ico(icons::Bluetooth, cx, cy, c, k); }
+void iconPlane(float cx, float cy, Col c, float k = 1) { ico(icons::Plane, cx, cy, c, k); }
+void iconPad(float cx, float cy, Col c, float k = 1) { ico(icons::Controller, cx, cy, c, k); }
+void iconSpeaker(float cx, float cy, Col c, float k = 1) { ico(icons::Speaker, cx, cy, c, k); }
+void iconSun(float cx, float cy, Col c, float k = 1) { ico(icons::Sun, cx, cy, c, k); }
+void iconGear(float cx, float cy, Col c, float k = 1) { ico(icons::Settings, cx, cy, c, k); }
+void iconPower(float cx, float cy, Col c, float k = 1) { ico(icons::Power, cx, cy, c, k); }
+void iconMoon(float cx, float cy, Col c, float k = 1) { ico(icons::Moon, cx, cy, c, k); }
+void iconRestart(float cx, float cy, Col c, float k = 1) { ico(icons::Restart, cx, cy, c, k); }
 void iconBell(float cx, float cy, Col c, float k = 1) {
     arc(cx, cy - 1 * k, 6 * k, float(M_PI), 2 * float(M_PI), 1.9f * k, c);
     line(cx - 6 * k, cy - 1 * k, cx - 6 * k, cy + 5 * k, 1.9f * k, c); line(cx + 6 * k, cy - 1 * k, cx + 6 * k, cy + 5 * k, 1.9f * k, c);
     line(cx - 8.5f * k, cy + 6 * k, cx + 8.5f * k, cy + 6 * k, 1.9f * k, c);
     arc(cx, cy + 8 * k, 2.2f * k, 0, float(M_PI), 1.9f * k, c);
-}
-void iconGear(float cx, float cy, Col c, float k = 1) {            // як значок налаштувань у доці: порожнє кільце й вісім коротких променів
-    roundStroke(cx - 7.9f * k, cy - 7.9f * k, 15.8f * k, 15.8f * k, 7.9f * k, 2 * k, c);
-    for (int i = 0; i < 8; i++) {
-        const float a = i * float(M_PI) / 4 - float(M_PI) / 2;
-        line(cx + std::cos(a) * 7.4f * k, cy + std::sin(a) * 7.4f * k, cx + std::cos(a) * 10.2f * k, cy + std::sin(a) * 10.2f * k, 2 * k, c);
-    }
-}
-void iconPower(float cx, float cy, Col c, float k = 1) {
-    arc(cx, cy + 1 * k, 8.5f * k, -float(M_PI) / 2 + .75f, 3 * float(M_PI) / 2 - .75f, 2.1f * k, c);
-    line(cx, cy - 10 * k, cx, cy - 1 * k, 2.1f * k, c);
-}
-void iconMoon(float cx, float cy, Col c, Col bg, float k = 1) {   // серп контуром (як інші лінійні значки): дві дуги
-    (void)bg;
-    const float R = 8.5f * k, ox = 4.5f * k, oy = -3.5f * k, r2 = 7.5f * k, w = 2.1f * k;
-    const float d = std::sqrt(ox * ox + oy * oy), a0 = std::atan2(oy, ox);
-    const float h = std::acos(std::clamp((R * R + d * d - r2 * r2) / (2 * R * d), -1.f, 1.f));
-    const float h2 = std::acos(std::clamp((r2 * r2 + d * d - R * R) / (2 * r2 * d), -1.f, 1.f));
-    arc(cx, cy, R, a0 + h, a0 + 2 * float(M_PI) - h, w, c);                           // зовнішній край
-    arc(cx + ox, cy + oy, r2, a0 + float(M_PI) - h2, a0 + float(M_PI) + h2, w, c);    // внутрішній край
-}
-void iconRestart(float cx, float cy, Col c, float k = 1) {
-    arc(cx, cy, 8 * k, -float(M_PI) * .35f, float(M_PI) * 1.45f, 2.1f * k, c);
-    tri(cx + 4 * k, cy - 11 * k, cx + 10 * k, cy - 6 * k, cx + 3 * k, cy - 4 * k, c);
 }
 void iconBell(float cx, float cy, Col c, float k);
 void iconOsd(int kind, float cx, float cy, Col c) {               // плашки сповіщень: 0 камера, 1 батарея, 2 заряджання, 3 відео, 4 дзвіночок
@@ -512,7 +487,7 @@ void drawPower(float dt) {
         const float pk = pressK(9 + i);
         round(x + w * (1 - pk) / 2, y + h * (1 - pk) / 2, w * pk, h * pk, R_S, CARD);
         const float ix = x + 36, iy = y + h / 2;
-        if (i == 0) iconMoon(ix, iy, INK2, rgb(0x262626), 1.25f); else if (i == 1) iconRestart(ix, iy, INK2, 1.25f); else iconPower(ix, iy, INK2, 1.25f);
+        if (i == 0) iconMoon(ix, iy, INK2, 1.25f); else if (i == 1) iconRestart(ix, iy, INK2, 1.25f); else iconPower(ix, iy, INK2, 1.25f);
         text(T(names[i]), 20, Medium, x + 72, iy, INK);
         if (ui.prow == i) { rt[0] = x - 6; rt[1] = y - 6; rt[2] = w + 12; rt[3] = h + 12; rt[4] = R_S + 6; }
         ui.hits.push_back({ x, y, w, h, 2, i, 0 });

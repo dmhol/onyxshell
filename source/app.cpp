@@ -5,14 +5,9 @@ namespace ui {
 
 // ======================================================================
 void App::loadResources() {
-    const char* names[10] = { "album", "search", "controller", "sliders", "homebrew", "power", "bell", "settings", "library", "kefir" };
     hasHb = access("sdmc:/hbmenu.nro", F_OK) == 0;
     kefir = hasHb && sys::nroTitle("sdmc:/hbmenu.nro").find("Kefir") != std::string::npos;
     loader = true;                                   // інтерфейс завжди працює всередині onyxloader (його запускає ядро)
-    for (int i = 0; i < 10; i++) {
-        std::string p = std::string(NXS_RES "icons/") + names[i] + ".png";
-        icons[i] = imageFromFile(p.c_str());
-    }
 }
 
 void App::rebuildView(u64 keepId) {
@@ -637,7 +632,6 @@ int App::run() {
     if (dirty) cfg.save();
     for (auto& t : tiles) freeImage(t.icon);
     for (auto& a : avatars) freeImage(a);
-    for (auto& i : icons) freeImage(i);
     sys::log("exit: background");
     bg::shutdown();
     sys::log("exit: sound");

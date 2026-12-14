@@ -33,7 +33,7 @@ PARTS = [(DIR + "/exefs.nsp", DIR + "/exefs.nsp.off"), (OVL, OVL + ".off")]
 ON, OFF, TMP = DIR + "/exefs.nsp", DIR + "/exefs.nsp.off", DIR + "/exefs.nsp.tmp"
 RES = "/config/onyxshell/res"   # старі ресурси на SD (до того, як шрифти й іконки переїхали в romfs) — прибираємо
 RES_FILES = [("fonts", n) for n in ("Onest-Regular.ttf", "Onest-Medium.ttf", "Onest-SemiBold.ttf", "OFL.txt")] + \
-            [("icons", n) for n in sorted(os.listdir(os.path.join(ROOT, "romfs", "icons")))]
+            [("icons", n + ".png") for n in ("album", "bell", "controller", "homebrew", "kefir", "library", "power", "search", "settings", "sliders")]
 
 
 def connect():

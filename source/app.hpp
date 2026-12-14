@@ -3,6 +3,7 @@
 #include "gfx.hpp"
 #include "sys.hpp"
 #include "style.hpp"
+#include "icons.hpp"
 #include "theme.hpp"
 using namespace style;
 #include <strings.h>
@@ -118,11 +119,9 @@ constexpr int DOCK_N = 6;   // п'ятий — hbmenu: значок Kefir, як�
 inline const DockItem DOCK[DOCK_N] = {
     { "Альбом", "album" }, { "Пошук", "search" }, { "Контролери", "controller" },
     { "Налаштування", "settings" }, { "hbmenu", "hbmenu" }, { "Живлення", "power" } };
-// індекси іконок у icons[]: 0 альбом, 1 пошук, 2 контролер, 3 повзунки, 4 homebrew, 5 живлення, 6 дзвіночок, 7 шестірня
-constexpr int ICON_BELL = 6, ICON_GEAR = 7, ICON_LIBRARY = 8, DOCK_ALBUM = 0;
-constexpr int ICON_KEFIR = 9;
-inline const int DOCK_ICON[DOCK_N] = { 0, 1, 2, ICON_GEAR, 4, 5 };   // hbmenu (Kefir Hub) — перед «Живленням»
-constexpr int ICON_HOMEBREW = 4;
+// значки — векторні (source/icons.hpp)
+constexpr int DOCK_ALBUM = 0;
+inline const int DOCK_ICON[DOCK_N] = { icons::Album, icons::Search, icons::Controller, icons::Settings, icons::Homebrew, icons::Power };   // hbmenu (Kefir Hub) — перед «Живленням»
 
 class App {
 public:
@@ -218,7 +217,6 @@ private:
     std::string infoFw, infoAms; s64 nandFree = 0, nandTotal = 0;
 
     // ресурси
-    Image icons[10];
     bool kefir = false;                                   // sdmc:/hbmenu.nro — це Kefir Hub: на кнопці hbmenu значок Kefir
     bool hasHb = false;                                   // є sdmc:/hbmenu.nro — у верхній панелі й доку кнопка hbmenu
     bool loader = false;                                  // інтерфейс працює всередині onyxloader — .nro відкриваються напряму
