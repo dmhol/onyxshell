@@ -335,7 +335,6 @@ void App::press(u64 k) {
         if (k & HidNpadButton_AnyDown) li = std::min(last, li + C);
         if ((k & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight | HidNpadButton_AnyUp | HidNpadButton_AnyDown)) && li == prev) snd::play(snd::Limit);
         if ((k & HidNpadButton_A) && n) { pressFx("lib" + std::to_string(li)); int g = lv(li); later([this, g] { gi = g; launch(g); }, .16f); }
-        if ((k & HidNpadButton_Plus) && n) openOptions(lv(li));
         if (k & (HidNpadButton_B | HidNpadButton_L)) { snd::play(snd::Back); closeLibrary(); }   // L — на головний екран
         return;
     }

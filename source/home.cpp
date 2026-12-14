@@ -267,7 +267,7 @@ void App::drawHints() {
             else if (kd != SInfo) h.push_back({ "A", kd == SToggle ? T("Змінити") : "OK" });
         }
         break;
-    case ZLib: h = { { "L", T("Головна") }, { "+", T("Опції") }, { "A", isActive(lv(li)) ? T("Продовжити") : T("Запустити") } }; break;
+    case ZLib: h = { { "L", T("Головна") }, { "A", isActive(lv(li)) ? T("Продовжити") : T("Запустити") } }; break;
     case ZLock: break;
     }
     const float cy = 720 - 30, gy = cy - 13;
