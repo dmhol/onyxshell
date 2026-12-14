@@ -44,11 +44,12 @@ for (x,y) in [(15.5,10.6),(15.5,13.4),(17.2,12)]:
     cx,cy=R(x,y); circle(d,cx,cy,.95,fill=True)
 a,b=R(6,12),R(9,12); line(d,[a,b],W*.85); a,b=R(7.5,10.5),R(7.5,13.5); line(d,[a,b],W*.85)
 save(im,'controller')
-# Налаштування: коло й вісім коротких променів (шестірня-«сонце»)
+# Налаштування: велике порожнє кільце й вісім коротких променів, прикріплених до нього, з рівними кінцями (як шестірня Switch 2)
 im=canvas(); d=ImageDraw.Draw(im)
-circle(d,12,12,4.6)
+circle(d,12,12,7.0,w=W*.85)
 for i in range(8):
-    a=math.radians(i*45-90); line(d,[(12+7.6*math.cos(a),12+7.6*math.sin(a)),(12+9.6*math.cos(a),12+9.6*math.sin(a))])
+    a=math.radians(i*45-90)
+    d.line([P(12+7.0*math.cos(a),12+7.0*math.sin(a)),P(12+10.2*math.cos(a),12+10.2*math.sin(a))],fill=255,width=int(W*.85))
 save(im,'settings')
 # Живлення
 im=canvas(); d=ImageDraw.Draw(im)

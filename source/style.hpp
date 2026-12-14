@@ -1,4 +1,5 @@
 #pragma once
+#include <cmath>
 // Дизайн-код onyxshell і onyxoverlay: спільні розміри, щоб усе виглядало однаково.
 //
 // Радіуси кутів — лише чотири варіанти:
@@ -21,5 +22,23 @@ constexpr unsigned C_SURFACE = 0x000000, C_CARD = 0x2a2826, C_CARD_HI = 0x353330
 constexpr unsigned C_BAT_LOW = 0xe5534b, C_BAT_CHARGE = 0x5ccf5a, C_ICON_DIM = 0x4a4743;
 constexpr float R_S = 12, R_M = 20, R_L = 28;
 constexpr float FOCUS_W = 4;
+// Перелив рамки фокуса (як на Switch 2) з кольору акценту: основний градієнт між двома зсувами відтінку,
+// світліший відблиск поверх під іншим кутом. Однаково в оболонці й оверлеї.
+constexpr float SHIMMER_A0 = 35, SHIMMER_A1 = -10, SHIMMER_H0 = 85, SHIMMER_H1 = -40, SHIMMER_HV = 1.25f, SHIMMER_HA = .55f;
+// Той самий колір 0xRRGGBB зі зсувом відтінку (градуси) і множником яскравості (значення HSV)
+inline unsigned hueShift(unsigned hex, float deg, float val = 1.f) {
+    float r = ((hex >> 16) & 255) / 255.f, g = ((hex >> 8) & 255) / 255.f, b = (hex & 255) / 255.f;
+    const float mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b), d = mx - mn;
+    float h = 0;
+    if (d > 1e-5f) h = mx == r ? std::fmod((g - b) / d, 6.f) : mx == g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h = std::fmod(h * 60 + deg + 720.f, 360.f);
+    const float s = mx > 0 ? d / mx : 0, v = mx * val > 1 ? 1 : mx * val;
+    const float C = v * s, X = C * (1 - std::fabs(std::fmod(h / 60, 2.f) - 1)), m = v - C;
+    float rr = 0, gg = 0, bb = 0;
+    if (h < 60) { rr = C; gg = X; } else if (h < 120) { rr = X; gg = C; } else if (h < 180) { gg = C; bb = X; }
+    else if (h < 240) { gg = X; bb = C; } else if (h < 300) { rr = X; bb = C; } else { rr = C; bb = X; }
+    auto q = [](float f) { return unsigned(f * 255 + .5f); };
+    return (q(rr + m) << 16) | (q(gg + m) << 8) | q(bb + m);
+}
 constexpr float pill(float h) { return h / 2; }
 }

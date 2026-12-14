@@ -119,8 +119,7 @@ bool launchNro(const char* path);         // попросити onyxloader за�
 void openLoader();
 bool showOverlay();
 bool showOverlayPower();
-bool showOverlayNotif();
-bool showOverlayNotifs();                 // панель одразу на вкладці «Сповіщення»                  // плашка нового сповіщення — в onyxoverlay                  // вікно живлення onyxoverlay                       // попросити службу onyxoverlay показати панель поверх гри                        // відкрити «редактор Mii», на місці якого стоїть onyxloader   // назва програми з NACP усередині .nro   // шлях .nro з romfs форвардера (nextNroPath), або ""                   // зайнятість спільного пулу пам'яті системних вікон           // sdmc:/config/onyxshell/shell.log
+bool showOverlayNotif();                  // коротка плашка в onyxoverlay (текст — toast.txt)
 u64 albumCount();                         // скільки знімків/відео в Альбомі (SD + пам'ять) — для сповіщення «знімок збережено»
 
 // ---- режим заміни HOME-меню (системний аплет) ----

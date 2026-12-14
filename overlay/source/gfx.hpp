@@ -31,6 +31,7 @@ void clearShown();      // показати порожній (прозорий) 
 void rect(float x, float y, float w, float h, Col c);
 void round(float x, float y, float w, float h, float r, Col c, float sx = 1.f);   // sx — стиск по горизонталі (шар на весь екран)
 void roundStroke(float x, float y, float w, float h, float r, float t, Col c);
+void roundStrokeShimmer(float x, float y, float w, float h, float r, float t, Col c0, Col c1, Col h0, Col h1, float ha, float dx, float dy);
 void circle(float cx, float cy, float r, Col c);
 void line(float x1, float y1, float x2, float y2, float w, Col c);
 void arc(float cx, float cy, float r, float a0, float a1, float w, Col c);      // кути в радіанах, a0 < a1

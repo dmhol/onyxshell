@@ -773,17 +773,10 @@ bool showOverlayPower() {
     serviceClose(&s);
     return true;
 }
-// Нове сповіщення (рядок уже в notifs.txt): плашку й звук показує onyxoverlay — служба «onyx:nt».
+// Коротка плашка (текст уже в toast.txt): показує onyxoverlay — служба «onyx:nt».
 bool showOverlayNotif() {
     Service s;
     if (R_FAILED(serviceExists("onyx:nt") ? smGetService(&s, "onyx:nt") : MAKERESULT(Module_Libnx, LibnxError_NotFound))) return false;
-    serviceClose(&s);
-    return true;
-}
-// Панель одразу на вкладці «Сповіщення» (натискання на годинник) — служба «onyx:on».
-bool showOverlayNotifs() {
-    Service s;
-    if (R_FAILED(serviceExists("onyx:on") ? smGetService(&s, "onyx:on") : MAKERESULT(Module_Libnx, LibnxError_NotFound))) return showOverlay();
     serviceClose(&s);
     return true;
 }

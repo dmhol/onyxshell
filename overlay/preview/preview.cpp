@@ -57,7 +57,6 @@ int main(int argc, char** argv) {
     printf("gfx: %s%s\n", gfx::g_why, gfx::g_fullLayer ? " (applet layer)" : "");
     ACCENT = rgb(0x6b9bff);
     auto open = [] { ui = Ui{}; ui.slide = { 1, 0 }; refresh();
-                     ui.notifs = { { "2 хв", "Знімок збережено" }, { "14 хв", "Контролер під'єднано" }, { "1 год", "Оновлення завантажено" } };
                      for (int i = 0; i < TILES; i++) ui.tileFill[i] = tileOn(i) ? 1.f : 0.f; ui.autoFill = ui.autoB; ui.brightShown = ui.bright; ui.volShown = ui.vol; };
 
     gfx::setLayerX(LX);                                                      // як show() в оверлеї
@@ -66,9 +65,8 @@ int main(int argc, char** argv) {
     press(HidNpadButton_AnyLeft);
     press(HidNpadButton_AnyDown); press(HidNpadButton_AnyDown); press(HidNpadButton_AnyDown);
     settle([](float dt) { draw(dt); }); dump("4_brightness_focus");
-    press(HidNpadButton_R); settle([](float dt) { draw(dt); }); dump("5_notifications");
-    press(HidNpadButton_AnyLeft); press(HidNpadButton_AnyDown); press(HidNpadButton_AnyDown); press(HidNpadButton_AnyDown);
-    settle([](float dt) { draw(dt); }); dump("6_rail_power");
+    press(HidNpadButton_AnyDown); press(HidNpadButton_AnyRight);
+    settle([](float dt) { draw(dt); }); dump("6_power_button");
     ui.power = true; ui.prow = 0; ui.ringInit = false; settle([](float dt) { drawPower(dt); }); dump("8_power");
     gfx::setLayerX((1280 - gfx::W) / 2.f);                                   // як osd() в оверлеї
     vui = {}; vui.on = true; vui.kind = 0; vui.level = 7; vui.max = 15; vui.slide = { 1, 0 }; vui.shown = 7 / 15.f;

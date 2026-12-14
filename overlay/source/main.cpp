@@ -106,6 +106,7 @@ const Col INK = rgb(0xece8e1), INK2 = rgb(0xa8a39b), INK3 = rgb(0x77726b);
 // Скло (без розмиття): панель — напівпрозорий темний шар, крізь нього видно гру чи меню; картки — світлі напівпрозорі шари.
 // Так немає великих рівних темно-сірих площ, які на OLED «зернять».
 const Col PANEL = rgb(0x000000, .96f),   /* крізь панель гру видно лише ледь-ледь */ CARD = rgb(0xffffff, .09f), CARD2 = rgb(0xffffff, .15f), LINE = rgb(0xffffff, .10f);
+unsigned ACCENT_HEX = 0x6b9bff;
 Col ACCENT = rgb(0x6b9bff);                                      // колір акценту оболонки (theme.ini), читається при кожному відкритті
 const Col DARK = rgb(C_ON_INK), TRACK = rgb(0xffffff, .22f), ON = rgb(C_ON);
 
@@ -151,8 +152,8 @@ const char* T(const char* uk) {
     { "Режим польоту", "Airplane mode" },
     { "Сховати", "Hide" },
     { "Контролери", "Controllers" }, { "Сон", "Sleep" }, { "Закрити гру", "Close game" },
-    { "Налаштування", "Settings" }, { "Живлення", "Power" }, { "Сповіщення", "Notifications" },
-    { "Сповіщень немає", "No notifications" }, { "Перезавантажити", "Restart" }, { "Вимкнути", "Power off" }, { "Очистити всі", "Clear all" }, { "Змінити хват і порядок", "Change grip and order" },
+    { "Налаштування", "Settings" }, { "Живлення", "Power" },
+    { "Перезавантажити", "Restart" }, { "Вимкнути", "Power off" }, { "Змінити хват і порядок", "Change grip and order" },
     { "Закрити гру?", "Close the game?" }, { "Ні", "No" }, { "Так", "Yes" }, { "Очистити все", "Clear all" }, { "ГБ", "GB" },
     { "Режим сну", "Sleep mode" }, { "Заряджено", "Charged" }, { "Заряджається", "Charging" }, { "Низький заряд", "Battery low" },
     { "Знімок збережено", "Screenshot saved" }, { "Знімок не вдався", "Screenshot failed" }, { "Відео збережено", "Video saved" }, { "Відео не вдалося", "Video failed" },
@@ -175,22 +176,16 @@ bool coreCommand(const char* name) {
     return true;
 }
 
-// Сповіщення пише onyxshell: sdmc:/config/onyxshell/notifs.txt, рядки «час<TAB>текст», найновіше першим
-struct Notif { std::string time, msg; };
-std::vector<Notif> loadNotifs() {
-    std::vector<Notif> out;
-    if (FILE* f = fopen("sdmc:/config/onyxshell/notifs.txt", "r")) {
+// Коротка плашка від onyxshell («гру видалено», «не вдалося запустити»…): один рядок у toast.txt; списку сповіщень немає
+std::string loadToast() {
+    std::string msg;
+    if (FILE* f = fopen("sdmc:/config/onyxshell/toast.txt", "r")) {
         char line[512];
-        while (fgets(line, sizeof line, f) && out.size() < 30) {
-            std::string l(line);
-            while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
-            const size_t t = l.find('\t');
-            if (t == std::string::npos) continue;
-            out.push_back({ l.substr(0, t), l.substr(t + 1) });
-        }
+        if (fgets(line, sizeof line, f)) msg = line;
         fclose(f);
     }
-    return out;
+    while (!msg.empty() && (msg.back() == '\n' || msg.back() == '\r')) msg.pop_back();
+    return msg;
 }
 
 Result enableInput(bool enable, u64 aruid) {                   // hid:sys 503: кому з процесів іти кнопкам
@@ -288,20 +283,6 @@ bool soundsOn() {                                                // як в об
     }
     return on;
 }
-// Системне сповіщення (знімок, заряд…) — і в список вкладки «Сповіщення», найновіше першим (той самий файл, що пише onyxshell)
-void addNotif(const std::string& msg, const std::string& time) {
-    std::vector<std::string> lines;
-    if (FILE* f = fopen("sdmc:/config/onyxshell/notifs.txt", "r")) {
-        char line[512];
-        while (fgets(line, sizeof line, f) && lines.size() < 29) lines.push_back(line);
-        fclose(f);
-    }
-    if (FILE* f = fopen("sdmc:/config/onyxshell/notifs.txt", "w")) {
-        fprintf(f, "%s\t%s\n", time.c_str(), msg.c_str());
-        for (auto& l : lines) fputs(l.c_str(), f);
-        fclose(f);
-    }
-}
 bool btOn() { bool e = true; setsysGetBluetoothEnableFlag(&e); return e; }
 void setBt(bool on) { setsysSetBluetoothEnableFlag(on); }
 
@@ -333,18 +314,16 @@ std::string clockNow() {
 // ---------- стан панелі ----------
 // Панель керування (як Quick Access у Steam Deck): справа на всю висоту, зліва смуга вкладок («Швидкі», «Сповіщення»),
 // внизу смуги — Налаштування й Живлення. Одна й та сама панель і в меню, і в грі; лаунчер лише відкриває її.
-enum Row { RTiles1, RTiles2, RVol, RBright, RClear };
+enum Row { RTiles1, RTiles2, RVol, RBright, RSys };              // RSys — «Налаштування» і «Живлення» внизу
 enum Tile { TWifi, TBt, TPlane, TPads, TILES };
-constexpr int TABS = 2;                                           // 0 — швидкі, 1 — сповіщення
 
 // Розмітка шару 520×720 (у пікселях екрана 1280×720)
 constexpr float LX = 1280 - gfx::W;                               // де стоїть панель на екрані
-constexpr float RAIL = 84, MX0 = RAIL + 22, MX1 = gfx::W - 22, MW = MX1 - MX0;
+constexpr float MX0 = 22, MX1 = gfx::W - 22, MW = MX1 - MX0;
 
-struct Hit { float x, y, w, h; int kind, row, col; };          // kind: 0 пункт, 1 вкладка, 2 пункт живлення, 3 смуга (налаштування/живлення)
+struct Hit { float x, y, w, h; int kind, row, col; };          // kind: 0 пункт, 2 пункт живлення
 struct Ui {
-    int tab = 0, row = 0, col = 0;
-    bool rail = false; int railI = 0;                             // фокус на смузі: 0..1 вкладки, 2 налаштування, 3 живлення
+    int row = 0, col = 0;
     std::vector<int> rows;
     float bright = .5f, vol = .5f, temp = 0;
     bool wifi = true, bt = true, plane = false, autoB = false, charging = false, docked = false;
@@ -352,9 +331,8 @@ struct Ui {
     s64 sdFree = 0, sdTotal = 0;
     std::string clock;
     float tileFill[TILES] = {}, brightShown = .5f, volShown = .5f, autoFill = 0, knobB = 0, knobV = 0;
-    Spring slide, tabSel, ring[5], pop[TILES];
-    Spring press[16];                                             // «підстрибування» при натисканні: 4–7 смуга, 8 очистити, 9–11 живлення
-    std::vector<Notif> notifs;
+    Spring slide, ring[5], pop[TILES];
+    Spring press[16];                                             // «підстрибування» при натисканні: 6–7 налаштування / живлення, 9–11 пункти живлення
     bool power = false; int prow = 0;
     bool ringInit = false;
     std::vector<Hit> hits;
@@ -364,14 +342,10 @@ float pressK(int k) { return 1.f + ui.press[k].x * .03f; }      // масшта�
 void pressFx(int k) { ui.press[k].v = -2.5f; }
 
 void buildRows() {
-    ui.rows.clear();
-    if (ui.tab == 0) {
-        ui.rows.push_back(RTiles1); ui.rows.push_back(RTiles2); ui.rows.push_back(RVol); ui.rows.push_back(RBright);
-    } else if (!ui.notifs.empty()) ui.rows.push_back(RClear);
-    if (ui.rows.empty()) ui.rail = true;                          // нема пунктів — фокус на смузі
+    ui.rows = { RTiles1, RTiles2, RVol, RBright, RSys };
     ui.row = std::clamp(ui.row, 0, std::max(0, int(ui.rows.size()) - 1));
 }
-int colsOf(int row) { return row == RClear || row == RVol ? 1 : 2; }
+int colsOf(int row) { return row == RVol ? 1 : 2; }
 
 void refresh() {
     ui.bright = brightness(); ui.vol = volume(); ui.autoB = autoBrightness();
@@ -419,22 +393,18 @@ void iconSun(float cx, float cy, Col c, float k = 1) {
     roundStroke(cx - 4.5f * k, cy - 4.5f * k, 9 * k, 9 * k, 4.5f * k, 1.9f * k, c);
     for (int i = 0; i < 8; i++) { const float a = i * float(M_PI) / 4; line(cx + std::cos(a) * 7.5f * k, cy + std::sin(a) * 7.5f * k, cx + std::cos(a) * 10 * k, cy + std::sin(a) * 10 * k, 1.9f * k, c); }
 }
-void iconGrid(float cx, float cy, Col c, float k = 1) {
-    for (int i = 0; i < 4; i++) roundStroke(cx + ((i & 1) ? 1.5f : -8.5f) * k, cy + ((i & 2) ? 1.5f : -8.5f) * k, 7 * k, 7 * k, 2 * k, 1.9f * k, c);
-}
 void iconBell(float cx, float cy, Col c, float k = 1) {
     arc(cx, cy - 1 * k, 6 * k, float(M_PI), 2 * float(M_PI), 1.9f * k, c);
     line(cx - 6 * k, cy - 1 * k, cx - 6 * k, cy + 5 * k, 1.9f * k, c); line(cx + 6 * k, cy - 1 * k, cx + 6 * k, cy + 5 * k, 1.9f * k, c);
     line(cx - 8.5f * k, cy + 6 * k, cx + 8.5f * k, cy + 6 * k, 1.9f * k, c);
     arc(cx, cy + 8 * k, 2.2f * k, 0, float(M_PI), 1.9f * k, c);
 }
-void iconGear(float cx, float cy, Col c, float k = 1) {            // легка шестерня: кільце, вісім коротких зубців, порожнина й втулка
+void iconGear(float cx, float cy, Col c, float k = 1) {            // як значок налаштувань у доці: порожнє кільце й вісім коротких променів
+    roundStroke(cx - 7.9f * k, cy - 7.9f * k, 15.8f * k, 15.8f * k, 7.9f * k, 2 * k, c);
     for (int i = 0; i < 8; i++) {
-        const float a = i * float(M_PI) / 4;
-        line(cx + std::cos(a) * 7.6f * k, cy + std::sin(a) * 7.6f * k, cx + std::cos(a) * 9.6f * k, cy + std::sin(a) * 9.6f * k, 2.9f * k, c);
+        const float a = i * float(M_PI) / 4 - float(M_PI) / 2;
+        line(cx + std::cos(a) * 7.4f * k, cy + std::sin(a) * 7.4f * k, cx + std::cos(a) * 10.2f * k, cy + std::sin(a) * 10.2f * k, 2 * k, c);
     }
-    roundStroke(cx - 8 * k, cy - 8 * k, 16 * k, 16 * k, 8 * k, 2 * k, c);
-    roundStroke(cx - 2.7f * k, cy - 2.7f * k, 5.4f * k, 5.4f * k, 2.7f * k, 1.8f * k, c);
 }
 void iconPower(float cx, float cy, Col c, float k = 1) {
     arc(cx, cy + 1 * k, 8.5f * k, -float(M_PI) / 2 + .75f, 3 * float(M_PI) / 2 - .75f, 2.1f * k, c);
@@ -466,11 +436,6 @@ void iconOsd(int kind, float cx, float cy, Col c) {               // плашк�
     rect(cx + 10, cy - 2.5f, 2.5f, 5, c);
     if (kind == 2) { tri(cx + 1, cy - 5, cx - 4, cy + 1, cx, cy + 1, c); tri(cx - 1, cy + 5, cx + 4, cy - 1, cx, cy - 1, c); }
     else rect(cx - 9, cy - 3, 4, 6, c);
-}
-void glyphKey(const char* k, float cx, float cy) {                 // тиха позначка кнопки (L / R) на смузі
-    const float w = std::max(34.f, textWidth(k, 13, Semi) + 16);
-    round(cx - w / 2, cy - 13, w, 26, 13, CARD2);
-    text(k, 13, Semi, cx, cy, INK2, Center);
 }
 
 // Верх панелі: Wi-Fi, батарея, відсоток, годинник — ті самі розміри й кольори, що у верхній панелі оболонки.
@@ -524,7 +489,12 @@ void focusRing(float rt[5], bool has, float dt) {
     if (!has) return;
     if (!ui.ringInit) { for (int k = 0; k < 5; k++) ui.ring[k] = { rt[k], 0 }; ui.ringInit = true; }
     for (int k = 0; k < 5; k++) ui.ring[k].step(rt[k], dt, 5.5f, .62f);   // рамка їде на пружині, як у меню
-    roundStroke(ui.ring[0].x, ui.ring[1].x, ui.ring[2].x, ui.ring[3].x, std::max(4.f, ui.ring[4].x), FOCUS_W, ACCENT);
+    // перелив, як у рамки в оболонці (з акценту); кут сталий — панель над грою не перемальовується без потреби
+    const float w = ui.ring[2].x, h = ui.ring[3].x;
+    roundStrokeShimmer(ui.ring[0].x, ui.ring[1].x, w, h, std::max(4.f, ui.ring[4].x), FOCUS_W,
+                       rgb(style::hueShift(ACCENT_HEX, style::SHIMMER_A0)), rgb(style::hueShift(ACCENT_HEX, style::SHIMMER_A1)),
+                       rgb(style::hueShift(ACCENT_HEX, style::SHIMMER_H0, style::SHIMMER_HV)), rgb(style::hueShift(ACCENT_HEX, style::SHIMMER_H1, style::SHIMMER_HV)),
+                       style::SHIMMER_HA, w * .5f, h * .35f);
 }
 
 // ---------- вікно живлення (утримання кнопки живлення або значок на смузі) ----------
@@ -558,47 +528,19 @@ void draw(float dt) {
     ui.hits.clear();
     buildRows();
     const float ox = (1 - ui.slide.x) * (gfx::W + 40);               // висувається справа
-    auto focused = [&](int row) { return !ui.rail && ui.row < int(ui.rows.size()) && ui.rows[ui.row] == row; };
+    auto focused = [&](int row) { return ui.row < int(ui.rows.size()) && ui.rows[ui.row] == row; };
     float rt[5] = {}; bool hasRing = false;
     auto target = [&](float x, float y, float w, float h, float r) { rt[0] = x - 6; rt[1] = y - 6; rt[2] = w + 12; rt[3] = h + 12; rt[4] = r + 6; hasRing = true; };
 
     rect(ox, 0, gfx::W, gfx::H, PANEL);
     rect(ox, 0, 1, gfx::H, LINE);
-    rect(ox, 0, RAIL, gfx::H, rgb(0x000000, .22f));                // смуга вкладок — трохи темніше скло
-    rect(ox + RAIL, 0, 1, gfx::H, LINE);
 
-    // смуга вкладок
-    {
-        const float cx = ox + RAIL / 2;
-        glyphKey("L", cx, 30);
-        ui.tabSel.step(float(ui.tab), dt, 6.f, .72f);
-        for (auto& sp : ui.press) sp.step(0, dt, 6.f, .45f);
-        const float ty0 = 54, th = 60, tg = 8;
-        round(cx - 30, ty0 + ui.tabSel.x * (th + tg), 60, th, R_S, CARD2);   // підсвітка вибраної вкладки їде на пружині
-        for (int t = 0; t < TABS; t++) {
-            const float y = ty0 + t * (th + tg), cy = y + th / 2;
-            const Col c = t == ui.tab ? INK : INK3;
-            const float pk = pressK(4 + t);
-            if (t == 0) iconGrid(cx, cy, c, 1.25f * pk);
-            else { iconBell(cx, cy, c, 1.25f * pk); if (!ui.notifs.empty()) circle(cx + 12, cy - 12, 4, ACCENT); }
-            if (ui.rail && ui.railI == t) target(cx - 30, y, 60, th, R_S);
-            ui.hits.push_back({ cx - 30, y, 60, th, 1, t, 0 });
-        }
-        glyphKey("R", cx, ty0 + TABS * (th + tg) + 14);
-        for (int b = 0; b < 2; b++) {                               // унизу смуги: налаштування, живлення
-            const float y = gfx::H - 160 + b * 74, cy = y + 30;
-            const float pk = pressK(6 + b);
-            if (b == 0) iconGear(cx, cy, INK2, 1.2f * pk); else iconPower(cx, cy, INK2, 1.25f * pk);
-            if (ui.rail && ui.railI == 2 + b) target(cx - 30, y, 60, 60, R_S);
-            ui.hits.push_back({ cx - 30, y, 60, 60, 3, 2 + b, 0 });
-        }
-    }
-
+    for (auto& sp : ui.press) sp.step(0, dt, 6.f, .45f);
     drawStatus(ox + MX1, 38);
     float y = 72;
     const float X = ox + MX0;
 
-    if (ui.tab == 0) {
+    {
         // плитки 2×2
         {
             const float G = 10, tw = (MW - G) / 2, th = 96;
@@ -648,6 +590,20 @@ void draw(float dt) {
             }
             y += h + 12;
         }
+        // «Налаштування» оболонки й вікно живлення (раніше — на боковій смузі)
+        {
+            const float G = 10, bw = (MW - G) / 2, bh = 64;
+            const char* lb[2] = { "Налаштування", "Живлення" };
+            for (int c = 0; c < 2; c++) {
+                const float pk = pressK(6 + c), x = X + c * (bw + G), cy = y + bh / 2;
+                round(x + bw * (1 - pk) / 2, y + bh * (1 - pk) / 2, bw * pk, bh * pk, R_S, CARD);
+                if (c == 0) iconGear(x + 30, cy, INK2, 1.05f); else iconPower(x + 30, cy, INK2, 1.05f);
+                text(T(lb[c]), 16, Medium, x + 56, cy, INK, Left, bw - 66);
+                if (focused(RSys) && ui.col == c) target(x, y, bw, bh, R_S);
+                ui.hits.push_back({ x, y, bw, bh, 0, RSys, c });
+            }
+            y += bh + 12;
+        }
         // рядок унизу: температура й місце на SD (без фокуса)
         char t[24]; snprintf(t, sizeof t, "%.0f °C", ui.temp);
         char g[24]; snprintf(g, sizeof g, "%.0f %s", ui.sdFree / 1e9, T("ГБ"));
@@ -656,27 +612,6 @@ void draw(float dt) {
         text(t, 15, Medium, X + 6 + textWidth(T("Температура"), 15, Medium) + 8, sy, INK2);
         text(g, 15, Medium, X + MW - 6, sy, INK2, Right);
         text(T("Вільно на SD"), 15, Medium, X + MW - 6 - textWidth(g, 15, Medium) - 8, sy, INK3, Right);
-    } else {
-        // сповіщення
-        if (ui.notifs.empty()) text(T("Сповіщень немає"), 17, Medium, X + 6, y + 24, INK3);
-        const float limit = gfx::H - 90;
-        for (int i = 0; i < int(ui.notifs.size()) && y + 60 < limit; i++) {
-            const Notif& n = ui.notifs[i];
-            round(X, y, MW, 60, R_S, CARD);
-            circle(X + 22, y + 30, 5, INK3);
-            const float tw2 = textWidth(n.time, 14, Medium);
-            text(n.msg, 17, Medium, X + 40, y + 30, INK, Left, MW - 40 - tw2 - 34);
-            text(n.time, 14, Medium, X + MW - 16, y + 30, INK3, Right);
-            y += 68;
-        }
-        if (!ui.notifs.empty()) {
-            const char* cl = T("Очистити все");
-            const float bw = textWidth(cl, 17, Medium) + 52, bh = 56, pk = pressK(8);
-            round(X + bw * (1 - pk) / 2, y + 4 + bh * (1 - pk) / 2, bw * pk, bh * pk, bh * pk / 2, CARD2);
-            text(cl, 17, Medium, X + bw / 2, y + 4 + bh / 2, INK, Center);
-            if (focused(RClear)) target(X, y + 4, bw, bh, bh / 2);
-            ui.hits.push_back({ X, y, bw, bh + 8, 0, RClear, 0 });
-        }
     }
     focusRing(rt, hasRing, dt);
     end();
@@ -877,7 +812,6 @@ bool animating() {
     for (auto& s : ui.ring) if (std::fabs(s.v) > .01f) return true;
     for (auto& p : ui.pop) if (p.moving(0)) return true;
     for (auto& sp : ui.press) if (sp.moving(0)) return true;
-    if (std::fabs(ui.tabSel.v) > .01f || std::fabs(ui.tabSel.x - ui.tab) > .002f) return true;
     for (int i = 0; i < TILES; i++) if (std::fabs(ui.tileFill[i] - (tileOn(i) ? 1.f : 0.f)) > .01f) return true;
     if (std::fabs(ui.autoFill - (ui.autoB ? 1.f : 0.f)) > .01f) return true;
     if (std::fabs(ui.brightShown - ui.bright) > .002f || std::fabs(ui.volShown - ui.vol) > .002f) return true;
@@ -885,14 +819,6 @@ bool animating() {
 }
 
 enum Act { ActNone, ActHide };
-
-Act railAction(int i) {
-    pressFx(4 + i);
-    osnd::play(i < TABS ? snd::NaviFocus : snd::Decide);
-    if (i < TABS) { ui.tab = i; ui.row = 0; ui.col = 0; buildRows(); if (!ui.rows.empty()) ui.rail = false; return ActNone; }
-    if (i == 2) { coreCommand("onyx:set"); return ActHide; }          // налаштування оболонки
-    ui.power = true; ui.prow = 0; ui.ringInit = false; return ActNone; // вікно живлення — тут же
-}
 
 Act activate(int row, int col) {
     switch (row) {
@@ -902,21 +828,13 @@ Act activate(int row, int col) {
         else { ui.pop[TPads].v = -2.5f; osnd::play(snd::Decide); coreCommand("onyx:pad"); return ActHide; }
         break;
     case RBright: if (col == 1) { ui.autoB = !ui.autoB; setAutoBrightness(ui.autoB); osnd::play(ui.autoB ? snd::ToggleOn : snd::ToggleOff); } break;
-    case RClear:
-        pressFx(8); osnd::play(snd::Decide);
-        ui.notifs.clear();
-        if (FILE* f = fopen("sdmc:/config/onyxshell/notifs.txt", "w")) fclose(f);
-        buildRows();
+    case RSys:
+        pressFx(6 + col); osnd::play(snd::Decide);
+        if (col == 0) { coreCommand("onyx:set"); return ActHide; }   // налаштування оболонки
+        ui.power = true; ui.prow = 0; ui.ringInit = false;            // вікно живлення — тут же
         break;
     }
     return ActNone;
-}
-
-void setTab(int t) {
-    osnd::play(snd::NaviFocus);
-    ui.tab = (t + TABS) % TABS; ui.row = 0; ui.col = 0; ui.rail = false;
-    buildRows();
-    if (ui.rail) ui.railI = ui.tab;
 }
 
 Act powerAction(int i) {
@@ -934,16 +852,7 @@ Act handleButtons(u64 down) {
         return ActNone;
     }
     buildRows();
-    if (down & (HidNpadButton_L | HidNpadButton_ZL)) { setTab(ui.tab - 1); return ActNone; }
-    if (down & (HidNpadButton_R | HidNpadButton_ZR)) { setTab(ui.tab + 1); return ActNone; }
     if (down & HidNpadButton_B) { osnd::play(snd::Back); return ActHide; }
-    if (ui.rail) {
-        if (down & HidNpadButton_AnyUp) ui.railI = std::max(0, ui.railI - 1);
-        if (down & HidNpadButton_AnyDown) ui.railI = std::min(3, ui.railI + 1);
-        if ((down & HidNpadButton_AnyRight) && !ui.rows.empty()) ui.rail = false;
-        if (down & HidNpadButton_A) { haptics::press(); return railAction(ui.railI); }
-        return ActNone;
-    }
     const int n = int(ui.rows.size());
     if ((down & HidNpadButton_AnyUp) && ui.row == 0) osnd::play(snd::Limit);
     if ((down & HidNpadButton_AnyDown) && ui.row == n - 1) osnd::play(snd::Limit);
@@ -952,7 +861,7 @@ Act handleButtons(u64 down) {
     const int row = ui.rows[ui.row], cols = colsOf(row);
     ui.col = std::min(ui.col, cols - 1);
     const int d = (down & HidNpadButton_AnyLeft) ? -1 : (down & HidNpadButton_AnyRight) ? 1 : 0;
-    // повзунок у фокусі: ← → міняють значення; з краю ← іде на смугу, → на яскравості — до кнопки «A»
+    // повзунок у фокусі: ← → міняють значення; з краю → на яскравості — до кнопки «A»
     if (d && (row == RVol || row == RBright) && ui.col == 0) {
         float& v = row == RBright ? ui.bright : ui.vol;
         const bool atEdge = (d < 0 && v <= 0.f) || (d > 0 && v >= 1.f);
@@ -963,7 +872,6 @@ Act handleButtons(u64 down) {
             return ActNone;
         }
     }
-    if (d < 0 && ui.col == 0) { ui.rail = true; ui.railI = ui.tab; return ActNone; }   // ліворуч від першого — на смугу
     if (d) ui.col = std::clamp(ui.col + d, 0, cols - 1);
     if (down & HidNpadButton_A) { haptics::press(); return activate(row, ui.col); }
     return ActNone;
@@ -984,8 +892,7 @@ int main(int argc, char** argv) {
     const bool okPort = R_SUCCEEDED(smRegisterService(&port, smEncodeName("onyx:ov"), false, 4));
     const bool okPortPw = R_SUCCEEDED(smRegisterService(&portPw, smEncodeName("onyx:pw"), false, 4));
     // «onyx:nt» — onyxshell додав сповіщення: плашка
-    Handle portNt = INVALID_HANDLE, portOn = INVALID_HANDLE;
-    const bool okPortOn = R_SUCCEEDED(smRegisterService(&portOn, smEncodeName("onyx:on"), false, 4));   // панель на вкладці «Сповіщення»
+    Handle portNt = INVALID_HANDLE;
     const bool okPortNt = R_SUCCEEDED(smRegisterService(&portNt, smEncodeName("onyx:nt"), false, 4));
 
     padConfigureInput(8, HidNpadStyleSet_NpadStandard | HidNpadStyleTag_NpadSystemExt);
@@ -1005,7 +912,7 @@ int main(int argc, char** argv) {
 
     auto prepare = [&] {                                          // мова, колір і вібрація — як в оболонці зараз
         loadLang();
-        ACCENT = rgb(theme::readAccent(0x6b9bff));
+        ACCENT_HEX = theme::readAccent(0x6b9bff); ACCENT = rgb(ACCENT_HEX);
         buzz = hapticsOn();
         osnd::g_enabled = soundsOn();
         if (!osnd::g_ok) osnd::init();                            // файл звуків з'являється після першого старту onyxshell
@@ -1019,9 +926,9 @@ int main(int argc, char** argv) {
         if (lui.on) { lui.on = false; launchHide(); }
         osnd::play(snd::DialogOpen);
         gfx::setLayerX(LX);
-        visible = true; ui.slide = { 0, 0 }; ui.ringInit = false; ui.tab = 0; ui.row = 0; ui.col = 0; ui.rail = false;
+        visible = true; ui.slide = { 0, 0 }; ui.ringInit = false; ui.row = 0; ui.col = 0;
         ui.power = power; ui.prow = 0;
-        ui.notifs = loadNotifs(); refresh();
+        refresh();
         for (int i = 0; i < TILES; i++) ui.tileFill[i] = tileOn(i) ? 1.f : 0.f;
         ui.autoFill = ui.autoB ? 1.f : 0.f; ui.brightShown = ui.bright; ui.volShown = ui.vol;
         refreshTick = shownAt = armGetSystemTick(); lastSig.clear();
@@ -1108,19 +1015,18 @@ int main(int argc, char** argv) {
                     char b[64];
                     if (pct >= 100) snprintf(b, sizeof b, "%s", T("Заряджено"));
                     else snprintf(b, sizeof b, "%s · %u%%", T("Заряджається"), pct);
-                    osd(1, 2, b); addNotif(b, clockNow());
+                    osd(1, 2, b); 
                     break;
                 }
-                case 3002: osd(1, 1, T("Низький заряд")); addNotif(T("Низький заряд"), clockNow()); break;
+                case 3002: osd(1, 1, T("Низький заряд")); break;
                 // знімок (прошивка 23, за журналом): 8004 — збережено, і одразу за ним 8001 — службове, не показуємо; 8003 — не вдався
-                case 8004: osd(1, 0, T("Знімок збережено")); addNotif(T("Знімок збережено"), clockNow()); break;
-                case 8003: osd(1, 0, T("Знімок не вдався")); addNotif(T("Знімок не вдався"), clockNow()); break;
-                case 8100: osd(1, 3, T("Відео збережено")); addNotif(T("Відео збережено"), clockNow()); break;
-                case 8102: osd(1, 3, T("Відео не вдалося")); addNotif(T("Відео не вдалося"), clockNow()); break;
+                case 8004: osd(1, 0, T("Знімок збережено")); break;
+                case 8003: osd(1, 0, T("Знімок не вдався")); break;
+                case 8100: osd(1, 3, T("Відео збережено")); break;
+                case 8102: osd(1, 3, T("Відео не вдалося")); break;
                 default: break;
                 }
                 olog("ovln tag %u size %u data %02X %02X %02X %02X", m.tag, m.size, m.data[0], m.data[1], m.data[2], m.data[3]);
-                if (visible && m.tag != 1000 && m.tag != 1004) { ui.notifs = loadNotifs(); dirty = true; }   // панель відкрита: новий рядок — одразу у вкладці
             }
         if (okPort && R_SUCCEEDED(svcWaitSynchronizationSingle(port, 0))) {
             Handle sess; if (R_SUCCEEDED(svcAcceptSession(&sess, port))) svcCloseHandle(sess);
@@ -1130,16 +1036,11 @@ int main(int argc, char** argv) {
             Handle sess; if (R_SUCCEEDED(svcAcceptSession(&sess, portPw))) svcCloseHandle(sess);
             show(true);
         }
-        if (okPortOn && R_SUCCEEDED(svcWaitSynchronizationSingle(portOn, 0))) {      // годинник у лаунчері: одразу сповіщення
-            Handle sess; if (R_SUCCEEDED(svcAcceptSession(&sess, portOn))) svcCloseHandle(sess);
-            show(false);
-            if (visible) { ui.tab = 1; ui.row = 0; ui.col = 0; ui.tabSel = { 1.f, 0.f }; buildRows(); dirty = true; }
-        }
         if (okPortNt && R_SUCCEEDED(svcWaitSynchronizationSingle(portNt, 0))) {      // нове сповіщення від onyxshell
             Handle sess; if (R_SUCCEEDED(svcAcceptSession(&sess, portNt))) svcCloseHandle(sess);
             loadLang();
-            const auto ns = loadNotifs();
-            if (!ns.empty()) { if (visible) { ui.notifs = ns; dirty = true; } else osd(1, 4, ns[0].msg); }
+            const std::string msg = loadToast();
+            if (!msg.empty()) osd(1, 4, msg);
         }
         padUpdate(&pad);
         const u64 down = padGetButtonsDown(&pad);
@@ -1226,12 +1127,10 @@ int main(int argc, char** argv) {
                     if (lx < h.x || ty < h.y || lx > h.x + h.w || ty > h.y + h.h) continue;
                     haptics::press();
                     if (h.kind == 2) { ui.prow = h.row; act = powerAction(h.row); }
-                    else if (h.kind == 1) setTab(h.row);
-                    else if (h.kind == 3) { ui.rail = true; ui.railI = h.row; act = railAction(h.row); }
                     else {
                         buildRows();
                         for (int r = 0; r < int(ui.rows.size()); r++) if (ui.rows[r] == h.row) ui.row = r;
-                        ui.rail = false; ui.col = h.col;
+                        ui.col = h.col;
                         act = activate(h.row, h.col);
                     }
                     break;
@@ -1243,11 +1142,11 @@ int main(int argc, char** argv) {
         lastBright = ui.bright; brightOwnAt = now;
 
         // вібрація на кожен рух вибору — як у меню
-        char sig[64]; snprintf(sig, sizeof sig, "%d:%d:%d:%d:%d:%d:%d", int(ui.power), ui.prow, ui.tab, int(ui.rail), ui.railI, ui.row, ui.col);
+        char sig[64]; snprintf(sig, sizeof sig, "%d:%d:%d:%d", int(ui.power), ui.prow, ui.row, ui.col);
         if (lastSig != sig) {
-            static int lastTab = -1, lastPow = -1;
-            if (!lastSig.empty()) { if (buzz) haptics::tick(); if (ui.tab == lastTab && int(ui.power) == lastPow) osnd::play(snd::Focus); }   // вкладка — свій звук у setTab
-            lastSig = sig; lastTab = ui.tab; lastPow = int(ui.power);
+            static int lastPow = -1;
+            if (!lastSig.empty()) { if (buzz) haptics::tick(); if (int(ui.power) == lastPow) osnd::play(snd::Focus); }
+            lastSig = sig; lastPow = int(ui.power);
         }
 
         if (armTicksToNs(now - refreshTick) > 1'000'000'000ULL) { refreshTick = now; refresh(); dirty = true; }

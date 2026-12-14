@@ -83,26 +83,23 @@ float App::drawStatus(float right, float cy, bool interactive, bool withClock) {
     x -= 14;
     const int cw = textWidth(clockStr, 20, Semi);
     textMid(clockStr, 20, Semi, x, cy, INK, Right);
-    if (interactive) {
-        if (unread) fillCircle(x - cw - 10, cy, 4, accent());                     // є непрочитані сповіщення
-        hits.push_back({ { x - cw - 10, 24, cw + 20.f, 56 }, HTopIcon, 0, 0 });   // годинник -> сповіщення
-    }
     return x - cw;
 }
 
 void App::drawTop() {
-    // профіль
-    const float AV = 44;
-    float ax = EDGE, ay = DOCK_Y - AV / 2;
+    // профіль: лише аватар в обводці кольору підкладки (як капсула доку), без імені — як на Switch 2; фокус — переливна рамка
+    const float AV = 44, RING = 5;
+    const float acx = EDGE + AV / 2, acy = DOCK_Y;
     const std::string uname = curUser >= 0 ? users[curUser].name : T("Гравець");
-    int nameW = textWidth(uname, 17, Medium);
-    if (zone == ZTop) strokeRound(ax - 6, ay - 6, AV + 12 + nameW + 22, AV + 12, (AV + 12) / 2, FOCUS_W, accent());
-    { float ps = pressScale("top"); if (ps < 1) { ax += AV / 2 * (1 - ps); ay += AV / 2 * (1 - ps); } }
-    const float as = AV * pressScale("top");
-    if (curUser >= 0 && avatars[curUser]) image(avatars[curUser], ax, ay, as, as, as / 2);
-    else { fillCircle(ax + AV / 2, ay + AV / 2, AV / 2, RAISE2); strokeCircle(ax + AV / 2, ay + AV / 2, AV / 2, 1, LINE2); textCentered(firstLetter(uname), 17, Semi, ax + AV / 2, ay + AV / 2, INK); }
-    textMid(uname, 17, Medium, EDGE + AV + 12, DOCK_Y, INK);
-    hits.push_back({ { EDGE - 6, DOCK_Y - AV / 2 - 6, AV + 12 + nameW + 22, AV + 12 }, HAvatar, 0, 0 });
+    const float ps = pressScale("top"), ar = AV / 2 * ps;
+    fillCircle(acx, acy, ar + RING, rgb(0x000000, 110));                    // обводка — той самий прозорий чорний, що й капсула доку
+    if (curUser >= 0 && avatars[curUser]) image(avatars[curUser], acx - ar, acy - ar, 2 * ar, 2 * ar, ar);
+    else { fillCircle(acx, acy, ar, RAISE2); textCentered(firstLetter(uname), 17, Semi, acx, acy, INK); }
+    if (zone == ZTop) {
+        const float fr = ar + RING + 4 + FOCUS_W;
+        shimmerStroke(1.f, acx - fr, acy - fr, 2 * fr, 2 * fr, [&] { nvgCircle(vg, acx, acy, fr - FOCUS_W / 2); });
+    }
+    hits.push_back({ { acx - AV / 2 - 8, acy - AV / 2 - 8, AV + 16, AV + 16 }, HAvatar, 0, 0 });
 
 
 
@@ -215,7 +212,7 @@ void App::drawRow(float dt) {
         nameA = approach(nameA, 1.f, dt, 12);
         const float maxW = 1280 - 2 * EDGE, tw = std::min(maxW, float(textWidth(name, 22, Medium)));
         const float cx = std::clamp(r.x + r.w / 2, EDGE + tw / 2, 1280 - EDGE - tw / 2);   // довга назва не виходить за краї
-        text(name, 22, Medium, cx - tw / 2, BOTTOM - BIGS - 30 + (1 - nameA) * 4, withA(INK, nameA), Left, int(maxW));
+        text(name, 22, Medium, cx - tw / 2, BOTTOM - BIGS - 42 + (1 - nameA) * 4, withA(INK, nameA), Left, int(maxW));
     }
     capA = 1;
 }
@@ -264,9 +261,9 @@ void App::drawDock(float dt) {
         hits.push_back({ { cx - 32, cy - 32, 64, 64 }, HDock, i, 0 });
     }
     if (dockRingA > .01f) {
-        const float breathe = .5f + .5f * std::sin(time * 3.6f);                 // рівне «дихання»
         const float r = (DOCK_R * dockSp[di].x * pressScale("dock" + std::to_string(di)) + 5) * dockPop.x;
-        strokeCircle(cxOf(di), DOCK_Y, r, FOCUS_W, withA(accent(), dockRingA * (.75f + .25f * breathe)));
+        const float ccx = cxOf(di);
+        shimmerStroke(dockRingA, ccx - r, DOCK_Y - r, 2 * r, 2 * r, [&] { nvgCircle(vg, ccx, DOCK_Y, r - FOCUS_W / 2); });   // перелив, як у рамки плиток
     }
     dockLabelA = approach(dockLabelA, inDock ? 1.f : 0.f, dt, 14);
     if (dockLabelA > .01f)

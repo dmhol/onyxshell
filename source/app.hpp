@@ -29,8 +29,11 @@ namespace ui {
 inline const Color INK = rgb(0xece8e1), INK2 = rgb(0xa8a39b), INK3 = rgb(0x77726b);
 inline const Color RAISE = rgb(0x000000), RAISE2 = rgb(0x46423e), DANGER = rgb(0xf09a8f);
 inline const Color LINE = withA(INK, .12f), LINE2 = withA(INK, .2f);
-inline const uint32_t ACCENTS[5] = { 0x6b9bff, 0x4fc7b0, 0xf0a95e, 0xf2827a, 0xece8e1 };
-inline const char* ACCENT_NAMES[6] = { "Синій", "Бірюзовий", "Бурштин", "Корал", "Білий", "Від гри" };
+// Номер кольору зберігається в config.ini, тож нові кольори додаються в кінець; порядок у налаштуваннях — ACCENT_ORDER
+inline const uint32_t ACCENTS[8] = { 0x6b9bff, 0x4fc7b0, 0xf0a95e, 0xf2827a, 0xece8e1, 0xece8e1, 0xe8504f, 0xf07ac0 };
+inline const char* ACCENT_NAMES[8] = { "Синій", "Бірюзовий", "Бурштин", "Корал", "Білий", "Від гри", "Червоний", "Рожевий" };
+constexpr int ACCENT_N = 8;
+inline const int ACCENT_ORDER[ACCENT_N] = { 0, 1, 2, 3, 6, 7, 4, 5 };
 constexpr int ACCENT_GAME = 5;   // колір береться з обкладинки вибраної гри (як на Xbox)
 inline const uint32_t PLACEHOLDER[6] = { 0x7a3b34, 0x2f6f5b, 0xa55a36, 0x35658f, 0x8f6a2c, 0x94485a };
 
@@ -89,7 +92,6 @@ struct Modal {
     Color glow{}; bool hasGlow = false;                       // світіння кольору гри позаду вікна
     bool people = false;                                      // вибір профілю: аватари в ряд (opts — профілі, img — аватари)
 };
-struct Notif { std::string msg; Color c; bool hasColor; std::string time; };
 enum Zone { ZRow, ZDock, ZTop, ZModal, ZLock, ZSet, ZLib };
 enum HitKind { HTile, HDock, HAvatar, HOpt, HShade, HBlock, HSetSec, HSetItem, HTopIcon, HLib };
 
@@ -138,8 +140,6 @@ private:
     Zone zone = ZRow, beforeModal = ZRow;
     std::string query;
     Modal modal;
-    std::vector<Notif> notifs;
-    int unread = 0;
     std::vector<Hit> hits;
     std::vector<std::pair<Rect, u64>> hintHits;
 
@@ -148,6 +148,22 @@ private:
     Spring ringPop{ 1.f, 0.f }; int ringFor = -1;      // «підскок» рамки при зміні вибраної гри (ряд і бібліотека)
     void askCloseGame();
     float drawStatus(float right, float cy, bool interactive, bool withClock);
+    // Перелив рамки фокуса (плитки, значки доку): контур задає path, градієнти — з акценту (style::SHIMMER_*), повільно обертаються
+    void shimmerStroke(float alpha, float x, float y, float w, float h, const std::function<void()>& path) {
+        const float an = time * .9f, dx = std::cos(an) * w / 2, dy = std::sin(an) * h / 2;
+        auto nc = [](Color c, float a) { return nvgRGBA(c.r, c.g, c.b, Uint8(255 * std::clamp(a, 0.f, 1.f))); };
+        const Color ac = accent();
+        const float cx = x + w / 2, cy = y + h / 2;
+        auto pass = [&](NVGcolor c0, NVGcolor c1, float ddx, float ddy) {
+            nvgBeginPath(vg); path();
+            nvgStrokeWidth(vg, FOCUS_W);
+            nvgStrokePaint(vg, nvgLinearGradient(vg, cx - ddx, cy - ddy, cx + ddx, cy + ddy, c0, c1));
+            nvgStroke(vg);
+        };
+        pass(nc(hueShift(ac, style::SHIMMER_A0), alpha), nc(hueShift(ac, style::SHIMMER_A1), alpha), dx, dy);
+        pass(nc(hueShift(ac, style::SHIMMER_H0, style::SHIMMER_HV), alpha * style::SHIMMER_HA),
+             nc(hueShift(ac, style::SHIMMER_H1, style::SHIMMER_HV), alpha * style::SHIMMER_HA), -dy * w / h, dx * h / w);
+    }
     void gameRing(float x, float y, float w, float h, float rad, float alpha, int key, float dt) {
         if (key != ringFor) { ringFor = key; ringPop = { 1.07f, 0.f }; }   // нова гра — рамка з'являється трохи більшою
         ringPop.step(1.f, dt, 7.f, .42f);
@@ -156,19 +172,8 @@ private:
         const float ex = x + w / 2 - ew / 2, ey = y + h / 2 - eh / 2;
         // переливна рамка, як на Switch 2, з кольору акценту (налаштування): градієнт між двома зсувами відтінку, що повільно
         // обертається, і світліший відблиск під іншим кутом. Синій акцент дає фіолетовий → синій, як у Switch 2.
-        const float a = time * .9f, cx = ex + ew / 2, cy = ey + eh / 2, dx = std::cos(a) * ew / 2, dy = std::sin(a) * eh / 2;
         const float rr = rad + g + t;
-        auto ringStroke = [&](NVGcolor c0, NVGcolor c1, float ddx, float ddy) {
-            nvgBeginPath(vg);
-            nvgRoundedRect(vg, ex + t / 2, ey + t / 2, ew - t, eh - t, std::max(0.f, rr - t / 2));
-            nvgStrokeWidth(vg, t);
-            nvgStrokePaint(vg, nvgLinearGradient(vg, cx - ddx, cy - ddy, cx + ddx, cy + ddy, c0, c1));
-            nvgStroke(vg);
-        };
-        auto nc = [](Color c, float a) { return nvgRGBA(c.r, c.g, c.b, Uint8(255 * std::clamp(a, 0.f, 1.f))); };
-        const Color ac = accent();
-        ringStroke(nc(hueShift(ac, 35), alpha), nc(hueShift(ac, -10), alpha), dx, dy);                                   // основний перелив
-        ringStroke(nc(hueShift(ac, 85, 1.25f), alpha * .55f), nc(hueShift(ac, -40, 1.25f), alpha * .55f), -dy * ew / eh, dx * eh / ew);   // світліший відблиск
+        shimmerStroke(alpha, ex, ey, ew, eh, [&] { nvgRoundedRect(vg, ex + t / 2, ey + t / 2, ew - t, eh - t, std::max(0.f, rr - t / 2)); });
     }   // прямокутники плиток у ряду (для екрана запуску) і рамка фокуса
     float scroll = 0, ringX = 0, ringA = 0, capA = 0, modalA = 0;
     float nameA = 1; int nameGi = -1;          // назва гри над рядом: проявляється при зміні фокуса
@@ -235,7 +240,7 @@ private:
     Color accCur = rgb(0xece8e1);                     // поточний акцент (плавно перетікає до цільового)
     Color accent() const { return accCur; }
     void updateAccent(float dt) {
-        Color tgt = rgb(ACCENTS[std::clamp(cfg.accent, 0, 4)]);
+        Color tgt = rgb(ACCENTS[std::clamp(cfg.accent, 0, ACCENT_N - 1)]);
         if (cfg.accent == ACCENT_GAME) {
             tgt = rgb(0xece8e1);
             if (!view.empty() && gi >= 0 && gi < int(view.size())) { const Tile& t = tiles[view[gi]]; if (t.icon && t.icon.tone) tgt = rgb(t.icon.tone); }

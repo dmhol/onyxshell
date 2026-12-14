@@ -52,7 +52,10 @@ void App::buildSettings() {
         SetSection s{ T("Оболонка"), T("Свої фони — картинки (PNG, JPG) і анімовані WebP у sd:/config/onyxshell/backgrounds. Панель керування: кнопка −, утримання HOME або свайп від правого краю екрана."), {} };
         s.items.push_back(choice(T("Мова оболонки"), i18n::name(cfg.lang), [this](int d) {
             cfg.lang = (cfg.lang + d + i18n::Count) % i18n::Count; i18n::set(cfg.lang); markDirty(); }));
-        s.items.push_back(choice(T("Колір акценту"), T(ACCENT_NAMES[std::clamp(cfg.accent, 0, 5)]), [this](int d) { cfg.accent = (cfg.accent + d + 6) % 6; markDirty(); }));
+        s.items.push_back(choice(T("Колір акценту"), T(ACCENT_NAMES[std::clamp(cfg.accent, 0, ACCENT_N - 1)]), [this](int d) {
+            int pos = 0;
+            for (int k = 0; k < ACCENT_N; k++) if (ACCENT_ORDER[k] == cfg.accent) pos = k;
+            cfg.accent = ACCENT_ORDER[(pos + d + ACCENT_N) % ACCENT_N]; markDirty(); }));
         if (!bgs.empty())
             s.items.push_back(choice(T("Фон"), T(bgs[bgIndex].name.c_str()), [this](int d) { bgIndex = (bgIndex + d + int(bgs.size())) % int(bgs.size()); applyBg(); }));
         s.items.push_back(choice(T("Затемнення фону"), std::to_string(cfg.dim) + "%", [this](int d) { cfg.dim = std::clamp(cfg.dim + 10 * d, 0, 90); markDirty(); }));

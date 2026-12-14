@@ -37,14 +37,10 @@ void App::rebuildView(u64 keepId) {
 }
 
 void App::notify(const std::string& m, const Color* c) {
-    notifs.insert(notifs.begin(), { m, c ? *c : Color{}, c != nullptr, clockStr });
-    if (notifs.size() > 30) notifs.pop_back();
-    if (FILE* f = fopen("sdmc:/config/onyxshell/notifs.txt", "w")) {   // список і плашки — у onyxoverlay
-        for (auto& n : notifs) fprintf(f, "%s\t%s\n", n.time.c_str(), n.msg.c_str());
-        fclose(f);
-    }
-    unread++;
-    sys::showOverlayNotif();                         // плашку (і звук) показує onyxoverlay — сповіщення живуть лише там
+    (void)c;
+    // коротка плашка в onyxoverlay (як системні «знімок збережено»); списку сповіщень немає — його не було і в стоковому оверлеї
+    if (FILE* f = fopen("sdmc:/config/onyxshell/toast.txt", "w")) { fprintf(f, "%s\n", m.c_str()); fclose(f); }
+    sys::showOverlayNotif();
 }
 
 void App::updateStatus() {
@@ -444,8 +440,7 @@ void App::handleTap(float x, float y) {
             int k = h.idx;
             pressFx("topicon" + std::to_string(k));
             later([this, k] {
-                if (k == 0) { unread = 0; sys::showOverlayNotifs(); }   // годинник (і крапка непрочитаних) — вкладка «Сповіщення»
-                else if (k == 1) openQS();
+                if (k == 1) openQS();
                 else if (k == 2) openSettingsAt(1);           // розділ «Інтернет»
                 else sys::showControllers();
             });
