@@ -56,27 +56,24 @@ int main(int argc, char** argv) {
     if (!gfx::init()) { fprintf(stderr, "gfx init failed\n"); return 1; }
     printf("gfx: %s%s\n", gfx::g_why, gfx::g_fullLayer ? " (applet layer)" : "");
     ACCENT = rgb(0x6b9bff);
-    auto open = [] { ui = Ui{}; ui.slide = { 1, 0 }; ui.game = gameInfo(); refresh();
+    auto open = [] { ui = Ui{}; ui.slide = { 1, 0 }; refresh();
                      ui.notifs = { { "2 хв", "Знімок збережено" }, { "14 хв", "Контролер під'єднано" }, { "1 год", "Оновлення завантажено" } };
                      for (int i = 0; i < TILES; i++) ui.tileFill[i] = tileOn(i) ? 1.f : 0.f; ui.autoFill = ui.autoB; ui.brightShown = ui.bright; ui.volShown = ui.vol; };
 
     gfx::setLayerX(LX);                                                      // як show() в оверлеї
     open(); settle([](float dt) { draw(dt); }); dump("1_quick");
-    press(HidNpadButton_AnyRight); settle([](float dt) { draw(dt); }); dump("2_focus_close");
-    press(HidNpadButton_A); settle([](float dt) { draw(dt); }); dump("3_confirm");
-    press(HidNpadButton_B);
-    press(HidNpadButton_AnyDown); press(HidNpadButton_AnyDown); press(HidNpadButton_AnyDown); press(HidNpadButton_AnyDown);
+    press(HidNpadButton_AnyRight); settle([](float dt) { draw(dt); }); dump("2_focus_tile");
+    press(HidNpadButton_AnyLeft);
+    press(HidNpadButton_AnyDown); press(HidNpadButton_AnyDown); press(HidNpadButton_AnyDown);
     settle([](float dt) { draw(dt); }); dump("4_brightness_focus");
     press(HidNpadButton_R); settle([](float dt) { draw(dt); }); dump("5_notifications");
     press(HidNpadButton_AnyLeft); press(HidNpadButton_AnyDown); press(HidNpadButton_AnyDown); press(HidNpadButton_AnyDown);
     settle([](float dt) { draw(dt); }); dump("6_rail_power");
-    host::hasGame = false; open(); settle([](float dt) { draw(dt); }); dump("7_no_game");
     ui.power = true; ui.prow = 0; ui.ringInit = false; settle([](float dt) { drawPower(dt); }); dump("8_power");
     gfx::setLayerX((1280 - gfx::W) / 2.f);                                   // як osd() в оверлеї
     vui = {}; vui.on = true; vui.kind = 0; vui.level = 7; vui.max = 15; vui.slide = { 1, 0 }; vui.shown = 7 / 15.f;
     settle([](float dt) { drawOsd(dt); }); dump("9_volume");
     vui.kind = 1; vui.icon = 0; vui.text = "Знімок збережено"; settle([](float dt) { drawOsd(dt); }); dump("10_toast");
-    host::hasGame = true;
     gfx::setLayerX((1280 - gfx::W) / 2.f);                                   // як повідомлення 55 в оверлеї
     gfx::clearShown();
     lui = {}; lui.on = true; lui.t0 = armGetSystemTick(); lui.fade = { 0, 0 };

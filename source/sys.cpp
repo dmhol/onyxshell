@@ -179,6 +179,7 @@ Net net() {
     if (!okNifm) return n;
     bool en = true;
     if (R_SUCCEEDED(nifmIsWirelessCommunicationEnabled(&en))) n.wifiEnabled = en;
+    n.airplane = !n.wifiEnabled && !bluetoothEnabled();
     NifmInternetConnectionType type; u32 strength = 0; NifmInternetConnectionStatus st;
     if (R_SUCCEEDED(nifmGetInternetConnectionStatus(&type, &strength, &st))) {
         n.connected = st == NifmInternetConnectionStatus_Connected;

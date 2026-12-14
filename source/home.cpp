@@ -25,6 +25,71 @@ void App::keyGlyph(const std::string& k, float& x, float y, bool measureOnly, fl
     x += w;
 }
 
+// Рядок статусу: годинник, Wi-Fi (або літак), відсоток, батарея — праворуч від right. Повертає лівий край.
+// Ті самі розміри й кольори, що в оверлеї (overlay/source/main.cpp, drawStatus).
+float App::drawStatus(float right, float cy, bool interactive, bool withClock) {
+    using namespace style;
+    const bool low = pw.percent <= 15 && !pw.charger;
+    const Color dim = rgb(C_ICON_DIM), soft = withA(INK, .55f);
+    // батарея 34×20: обвідка, «носик», заливка за рівнем; зарядка — зелена заливка й блискавка
+    float x = right - 34;
+    const float by = cy - 10;
+    strokeRound(x + 1, by + 3, 28, 14, 4, 1.6f, low ? rgb(C_BAT_LOW) : soft);
+    fillRound(x + 30.2f, by + 7.5f, 2.2f, 5, 1, soft);
+    const Color fill = pw.charger ? rgb(C_BAT_CHARGE) : low ? rgb(C_BAT_LOW) : INK;
+    fillRound(x + 3.5f, by + 5.5f, std::max(2.f, 23.f * pw.percent / 100.f), 9, 2, fill);
+    if (pw.charger) {
+        nvgBeginPath(vg);
+        nvgMoveTo(vg, x + 17.5f, by + 2.2f); nvgLineTo(vg, x + 10.5f, by + 10.6f); nvgLineTo(vg, x + 15.2f, by + 10.6f);
+        nvgLineTo(vg, x + 13.2f, by + 17.8f); nvgLineTo(vg, x + 20.6f, by + 8.9f); nvgLineTo(vg, x + 15.8f, by + 8.9f); nvgClosePath(vg);
+        nvgFillColor(vg, nvgRGBA(INK.r, INK.g, INK.b, 255)); nvgFill(vg);
+        nvgStrokeColor(vg, nvgRGBA(0, 0, 0, 255)); nvgStrokeWidth(vg, 1.2f); nvgLineJoin(vg, NVG_ROUND); nvgStroke(vg);
+    }
+    const float batX = x;
+    // відсоток: число й дрібніший «%»
+    const Color pc = low ? rgb(C_BAT_LOW) : INK;
+    x -= 10;
+    textMid("%", 12, Medium, x, cy + 2, pc, Right);
+    x -= textWidth("%", 12, Medium) + 1;
+    const std::string num = std::to_string(pw.percent);
+    textMid(num, 18, Medium, x, cy, pc, Right);
+    x -= textWidth(num, 18, Medium);
+    if (interactive) hits.push_back({ { x - 6, 24, right - x + 6, 56 }, HTopIcon, 1, 0 });   // батарея -> швидкі налаштування
+    (void)batX;
+    // Wi-Fi 24×20: три дуги й крапка; світиться стільки дуг, скільки рівнів сигналу; без мережі — усе тьмяне
+    x -= 14 + 24;
+    const float wx = x;
+    if (nt.airplane) {
+        const float cx = wx + 12, cyy = cy;
+        line(cx, cyy - 9.5f, cx, cyy + 6.5f, 2.4f, INK);
+        line(cx - 10, cyy + 2.5f, cx, cyy - 3.5f, 2.4f, INK); line(cx, cyy - 3.5f, cx + 10, cyy + 2.5f, 2.4f, INK);
+        line(cx - 4.5f, cyy + 9.5f, cx, cyy + 6, 2.4f, INK); line(cx, cyy + 6, cx + 4.5f, cyy + 9.5f, 2.4f, INK);
+    } else {
+        const bool conn = nt.wifiEnabled && nt.connected;
+        const float fx = wx + 12, fy = cy - 10 + 17;
+        nvgLineCap(vg, NVG_ROUND);
+        for (int k = 1; k <= 3; k++) {
+            const Color c = conn && nt.bars >= k ? INK : dim;
+            nvgBeginPath(vg);
+            nvgArc(vg, fx, fy, 4.6f * k + 1.4f, -3 * NVG_PI / 4, -NVG_PI / 4, NVG_CW);
+            nvgStrokeWidth(vg, 2.6f); nvgStrokeColor(vg, nvgRGBA(c.r, c.g, c.b, c.a)); nvgStroke(vg);
+        }
+        nvgLineCap(vg, NVG_BUTT);
+        fillCircle(fx, fy, 1.9f, conn ? INK : dim);
+    }
+    if (interactive) hits.push_back({ { wx - 6, 24, 36, 56 }, HTopIcon, 2, 0 });              // Wi-Fi -> Налаштування → Інтернет
+    if (!withClock) return x;                                 // екран блокування: там свій великий годинник
+    // годинник
+    x -= 14;
+    const int cw = textWidth(clockStr, 20, Semi);
+    textMid(clockStr, 20, Semi, x, cy, INK, Right);
+    if (interactive) {
+        if (unread) fillCircle(x - cw - 10, cy, 4, accent());                     // є непрочитані сповіщення
+        hits.push_back({ { x - cw - 10, 24, cw + 20.f, 56 }, HTopIcon, 0, 0 });   // годинник -> сповіщення
+    }
+    return x - cw;
+}
+
 void App::drawTop() {
     // профіль
     const float AV = 44;
@@ -41,56 +106,17 @@ void App::drawTop() {
 
 
 
-    // праворуч: годинник, батарея, Wi-Fi, контролери (лише коли від'єднані)
-    float x = 1280 - EDGE, cy = DOCK_Y;
-    int cw = textWidth(clockStr, 17, Medium);
-    textMid(clockStr, 17, Medium, x, cy, INK, Right);
-    if (unread) fillCircle(x - cw - 10, cy, 4, accent());                       // є непрочитані сповіщення
-    hits.push_back({ { x - cw - 10, 24, cw + 20.f, 56 }, HTopIcon, 0, 0 });      // годинник -> сповіщення
-    float batRight = x - cw - 12;
-    x -= cw + 24;
-
-    char pct[8]; snprintf(pct, sizeof pct, "%d%%", pw.percent);
-    bool low = pw.percent <= 15 && !pw.charger;
-    Color bc = low ? DANGER : INK2;
-    int pw_ = textWidth(pct, 17, Medium);                   // як у панелі оверлея
-    textMid(pct, 17, Medium, x, cy, bc, Right);
-    x -= pw_ + 8;
-    float bx = x - 30, by = cy - 7;
-    strokeRound(bx, by, 30, 14, 4, 1.5f, low ? DANGER : INK3);
-    fillRect(bx + 30, by + 4, 2, 6, INK3);
-    fillRound(bx + 2.5f, by + 2.5f, std::max(2.f, 25.f * pw.percent / 100.f), 9, 1.5f, low ? DANGER : INK);
-    if (pw.charger) {
-        float ox = bx - 14, oy = by - 1;
-        const float bolt[] = { ox + 7, oy, ox + 1, oy + 9, ox + 5.5f, oy + 9, ox + 4.5f, oy + 16, ox + 11, oy + 6, ox + 6.5f, oy + 6 };
-        polygon(bolt, 6, INK);
-        bx -= 16;
-    }
-    hits.push_back({ { bx - 6, 24, batRight - bx + 6, 56 }, HTopIcon, 1, 0 });    // батарея -> швидкі налаштування
-    x = bx - 24;
+    // праворуч: годинник, Wi-Fi, відсоток, батарея (drawStatus — той самий рядок і на екрані блокування); далі док і контролери
+    float x = drawStatus(1280 - EDGE, DOCK_Y, true, true);
+    const float cy = DOCK_Y;
     if (pw.docked) {                                                               // режим дока: значок телевізора
+        x -= 22;
         float tx = x - 24, ty = cy - 9;
         strokeRound(tx, ty, 24, 15, 3, 1.6f, INK2);
         line(tx + 7, ty + 19, tx + 17, ty + 19, 1.6f, INK2);
-        x -= 24 + 18;
+        x -= 24;
     }
-    hits.push_back({ { x - 30, 24, 36, 56 }, HTopIcon, 2, 0 });                   // Wi-Fi -> Налаштування → Інтернет
-
-    {   // Wi-Fi: три дуги без крапки (як у панелі оверлея); світиться стільки дуг, скільки рівнів сигналу
-        const float fx = x - 11, fy = cy + 8;
-        const bool conn = nt.wifiEnabled && nt.connected;
-        auto col = [&](bool on) { Color c = on ? INK : withA(INK3, .5f); return nvgRGBA(c.r, c.g, c.b, c.a); };
-        nvgLineCap(vg, NVG_ROUND);
-        for (int k = 1; k <= 3; k++) {
-            nvgBeginPath(vg);
-            nvgArc(vg, fx, fy, 4.5f * k + 1.5f, -3 * NVG_PI / 4, -NVG_PI / 4, NVG_CW);
-            nvgStrokeWidth(vg, 2.4f);
-            nvgStrokeColor(vg, col(conn && nt.bars >= k));
-            nvgStroke(vg);
-        }
-        nvgLineCap(vg, NVG_BUTT);
-    }
-    x -= 22 + 20;
+    x -= 20;
 
     auto joy = [&](bool left, int bat) {
         float jx = x - 30;
@@ -107,9 +133,9 @@ void App::drawTop() {
 
 void App::drawRow(float dt) {
     const int n = int(view.size());
-    // підпис над рядом — лише для завантаження й пошуку
+    // над рядом: завантаження чи пошук, інакше — назва гри у фокусі (як на Switch 2; на самій плитці назви немає)
     std::string shelf = loading ? T("Завантаження ігор…") : !query.empty() ? i18n::fmt("Результати для «%s» · B, щоб скинути", query.c_str()) : std::string();
-    text(shelf, 14, Medium, EDGE, BOTTOM - BIGS - 34, INK2);
+    if (!shelf.empty() || n == 0) text(shelf, 14, Medium, EDGE, BOTTOM - BIGS - 34, INK2);
     if (n == 0) {
         if (!loading) {
             strokeRound(EDGE, BOTTOM - SMALL, 520, SMALL, R_S, 1, LINE2);
@@ -170,14 +196,6 @@ void App::drawRow(float dt) {
             fillRound(tx, ty, w, h, rad, t.tint);
             textCentered(firstLetter(t.g.name), int(56 * w / SMALL), Semi, tx + w / 2, ty + h / 2, withA(INK, .9f));
         }
-        if (k > .01f) {                                       // назва всередині вибраної плитки, на затемненні знизу (як на Xbox)
-            NVGpaint gr = nvgLinearGradient(vg, tx, ty + h * .5f, tx, ty + h, nvgRGBA(0, 0, 0, 0), nvgRGBA(0, 0, 0, Uint8(210 * k)));
-            nvgBeginPath(vg); nvgRoundedRect(vg, tx, ty, w, h, rad); nvgFillPaint(vg, gr); nvgFill(vg);
-            const auto& g = t.g;
-            const bool sub = g.playMinutes > 0;
-            text(g.name, 20, Regular, tx + 14, ty + h - (sub ? 52 : 36), withA(INK, k), Left, int(w - 28));
-            if (sub) text(i18n::fmt("Награно %s", fmtPlay(g.playMinutes).c_str()), 13, Regular, tx + 14, ty + h - 26, withA(INK2, k), Left, int(w - 28));
-        }
         hits.push_back({ { tx, ty, w, h }, HTile, i, 0 });
     };
     for (int i = 0; i < n; i++) if (i != gi) drawTile(i);
@@ -189,6 +207,15 @@ void App::drawRow(float dt) {
         const float ps = pressScale("tile" + std::to_string(gi));
         float w = r.w * ps, tx = r.x + (r.w - w) / 2, ty = r.y + (r.h - r.h * ps);
         if (ringA > .01f) gameRing(tx, ty, w, r.h * ps, R_S, ringA, gi, dt);
+    }
+    if (shelf.empty()) {                                      // назва над вибраною плиткою, по її центру (як на Switch 2); їде разом з рядом
+        const Rect r = tileRects[gi];
+        const std::string& name = tiles[view[gi]].g.name;
+        if (gi != nameGi) { nameGi = gi; nameA = 0; }
+        nameA = approach(nameA, 1.f, dt, 12);
+        const float maxW = 1280 - 2 * EDGE, tw = std::min(maxW, float(textWidth(name, 22, Medium)));
+        const float cx = std::clamp(r.x + r.w / 2, EDGE + tw / 2, 1280 - EDGE - tw / 2);   // довга назва не виходить за краї
+        text(name, 22, Medium, cx - tw / 2, BOTTOM - BIGS - 30 + (1 - nameA) * 4, withA(INK, nameA), Left, int(maxW));
     }
     capA = 1;
 }
@@ -206,14 +233,16 @@ void App::drawDock(float dt) {
     for (int i = 0; i < 8; i++) dockIconT[i] += dt;
     if (!inDock) dockLastDi = -1;
     dockPop.step(1.f, dt, 6.f, .42f);
+    {   // підкладка-капсула під усіма значками: прозорий чорний (як док Switch 2, але без кольору — на OLED сірий «зернить»)
+        const float pad = 8, x0 = cxOf(0) - DOCK_R - pad, x1 = cxOf(dn - 1) + DOCK_R + pad, h = 2 * (DOCK_R + pad);
+        fillRound(x0, DOCK_Y - h / 2, x1 - x0, h, h / 2, rgb(0x000000, 110));
+    }
     for (int i = 0; i < dn; i++) {
         const float cx = cxOf(i), cy = DOCK_Y;
         const bool f = inDock && di == i;
         dockSp[i].step(f ? 1.06f : 1.f, dt, 6.5f, .4f);
         const float r = DOCK_R * dockSp[i].x * pressScale("dock" + std::to_string(i));
         dockFoc[i] = approach(dockFoc[i], f ? 1.f : 0.f, dt, 16);
-        // темний напівпрозорий круг з контуром — значок не губиться на світлому фоні (як на Xbox)
-        fillCircle(cx, cy, r, mix(rgb(0x000000, 120), rgb(0x3a3a3a, 200), dockFoc[i]));
         {   // кожен значок має свою коротку анімацію, коли на нього приходить фокус (як у стоковому HOME)
             const int item = dockAt(i);
             const float t = f ? dockIconT[i] : 10.f;
@@ -420,8 +449,7 @@ void App::lockPress(u64 key) {
 void App::drawLock() {
     text(clockStr, 156, Semi, 60, 150, INK);
     textMid(dateStr, 24, Medium, 66, 372, INK2);
-    char pct[8]; snprintf(pct, sizeof pct, "%d%%", pw.percent);
-    textMid(pct, 17, Regular, 1280 - EDGE, 52, INK2, Right);
+    drawStatus(1280 - EDGE, DOCK_Y, false, false);            // той самий рядок статусу, що й на головному екрані (без годинника)
     if (sys::game::active())
         for (auto& t : tiles) if (t.g.id == sys::game::id()) {
             if (t.icon) image(t.icon, 64, 600, 56, 56, 12); else fillRound(64, 600, 56, 56, 12, t.tint);

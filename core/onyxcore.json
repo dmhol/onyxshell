@@ -18,13 +18,11 @@
   "*"
  ],
  "service_host": [
-  "onyx:cls",
   "onyx:slp",
   "onyx:set",
   "onyx:pad",
   "onyx:off",
-  "onyx:rbt",
-  "onyx:res"
+  "onyx:rbt"
  ],
  "kernel_capabilities": [
   {

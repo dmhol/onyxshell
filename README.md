@@ -7,7 +7,7 @@ onyxshell replaces the Switch HOME menu with something quieter: true black for O
 ## Highlights
 
 - **Your library, front and center.** The game you're playing comes first, then the ones you played last. The library (L / R) lists everything A to Z. Press X on the running game to close it.
-- **Control panel over anything.** Hold HOME, press `−` or swipe in from the right edge. It slides in from the right over the menu and over a running game, which keeps running: the game card (tap to resume, ✕ to close), Wi-Fi, Bluetooth, airplane mode, controllers, volume, brightness with auto-brightness, temperature and free space, and a notifications tab. Hold the power button for sleep, restart and power off.
+- **Control panel over anything.** Hold HOME, press `−` or swipe in from the right edge. It slides in from the right over the menu and over a running game, which keeps running: Wi-Fi, Bluetooth, airplane mode, controllers, volume, brightness with auto-brightness, temperature and free space, and a notifications tab. Hold the power button for sleep, restart and power off.
 - **Replaces the system overlay.** Volume and brightness indicators, short notifications (screenshot saved, charging, low battery) and the game launch screen are drawn by onyxshell too, in the same style.
 - **Settings in one place.** Internet, profiles, controllers, amiibo, sleep, language, console name, plus the shell's own look.
 - **Backgrounds.** Black, animated waves, stars or fog, or your own pictures and animated WebP.

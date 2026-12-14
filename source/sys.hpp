@@ -31,7 +31,7 @@ void refreshRecordTimes(std::vector<Game*>& games);
 struct Power { int percent = 0; bool charging = false; bool charger = false; bool docked = false; };
 Power power();
 
-struct Net { bool wifiEnabled = true; bool connected = false; int bars = 0; };
+struct Net { bool wifiEnabled = true; bool connected = false; int bars = 0; bool airplane = false; };   // airplane — Wi-Fi і Bluetooth вимкнені (як «Літак» у панелі)
 Net net();
 
 struct Pads {

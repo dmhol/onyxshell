@@ -473,11 +473,11 @@ static void onHome() {
 }
 
 // ---------- команди від onyxoverlay (панель керування): підключення до служби — і є команда ----------
-enum OvCmd { OvClose, OvSleep, OvSettings, OvPads, OvOff, OvReboot, OvResume, OvCount };
+enum OvCmd { OvSleep, OvSettings, OvPads, OvOff, OvReboot, OvCount };
 static Handle g_ovPort[OvCount];
 
 static void ovInit() {
-    const char* names[OvCount] = { "onyx:cls", "onyx:slp", "onyx:set", "onyx:pad", "onyx:off", "onyx:rbt", "onyx:res" };
+    const char* names[OvCount] = { "onyx:slp", "onyx:set", "onyx:pad", "onyx:off", "onyx:rbt" };
     for (int i = 0; i < OvCount; i++) {
         g_ovPort[i] = INVALID_HANDLE;
         Result rc = smRegisterService(&g_ovPort[i], smEncodeName(names[i]), false, 2);
@@ -492,18 +492,7 @@ static void ovPoll() {
         if (R_SUCCEEDED(svcAcceptSession(&sess, g_ovPort[i]))) svcCloseHandle(sess);
         log("overlay command %d", i);
         switch (i) {
-        case OvClose:
-            if (g_hasApp) {
-                const u64 id = g_appId;
-                closeGame();
-                Msg m; m.kind = GameExited; m.a = id; m.b = 0; send(m);
-                Result rc = appletRequestToGetForeground(); log("menu to foreground: 0x%X", rc);
-            }
-            break;
         case OvSleep: { Result rc = appletStartSleepSequence(true); log("sleep: 0x%X", rc); break; }
-        case OvResume:                                            // картка гри в панелі: повернутися в гру
-            if (g_hasApp) { Result rc = appletApplicationRequestForApplicationToGetForeground(&g_app); log("resume: 0x%X", rc); }
-            break;
         case OvOff: case OvReboot:
             // вимикає інтерфейс (зберегти налаштування, екран зі значком, перезавантаження в Hekate, якщо так налаштовано)
             if (g_uiReady) { appletRequestToGetForeground(); sendEvent(i == OvOff ? 1005 : 1006); }

@@ -17,6 +17,8 @@ namespace style {
 // Дуже темні сірі (до ~#20) на OLED «зернять» — пікселі світяться на краю діапазону і помітно різняться між собою.
 // Тому поверхня — чистий чорний (пікселі вимкнені), а все, що на ній, — від #2a2826 і світліше.
 constexpr unsigned C_SURFACE = 0x000000, C_CARD = 0x2a2826, C_CARD_HI = 0x353330, C_TRACK = 0x46433f, C_LINE = 0x2e2c29, C_ON = 0xe9e4db, C_ON_INK = 0x141311;
+// Рядок статусу (годинник, Wi-Fi, відсоток, батарея) — однаковий у лаунчері, на екрані блокування й в оверлеї
+constexpr unsigned C_BAT_LOW = 0xe5534b, C_BAT_CHARGE = 0x5ccf5a, C_ICON_DIM = 0x4a4743;
 constexpr float R_S = 12, R_M = 20, R_L = 28;
 constexpr float FOCUS_W = 4;
 constexpr float pill(float h) { return h / 2; }

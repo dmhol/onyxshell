@@ -77,6 +77,10 @@ inline Result setsysInitialize() { return 0; } inline void setsysExit() {}
 inline Result setsysGetFirmwareVersion(SetSysFirmwareVersion* v) { *v = { 23, 6, 0 }; return 0; }
 inline Result setsysGetBluetoothEnableFlag(bool* b) { *b = host::bt; return 0; }
 inline Result setsysSetBluetoothEnableFlag(bool b) { host::bt = b; return 0; }
+enum SetSysAudioDevice { SetSysAudioDevice_Console = 0, SetSysAudioDevice_Headphone = 1, SetSysAudioDevice_Tv = 2 };
+struct SetSysAudioVolume { u32 unk_x0; u8 volume; };
+inline Result setsysGetAudioVolume(SetSysAudioDevice, SetSysAudioVolume* v) { *v = {}; return 0; }
+inline Result setsysSetAudioVolume(SetSysAudioDevice, const SetSysAudioVolume*) { return 0; }
 inline Result bpcInitialize() { return 1; } inline Result bpcRebootSystem() { return 1; }
 
 // ---------- файли ----------
@@ -148,13 +152,15 @@ inline Result nsGetApplicationControlData(NsApplicationControlSource, u64, NsApp
     return 0;
 }
 inline Result nacpGetLanguageEntry(NacpStruct* n, NacpLanguageEntry** e) { *e = &n->lang[0]; return 0; }
-enum AudioTarget { AudioTarget_Speaker = 1 };
+enum AudioTarget { AudioTarget_Invalid = 0, AudioTarget_Speaker = 1, AudioTarget_Headphone = 2, AudioTarget_Tv = 3 };
 inline Result audctlInitialize() { return 0; } inline void audctlExit() {}
 inline Result audctlGetSystemOutputMasterVolume(float* v) { *v = host::vol; return 0; }
 inline Result audctlSetSystemOutputMasterVolume(float v) { host::vol = v; return 0; }
 inline Result audctlGetActiveOutputTarget(AudioTarget* t) { *t = AudioTarget_Speaker; return 0; }
 inline Result audctlGetTargetVolume(s32* v, AudioTarget) { *v = s32(host::vol * 15 + .5f); return 0; }
 inline Result audctlGetTargetVolumeMax(s32* v) { *v = 15; return 0; }
+inline Result audctlGetTargetVolumeMin(s32* v) { *v = 0; return 0; }
+inline Result audctlSetTargetVolume(AudioTarget, s32 v) { host::vol = v / 15.f; return 0; }
 inline Result audctlIsTargetMute(bool* m, AudioTarget) { *m = false; return 0; }
 typedef struct { void* next; void* buffer; u64 buffer_size, data_size, data_offset; } AudioOutBuffer;
 inline Result audoutInitialize() { return 1; } inline void audoutExit() {}
@@ -168,7 +174,7 @@ inline Result lblIsAutoBrightnessControlEnabled(bool* b) { *b = host::autoB; ret
 inline Result lblEnableAutoBrightnessControl() { host::autoB = true; return 0; }
 inline Result lblDisableAutoBrightnessControl() { host::autoB = false; return 0; }
 enum NifmServiceType { NifmServiceType_System = 2 };
-enum NifmInternetConnectionType { NifmInternetConnectionType_WiFi = 1 };
+enum NifmInternetConnectionType { NifmInternetConnectionType_WiFi = 1, NifmInternetConnectionType_Ethernet = 2 };
 enum NifmInternetConnectionStatus { NifmInternetConnectionStatus_Connected = 4 };
 inline Result nifmInitialize(NifmServiceType) { return 0; } inline void nifmExit() {}
 inline Result nifmIsWirelessCommunicationEnabled(bool* b) { *b = host::wifi; return 0; }

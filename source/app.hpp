@@ -35,7 +35,7 @@ constexpr int ACCENT_GAME = 5;   // колір береться з обклад�
 inline const uint32_t PLACEHOLDER[6] = { 0x7a3b34, 0x2f6f5b, 0xa55a36, 0x35658f, 0x8f6a2c, 0x94485a };
 
 // Розкладка як на Xbox: ряд ігор унизу, вибрана плитка більша і стоїть першою зліва; меню — значками вгорі по центру
-constexpr float SMALL = 168, BIGS = 232, GAP = 16, STEP = SMALL + GAP, EDGE = 64, BOTTOM = 640;
+constexpr float SMALL = 216, BIGS = 256, GAP = 16, STEP = SMALL + GAP, EDGE = 64, BOTTOM = 640;
 constexpr float DOCK_Y = 54, DOCK_R = 26;   // верхній рядок: усе вирівняно по цій лінії
 
 // Пружина (як у системному меню): швидко доходить до цілі з легким перельотом і відскоком.
@@ -147,17 +147,31 @@ private:
     std::vector<Rect> tileRects; Spring rowRing[4];
     Spring ringPop{ 1.f, 0.f }; int ringFor = -1;      // «підскок» рамки при зміні вибраної гри (ряд і бібліотека)
     void askCloseGame();
+    float drawStatus(float right, float cy, bool interactive, bool withClock);
     void gameRing(float x, float y, float w, float h, float rad, float alpha, int key, float dt) {
         if (key != ringFor) { ringFor = key; ringPop = { 1.07f, 0.f }; }   // нова гра — рамка з'являється трохи більшою
         ringPop.step(1.f, dt, 7.f, .42f);
         const float g = 4, t = FOCUS_W;                      // зазор від плитки і товщина
         const float s = ringPop.x, ew = (w + 2 * (g + t)) * s, eh = (h + 2 * (g + t)) * s;
         const float ex = x + w / 2 - ew / 2, ey = y + h / 2 - eh / 2;
-        const float pulse = .5f + .5f * std::sin(time * 2 * float(M_PI) / 1.2f);   // м'яка пульсація кольору
-        const Color c = mix(accent(), rgb(0xffffff), .15f + .35f * pulse);
-        strokeRound(ex, ey, ew, eh, rad + g + t, t, withA(c, alpha));
+        // переливна рамка, як на Switch 2, з кольору акценту (налаштування): градієнт між двома зсувами відтінку, що повільно
+        // обертається, і світліший відблиск під іншим кутом. Синій акцент дає фіолетовий → синій, як у Switch 2.
+        const float a = time * .9f, cx = ex + ew / 2, cy = ey + eh / 2, dx = std::cos(a) * ew / 2, dy = std::sin(a) * eh / 2;
+        const float rr = rad + g + t;
+        auto ringStroke = [&](NVGcolor c0, NVGcolor c1, float ddx, float ddy) {
+            nvgBeginPath(vg);
+            nvgRoundedRect(vg, ex + t / 2, ey + t / 2, ew - t, eh - t, std::max(0.f, rr - t / 2));
+            nvgStrokeWidth(vg, t);
+            nvgStrokePaint(vg, nvgLinearGradient(vg, cx - ddx, cy - ddy, cx + ddx, cy + ddy, c0, c1));
+            nvgStroke(vg);
+        };
+        auto nc = [](Color c, float a) { return nvgRGBA(c.r, c.g, c.b, Uint8(255 * std::clamp(a, 0.f, 1.f))); };
+        const Color ac = accent();
+        ringStroke(nc(hueShift(ac, 35), alpha), nc(hueShift(ac, -10), alpha), dx, dy);                                   // основний перелив
+        ringStroke(nc(hueShift(ac, 85, 1.25f), alpha * .55f), nc(hueShift(ac, -40, 1.25f), alpha * .55f), -dy * ew / eh, dx * eh / ew);   // світліший відблиск
     }   // прямокутники плиток у ряду (для екрана запуску) і рамка фокуса
     float scroll = 0, ringX = 0, ringA = 0, capA = 0, modalA = 0;
+    float nameA = 1; int nameGi = -1;          // назва гри над рядом: проявляється при зміні фокуса
     bool ringInit = false;
     Spring ringSp;
     std::string lastFocusSig;

@@ -12,6 +12,20 @@
 struct Color { Uint8 r, g, b, a; };
 inline Color rgb(uint32_t hex, Uint8 a = 255) { return { Uint8(hex >> 16), Uint8(hex >> 8), Uint8(hex), a }; }
 inline Color withA(Color c, float a) { c.a = Uint8(std::clamp(a, 0.f, 1.f) * c.a); return c; }
+// Той самий колір зі зсувом відтінку (градуси) і яскравості (множник значення HSV): для переливу рамки фокуса.
+inline Color hueShift(Color c, float deg, float val = 1.f) {
+    float r = c.r / 255.f, g = c.g / 255.f, b = c.b / 255.f;
+    const float mx = std::max(r, std::max(g, b)), mn = std::min(r, std::min(g, b)), d = mx - mn;
+    float h = 0;
+    if (d > 1e-5f) h = mx == r ? std::fmod((g - b) / d, 6.f) : mx == g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h = std::fmod(h * 60 + deg + 720.f, 360.f);
+    const float s = mx > 0 ? d / mx : 0, v = std::min(1.f, mx * val);
+    const float C = v * s, X = C * (1 - std::fabs(std::fmod(h / 60, 2.f) - 1)), m = v - C;
+    float rr = 0, gg = 0, bb = 0;
+    if (h < 60) { rr = C; gg = X; } else if (h < 120) { rr = X; gg = C; } else if (h < 180) { gg = C; bb = X; }
+    else if (h < 240) { gg = X; bb = C; } else if (h < 300) { rr = X; bb = C; } else { rr = C; bb = X; }
+    return { Uint8((rr + m) * 255 + .5f), Uint8((gg + m) * 255 + .5f), Uint8((bb + m) * 255 + .5f), c.a };
+}
 inline Color mix(Color a, Color b, float t) {
     auto l = [t](Uint8 x, Uint8 y) { return Uint8(x + (y - x) * t); };
     return { l(a.r, b.r), l(a.g, b.g), l(a.b, b.b), l(a.a, b.a) };
