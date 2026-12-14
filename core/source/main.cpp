@@ -7,6 +7,7 @@
 // Альбом відкривається, лише коли інтерфейс закрився: тоді на екрані немає нічого нашого, і Альбом отримує екран,
 // як під стандартним меню. Після Альбому ядро знову запускає інтерфейс.
 
+#include "../../source/homeswitch.h"
 #include <switch.h>
 #include <cstdio>
 #include <cstdlib>
@@ -57,8 +58,6 @@ void __appExit(void) {
 
 static const char* kLog = "sdmc:/config/onyxshell/shell.log";
 static const char* kGuard = "sdmc:/config/onyxshell/boot_guard";
-static const char* kHomeOn = "sdmc:/atmosphere/contents/0100000000001000/exefs.nsp";
-static const char* kHomeOff = "sdmc:/atmosphere/contents/0100000000001000/exefs.nsp.off";
 
 static void log(const char* fmt, ...) {
     FILE* f = fopen(kLog, "a");
@@ -74,8 +73,7 @@ static double nowSec() { return double(armTicksToNs(armGetSystemTick()) / 100000
 // ---------- запобіжник: HOME-меню не може завершитися, а збій на старті не має зациклити консоль ----------
 [[noreturn]] static void fallBackToStockMenu(const char* why) {
     log("FALLBACK to stock HOME menu: %s", why);
-    remove(kHomeOff);
-    rename(kHomeOn, kHomeOff);
+    homeswSet(0);                                          // разом з меню — і наш оверлей та onyxloader (стандартна система цілком)
     if (FILE* f = fopen(kGuard, "w")) { fputs("0", f); fclose(f); }
     if (R_SUCCEEDED(bpcInitialize())) bpcRebootSystem();
     for (;;) svcSleepThread(1000000000ULL);

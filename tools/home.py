@@ -93,6 +93,7 @@ def build():
     for what, cmd, out in (("onyxcore", f"cd '{root_posix}/core' && make -j8 2>&1", NSP),
                            ("onyxloader", f"cd '{root_posix}/loader' && make -j8 2>&1", os.path.join(ROOT, "loader", "onyxloader.nsp")),
                            ("onyxoverlay", f"cd '{root_posix}/overlay' && make -j8 2>&1", os.path.join(ROOT, "overlay", "onyxoverlay.nsp")),
+                           ("програма повернення", f"cd '{root_posix}/switcher' && make -j8 2>&1", os.path.join(ROOT, "switcher", "onyxshell.nro")),
                            ("інтерфейс", f"cd '{root_posix}' && make -j8 2>&1", UI_NRO)):
         r = subprocess.run([BASH, "-lc", cmd], capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode != 0 or not os.path.exists(out):
@@ -159,6 +160,12 @@ def install(f):
         if size(f, "/switch/.overlays/onyxshell.ovl") is not None:
             f.delete("/switch/.overlays/onyxshell.ovl")
         print("onyxoverlay на місці замість системного оверлея (запрацює після перезавантаження)")
+    # програма повернення для hbmenu: вмикає onyxshell назад (меню, оверлей, onyxloader) і перезавантажує
+    ret = os.path.join(ROOT, "switcher", "onyxshell.nro")
+    if os.path.exists(ret):
+        mkdirs(f, "/switch/onyxshell")
+        put(f, ret, "/switch/onyxshell/onyxshell.nro")
+        print("програма повернення на місці (switch/onyxshell/onyxshell.nro)")
     f.storbinary("STOR /config/onyxshell/boot_guard", io.BytesIO(b"0"))   # запобіжник від циклу падінь — з нуля
     for d, n in RES_FILES:                       # старі ресурси на SD більше не потрібні: шрифти й іконки — у romfs onyxshell.nro
         try:

@@ -38,9 +38,11 @@ inline const int ACCENT_ORDER[ACCENT_N] = { 0, 1, 2, 3, 6, 7, 4, 5 };
 constexpr int ACCENT_GAME = 5;   // колір береться з обкладинки вибраної гри (як на Xbox)
 inline const uint32_t PLACEHOLDER[6] = { 0x7a3b34, 0x2f6f5b, 0xa55a36, 0x35658f, 0x8f6a2c, 0x94485a };
 
-// Розкладка як на Xbox: ряд ігор унизу, вибрана плитка більша і стоїть першою зліва; меню — значками вгорі по центру
-constexpr float SMALL = 216, BIGS = 256, GAP = 16, STEP = SMALL + GAP, EDGE = 64, BOTTOM = 640;
-constexpr float DOCK_Y = 54, DOCK_R = 26;   // верхній рядок: усе вирівняно по цій лінії
+// Розкладка як на Switch 2: ряд ігор по центру вертикалі (вибрана — 256 px рівно по осі y=360, сусідні — по її нижньому краю);
+// збільшений док-капсула знизу під картками; зверху — лише профіль і статус-бар.
+constexpr float SMALL = 216, BIGS = 256, GAP = 16, STEP = SMALL + GAP, EDGE = 64, BOTTOM = 360 + BIGS / 2;
+constexpr float TOP_Y = 54;   // верхній рядок: аватар, вкладки бібліотеки, годинник і батарея
+constexpr float DOCK_Y = 576, DOCK_R = 34, DOCK_STEP = 84, DOCK_PAD = 10;
 
 // Пружина (як у системному меню): швидко доходить до цілі з легким перельотом і відскоком.
 struct Spring {
@@ -144,7 +146,7 @@ private:
     std::vector<std::pair<Rect, u64>> hintHits;
 
     // анімації
-    std::vector<Rect> tileRects; Spring rowRing[4];
+    std::vector<Rect> tileRects; std::vector<float> rowFoc; Spring rowRing[4];
     Spring ringPop{ 1.f, 0.f }; int ringFor = -1;      // «підскок» рамки при зміні вибраної гри (ряд і бібліотека)
     void askCloseGame();
     float drawStatus(float right, float cy, bool interactive, bool withClock);
@@ -214,8 +216,13 @@ private:
         if (cfg.haptics) sys::vibratePress();
         pressKey = k; pressT = 0; pressSp.x = 1.f; pressSp.v = dockKey ? -5.f : -3.6f; }   // «удар» вниз, далі пружина повертає
     float pressScale(const std::string& k) const {
-        if (k != pressKey || pressT > 1.2f) return 1.f;
+        if (pressT > 1.2f || k != pressKey) return 1.f;
         return pressSp.x;
+    }
+    float pressScale(const char* prefix, int idx) const {
+        if (pressT > 1.2f || pressKey.empty()) return 1.f;
+        char b[24]; snprintf(b, sizeof b, "%s%d", prefix, idx);
+        return pressKey == b ? pressSp.x : 1.f;
     }
     void later(std::function<void()> f, float d = .13f) { pending = std::move(f); pendingT = d; }
     std::vector<bg::Option> bgs;
@@ -233,7 +240,7 @@ private:
 
     // ввід
     PadState pad;
-    u64 heldDir = 0; float repeatT = 0;
+    u64 heldDir = 0, stickPrev = 0, stickLatch[2] = {}; float repeatT = 0;
     bool touching = false; float tx0 = 0, ty0 = 0, tx = 0, ty = 0;
     enum Drag { DNone, DRow, DLib } drag = DNone;
     float dragOff = 0; bool dragMoved = false;
@@ -284,7 +291,6 @@ private:
     void closeModal() { zone = beforeModal; }
     void openQS();
     void launch(int idx);
-    void openOptions(int idx);
     void startGame(int idx);
     void confirmDelete(int idx);
     void openProfiles();

@@ -3,6 +3,7 @@
 /core/build/
 /loader/build/
 /overlay/build/
+/switcher/build/
 *.elf
 *.map
 *.nro

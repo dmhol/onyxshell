@@ -28,8 +28,9 @@ std::vector<Option> scan() {
     std::vector<Option> v = {
         // OLED: на чистому чорному пікселі вимкнені — зерна немає. Суцільні сірі фони прибрано:
         // темні й середні сірі на OLED-панелі виглядають «зернистими»
-        { "topo",     "Топографія", Topo, 0x0c1720, "" },
-        { "oled",     "Чорний", Solid, 0x000000, "" },
+        { "topo",     "Топографія", Topo,     0x0c1720, "" },
+        { "contours", "Контури",    Contours, 0x0b151d, "" },
+        { "oled",     "Чорний",     Solid,    0x000000, "" },
         { "waves",    "Хвилі", Waves, 0x000000, "" },
         { "stars",    "Зорі",  Stars, 0x000000, "" },
         { "fog",      "Туман", Fog,   0x000000, "" },
@@ -163,7 +164,7 @@ void apply(const Option& o) {
 }
 
 bool active() { return kind != Solid; }
-bool dimmable() { return kind != Solid && kind != Topo; }   // «Топографія» вже темна — затемнення її не чіпає
+bool dimmable() { return kind != Solid && kind != Topo && kind != Contours; }   // «Топографія» й «Контури» вже темні — затемнення їх не чіпає
 
 void draw(float t, Color ground, Color accent, Color ink, bool paused) {
     video::paused = paused;
@@ -172,8 +173,42 @@ void draw(float t, Color ground, Color accent, Color ink, bool paused) {
     lastT = t;
     float a = frozenT;
 
-    if (kind != Topo || !gfx::topoAvailable()) gfx::fillRect(0, 0, gfx::W, gfx::H, ground);   // «Топографію» вже намальовано шейдером
+    if (kind != Contours && (kind != Topo || !gfx::topoAvailable())) gfx::fillRect(0, 0, gfx::W, gfx::H, ground);   // «Топографія» й «Контури» криють увесь екран самі
     switch (kind) {
+    case Contours: {
+        // Таблиця гармонік по X рахується один раз (81 точка), у кадрі — лише 42 тригонометрії замість 3402 і один спільний nvgStroke
+        struct Basis { float s1[81], c1[81], s2[81], c2[81], s3[81], c3[81]; };
+        static const Basis B = [] {
+            Basis b{};
+            for (int i = 0; i <= 80; i++) {
+                const float x = i * 16.f;
+                b.s1[i] = std::sin(x * .0045f); b.c1[i] = std::cos(x * .0045f);
+                b.s2[i] = std::sin(x * .011f);  b.c2[i] = std::cos(x * .011f);
+                b.s3[i] = std::sin(x * .023f);  b.c3[i] = std::cos(x * .023f);
+            }
+            return b;
+        }();
+        NVGcontext* vg = gfx::vg;
+        NVGpaint bgp = nvgRadialGradient(vg, 640, 340, 60, 760, nvgRGBA(21, 38, 52, 255), nvgRGBA(11, 21, 29, 255));
+        nvgBeginPath(vg); nvgRect(vg, 0, 0, gfx::W, gfx::H); nvgFillPaint(vg, bgp); nvgFill(vg);
+
+        nvgBeginPath(vg);
+        for (int k = 0; k < 14; k++) {
+            const float baseY = -80.f + k * 68.f;
+            const float p1 = k * .7f + a * .16f, p2 = -k * 1.15f - a * .11f, p3 = k * .4f + a * .2f;
+            const float a1 = 58.f * std::cos(p1), b1 = 58.f * std::sin(p1);
+            const float a2 = 28.f * std::cos(p2), b2 = -28.f * std::sin(p2);
+            const float a3 = 11.f * std::cos(p3), b3 = 11.f * std::sin(p3);
+            for (int i = 0; i <= 80; i++) {
+                const float y = baseY + (B.s1[i] * a1 + B.c1[i] * b1) + (B.c2[i] * a2 + B.s2[i] * b2) + (B.s3[i] * a3 + B.c3[i] * b3);
+                if (i == 0) nvgMoveTo(vg, 0.f, y); else nvgLineTo(vg, i * 16.f, y);
+            }
+        }
+        nvgStrokeWidth(vg, 1.6f);
+        nvgStrokeColor(vg, nvgRGBA(159, 179, 189, 41));
+        nvgStroke(vg);
+        break;
+    }
     case Waves: {
         float pts[2 * 81];
         for (int k = 0; k < 7; k++) {

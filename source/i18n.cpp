@@ -13,8 +13,8 @@ static const char* const EN[][2] = {
     // кольори, фони
     { "Синій", "Blue" }, { "Бірюзовий", "Teal" }, { "Бурштин", "Amber" }, { "Корал", "Coral" }, { "Білий", "White" }, { "Від гри", "From game" }, { "Червоний", "Red" }, { "Системне вікно вибору мережі", "System network window" }, { "Коли на консолі один профіль", "When the console has one profile" },
     { "Для ігор і системних вікон, після перезавантаження", "For games and system windows, after a restart" }, { "Може заважати бездротовим контролерам", "May interfere with wireless controllers" },
-    { "Там є всі системні налаштування; повернення — з hbmenu", "It has all system settings; come back from hbmenu" }, { "Рожевий", "Pink" }, { "Топографія", "Topography" },
-    { "Чорний", "Black" }, { "Хвилі", "Waves" }, { "Зорі", "Stars" }, { "Туман", "Fog" },
+    { "Там є всі системні налаштування; повернення — програмою onyxshell у hbmenu", "It has all system settings; come back with the onyxshell app in hbmenu" }, { "Рожевий", "Pink" }, { "Топографія", "Topography" },
+    { "Чорний", "Black" }, { "Контури", "Contours" }, { "Хвилі", "Waves" }, { "Зорі", "Stars" }, { "Туман", "Fog" },
     // час
     { "%u хв", "%u min" }, { "%u год %u хв", "%u h %u min" }, { "%u год", "%u h" },
     { "Ще не запускалась", "Never played" }, { "Сьогодні", "Today" }, { "Вчора", "Yesterday" }, { "%lld дн. тому", "%lld days ago" },
@@ -132,7 +132,7 @@ static const char* const EN[][2] = {
     { "Відкрий hbmenu через гру з утриманою R — тоді ігри запускатимуться.", "Open hbmenu through a game while holding R, then games will launch." },
     { "Утримуй %s", "Hold %s" }, { "і натисни значок ще раз, щоб відкрити hbmenu.", "and press the icon again to open hbmenu." },
     { "і відкрий Альбом ще раз: без %s він відкриває hbmenu.", "and open the Album again: without %s it opens hbmenu." },
-    { "Повернути onyxshell можна з hbmenu.", "You can bring onyxshell back from hbmenu." }, { "Запущену гру буде закрито.", "The running game will be closed." },
+    { "Щоб повернути onyxshell, відкрий у hbmenu програму onyxshell і натисни A.", "To bring onyxshell back, open the onyxshell app in hbmenu and press A." }, { "Запущену гру буде закрито.", "The running game will be closed." },
     { "У Hekate знову вибери Atmosphère.", "In Hekate, choose Atmosphère again." },
     // швидкі налаштування, живлення, дрібне (раніше лишалися українською)
     { "Звук і екран", "Sound & screen" }, { "Продуктивність", "Performance" }, { "Мережа і контролери", "Network & controllers" },

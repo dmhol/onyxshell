@@ -108,7 +108,7 @@ float App::drawStatus(float right, float cy, bool interactive, bool withClock) {
 void App::drawTop() {
     // профіль: лише аватар в обводці кольору підкладки (як капсула доку), без імені — як на Switch 2; фокус — переливна рамка
     const float AV = 44, RING = 5;
-    const float acx = EDGE + AV / 2, acy = DOCK_Y;
+    const float acx = EDGE + AV / 2, acy = TOP_Y;
     const std::string uname = curUser >= 0 ? users[curUser].name : T("Гравець");
     const float ps = pressScale("top"), ar = AV / 2 * ps;
     fillCircle(acx, acy, ar + RING, rgb(0x000000, 110));                    // обводка — той самий прозорий чорний, що й капсула доку
@@ -120,25 +120,8 @@ void App::drawTop() {
     }
     hits.push_back({ { acx - AV / 2 - 8, acy - AV / 2 - 8, AV + 16, AV + 16 }, HAvatar, 0, 0 });
 
-
-
-    // праворуч: годинник, Wi-Fi, відсоток, батарея (drawStatus — той самий рядок і на екрані блокування); далі контролери
-    float x = drawStatus(1280 - EDGE, DOCK_Y, true, true);
-    const float cy = DOCK_Y;
-    x -= 20;
-
-    auto joy = [&](bool left, int bat) {                     // контролер: значок як у стоковому меню (той самий, що в доці) і заряд
-        (void)left;
-        const float jx = x - 48;
-        icon(icons::Controller, jx + 12, cy, 24, INK2);
-        for (int i = 0; i < 4; i++) fillRound(jx + 28 + i * 5, cy - 4, 3, 9, 1, i < bat ? INK : withA(INK3, .45f));
-        x -= 58;
-    };
-    float padRight = x;
-    if (pads.pro) joy(true, pads.proBat);
-    if (pads.right) joy(false, pads.rightBat);
-    if (pads.left) joy(true, pads.leftBat);
-    if (x < padRight) hits.push_back({ { x + 6, 24, padRight - x, 56 }, HTopIcon, 3, 0 });   // Joy-Con -> вікно контролерів
+    // праворуч: годинник, Wi-Fi, відсоток, батарея (індикатор контролерів винесено вниз вліво, як на Switch 2)
+    drawStatus(1280 - EDGE, TOP_Y, true, true);
 }
 
 void App::drawRow(float dt) {
@@ -173,13 +156,13 @@ void App::drawRow(float dt) {
 
     // реальні (анімовані) розміри: вибрана плавно росте, сусіди розсуваються
     tileRects.assign(n, Rect{});
-    std::vector<float> foc(n);
+    rowFoc.resize(n);
     float x = EDGE - vs;
     for (int i = 0; i < n; i++) {
         Tile& t = tiles[view[i]];
         t.sp.step(i == gi && zone == ZRow ? 1.f : 0.f, dt, 4.2f, .74f);   // збільшена лише, поки фокус у ряду ігор
-        foc[i] = std::clamp(t.sp.x, -.1f, 1.15f);
-        float w = SMALL + (BIGS - SMALL) * foc[i];
+        rowFoc[i] = std::clamp(t.sp.x, -.1f, 1.15f);
+        float w = SMALL + (BIGS - SMALL) * rowFoc[i];
         tileRects[i] = { x, BOTTOM - w, w, w };
         x += w + GAP;
     }
@@ -190,7 +173,7 @@ void App::drawRow(float dt) {
         Tile& t = tiles[view[i]];
         Rect r = tileRects[i];
         if (r.x > 1280 + 40 || r.x + r.w < -40) return;
-        const float ps = pressScale("tile" + std::to_string(i)), k = std::clamp(foc[i], 0.f, 1.f);
+        const float ps = pressScale("tile", i), k = std::clamp(rowFoc[i], 0.f, 1.f);
         float w = r.w * ps, h = r.h * ps, tx = r.x + (r.w - w) / 2, ty = r.y + (r.h - h);
         const float rad = R_S;
         if (!t.icon && !t.tried && decodeBudget > 0 && !t.g.iconJpg.empty()) {
@@ -214,7 +197,7 @@ void App::drawRow(float dt) {
     // рамка фокуса — як в оригінальному меню (див. gameRing)
     {
         Rect r = tileRects[gi];
-        const float ps = pressScale("tile" + std::to_string(gi));
+        const float ps = pressScale("tile", gi);
         float w = r.w * ps, tx = r.x + (r.w - w) / 2, ty = r.y + (r.h - r.h * ps);
         if (ringA > .01f) gameRing(tx, ty, w, r.h * ps, R_S, ringA, gi, dt);
     }
@@ -231,11 +214,10 @@ void App::drawRow(float dt) {
 }
 
 void App::drawDock(float dt) {
-    // Меню — значками вгорі по центру, між профілем і годинником (як на Xbox). Фокус: значок пружинисто росте,
-    // кругла рамка кольору акценту їде між значками, під значком з'являється підпис. Звуки — системні.
+    // Док-капсула під картками по центру (як на Switch 2), збільшена для зручного натискання пальцем.
     const bool inDock = zone == ZDock;
     const int dn = dockN();
-    auto cxOf = [dn](int i) { return 640 + (i - (dn - 1) / 2.f) * 66; };
+    auto cxOf = [dn](int i) { return 640 + (i - (dn - 1) / 2.f) * DOCK_STEP; };
     // Як у стоковому HOME: рамка не їде між значками, а «вистрибує» на новому — з'являється більшою
     // й пружинисто сідає з перельотом, потім рівно дихає. Значок у фокусі ледь росте, натискання — стискає з відскоком.
     dockRingA = approach(dockRingA, inDock ? 1.f : 0.f, dt, 18);
@@ -243,15 +225,13 @@ void App::drawDock(float dt) {
     for (int i = 0; i < 8; i++) dockIconT[i] += dt;
     if (!inDock) dockLastDi = -1;
     dockPop.step(1.f, dt, 6.f, .42f);
-    {   // підкладка-капсула під усіма значками: прозорий чорний (як док Switch 2, але без кольору — на OLED сірий «зернить»)
-        const float pad = 8, x0 = cxOf(0) - DOCK_R - pad, x1 = cxOf(dn - 1) + DOCK_R + pad, h = 2 * (DOCK_R + pad);
-        fillRound(x0, DOCK_Y - h / 2, x1 - x0, h, h / 2, rgb(0x000000, 110));
-    }
+    const float pad = DOCK_PAD, x0 = cxOf(0) - DOCK_R - pad, x1 = cxOf(dn - 1) + DOCK_R + pad, h = 2 * (DOCK_R + pad);
+    fillRound(x0, DOCK_Y - h / 2, x1 - x0, h, h / 2, rgb(0x000000, 110));   // напівпрозора темна капсула без канта
     for (int i = 0; i < dn; i++) {
         const float cx = cxOf(i), cy = DOCK_Y;
         const bool f = inDock && di == i;
         dockSp[i].step(f ? 1.06f : 1.f, dt, 6.5f, .4f);
-        const float r = DOCK_R * dockSp[i].x * pressScale("dock" + std::to_string(i));
+        const float r = DOCK_R * dockSp[i].x * pressScale("dock", i);
         dockFoc[i] = approach(dockFoc[i], f ? 1.f : 0.f, dt, 16);
         {   // кожен значок має свою коротку анімацію, коли на нього приходить фокус (як у стоковому HOME)
             const int item = dockAt(i);
@@ -268,71 +248,155 @@ void App::drawDock(float dt) {
             }
             nvgSave(vg);
             nvgTranslate(vg, cx, cy + dy); nvgRotate(vg, rot); nvgScale(vg, sc, sc); nvgTranslate(vg, -cx, -cy);
-            icon(item == 4 && kefir ? icons::Kefir : DOCK[item].icon, cx, cy, 24 * r / DOCK_R, mix(withA(INK, .85f), INK, dockFoc[i]));
+            icon(item == 4 && kefir ? icons::Kefir : DOCK[item].icon, cx, cy, 30 * r / DOCK_R, mix(withA(INK, .86f), INK, dockFoc[i]));
             nvgRestore(vg);
         }
-        hits.push_back({ { cx - 32, cy - 32, 64, 64 }, HDock, i, 0 });
+        hits.push_back({ { cx - DOCK_STEP / 2, cy - h / 2, DOCK_STEP, h }, HDock, i, 0 });
     }
     if (dockRingA > .01f) {
-        const float r = (DOCK_R * dockSp[di].x * pressScale("dock" + std::to_string(di)) + 5) * dockPop.x;
+        const float r = (DOCK_R * dockSp[di].x * pressScale("dock", di) + 6) * dockPop.x;
         const float ccx = cxOf(di);
         shimmerStroke(dockRingA, ccx - r, DOCK_Y - r, 2 * r, 2 * r, [&] { nvgCircle(vg, ccx, DOCK_Y, r - FOCUS_W / 2); });   // перелив, як у рамки плиток
     }
     dockLabelA = approach(dockLabelA, inDock ? 1.f : 0.f, dt, 14);
     if (dockLabelA > .01f)
-        textMid(dockAt(di) == 4 && kefir ? std::string("Kefir Hub") : T(DOCK[dockAt(di)].name), 14, Medium, cxOf(di), DOCK_Y + DOCK_R + 22 + (1 - dockLabelA) * 6, withA(INK, dockLabelA), Center);
+        textMid(dockAt(di) == 4 && kefir ? std::string("Kefir Hub") : T(DOCK[dockAt(di)].name), 15, Medium, cxOf(di), DOCK_Y + DOCK_R + 25 + (1 - dockLabelA) * 6, withA(INK, dockLabelA), Center);
 }
 
 void App::drawHints() {
-    std::vector<std::pair<std::string, std::string>> h;
+    struct Hint { const char* k; const char* l; };
+    Hint h[6]; int hn = 0;
+    std::string sortLbl;
+    auto add = [&](const char* k, const char* l) { if (hn < 6) h[hn++] = { k, l }; };
     switch (zone) {
     case ZRow:
-        if (!query.empty()) h.push_back({ "B", T("Скинути пошук") });
-        h.push_back({ "R", T("Бібліотека") });
-        h.push_back({ "−", T("Панель керування") });
-        h.push_back({ "+", T("Опції") });
-        if (sys::game::active() && isActive(gi)) h.push_back({ "X", T("Закрити гру") });
-        h.push_back({ "A", isActive(gi) ? T("Продовжити") : T("Запустити") });
+        if (!query.empty()) add("B", T("Скинути пошук"));
+        add("R", T("Бібліотека"));
+        add("+", T("Видалити"));
+        if (sys::game::active() && isActive(gi)) add("X", T("Закрити гру"));
+        add("A", isActive(gi) ? T("Продовжити") : T("Запустити"));
         break;
-    case ZDock: h = { { "B", T("Назад") }, { "A", T("Відкрити") } }; break;
-    case ZTop:  h = { { "B", T("Назад") }, { "A", T("Змінити профіль") } }; break;
-    case ZModal: h = { { "B", T("Назад") }, { "A", "OK" } }; break;
+    case ZDock: add("B", T("Назад")); add("A", T("Відкрити")); break;
+    case ZTop:  add("B", T("Назад")); add("A", T("Змінити профіль")); break;
+    case ZModal: add("B", T("Назад")); add("A", "OK"); break;
     case ZSet:
-        if (!setInItems) h = { { "B", T("Назад") }, { "A", T("Вибрати") } };
+        if (!setInItems) { add("B", T("Назад")); add("A", T("Вибрати")); }
         else {
             SetKind kd = sets[si].items[sj].kind;
-            h.push_back({ "B", T("Назад") });
-            if (kd == SChoice) h.push_back({ "← →", T("Змінити") });
-            else if (kd != SInfo) h.push_back({ "A", kd == SToggle ? T("Змінити") : "OK" });
+            add("B", T("Назад"));
+            if (kd == SChoice) add("← →", T("Змінити"));
+            else if (kd != SInfo) add("A", kd == SToggle ? T("Змінити") : "OK");
         }
         break;
     case ZLib:
         if (libTab == 0) {
             static const char* SORTS[3] = { "за назвою", "остання гра", "час у грі" };   // L / R — позначками біля вкладок
-            h = { { "Y", i18n::fmt(T("Сортування: %s"), T(SORTS[std::clamp(cfg.sort, 0, 2)])) } };
-            if (!view.empty()) h.push_back({ "A", isActive(lv(li)) ? T("Продовжити") : T("Запустити") });
+            sortLbl = i18n::fmt(T("Сортування: %s"), T(SORTS[std::clamp(cfg.sort, 0, 2)]));
+            add("Y", sortLbl.c_str());
+            if (!view.empty()) add("A", isActive(lv(li)) ? T("Продовжити") : T("Запустити"));
         } else {
-            if (!nros.empty()) h.push_back({ "A", T("Відкрити") });
+            if (!nros.empty()) add("A", T("Відкрити"));
         }
         break;
     case ZLock: break;
     }
-    const float cy = 720 - 30, gy = cy - 13;
+    const float cy = 720 - 32, gy = cy - 13;
+
+    // Зліва внизу (як на Switch 2): індикатор активних контролерів (портатив, пара Joy-Con, геймпад або 1 Joy-Con)
+    if (zone != ZLock && zone != ZSet && setA < .5f) {
+        const NVGcolor inkC = nvgRGBA(INK.r, INK.g, INK.b, INK.a);
+        const NVGcolor okC = nvgRGBA(0x5c, 0xcf, 0x5a, 255), lowC = nvgRGBA(0xe5, 0x53, 0x4b, 255);
+        const NVGcolor dimC = nvgRGBA(INK3.r, INK3.g, INK3.b, Uint8(INK3.a * .42f));
+        auto bars = [&](int bat, auto rectFn) {                   // згруповані виклики: щонайбільше 2 nvgFill замість 4
+            bat = std::clamp(bat, 0, 4);
+            if (bat > 0) {
+                nvgBeginPath(vg);
+                for (int i = 0; i < bat; i++) rectFn(i);
+                nvgFillColor(vg, bat <= 1 ? lowC : okC); nvgFill(vg);
+            }
+            if (bat < 4) {
+                nvgBeginPath(vg);
+                for (int i = bat; i < 4; i++) rectFn(i);
+                nvgFillColor(vg, dimC); nvgFill(vg);
+            }
+        };
+        auto hBars = [&](float x0, float y0, int bat, float bw = 5.8f, float gap = 2.4f) {
+            bars(bat, [&](int i) { nvgRoundedRect(vg, x0 + i * (bw + gap), y0, bw, 3.6f, 1.2f); });
+        };
+        auto vBars = [&](float x0, float yBot, int bat) {
+            bars(bat, [&](int i) { nvgRoundedRect(vg, x0, yBot - (i + 1) * 5.8f + 1.4f, 4.2f, 4.0f, 1.2f); });
+        };
+        if (pads.pro) {                                           // геймпад / Pro Controller з ручками + 4 поділки зверху
+            const float gx = EDGE + 2, gy0 = cy - 7;
+            hBars(gx + 3, gy0 - 10, pads.proBat, 6.f, 2.5f);
+            nvgBeginPath(vg);
+            nvgMoveTo(vg, gx + 9, gy0);
+            nvgLineTo(vg, gx + 27, gy0);
+            nvgQuadTo(vg, gx + 33, gy0, gx + 34.5f, gy0 + 6);
+            nvgLineTo(vg, gx + 36, gy0 + 15);
+            nvgQuadTo(vg, gx + 36.5f, gy0 + 20, gx + 32, gy0 + 20);
+            nvgQuadTo(vg, gx + 29, gy0 + 20, gx + 26.5f, gy0 + 14.5f);
+            nvgLineTo(vg, gx + 24, gy0 + 13.5f);
+            nvgLineTo(vg, gx + 12, gy0 + 13.5f);
+            nvgLineTo(vg, gx + 9.5f, gy0 + 14.5f);
+            nvgQuadTo(vg, gx + 7, gy0 + 20, gx + 4, gy0 + 20);
+            nvgQuadTo(vg, gx - 0.5f, gy0 + 20, gx, gy0 + 15);
+            nvgLineTo(vg, gx + 1.5f, gy0 + 6);
+            nvgQuadTo(vg, gx + 3, gy0, gx + 9, gy0);
+            nvgClosePath(vg);
+            nvgCircle(vg, gx + 11, gy0 + 6.5f, 2.2f); nvgPathWinding(vg, NVG_HOLE);
+            nvgCircle(vg, gx + 25, gy0 + 7.5f, 2.0f); nvgPathWinding(vg, NVG_HOLE);
+            nvgFillColor(vg, inkC); nvgFill(vg);
+            hits.push_back({ { EDGE - 8, cy - 24, 56, 48 }, HTopIcon, 3, 0 });
+        } else if (pads.left && pads.right) {                     // пара знятих Joy-Con L + R — обидві половинки за один nvgFill
+            const float topY = cy - 12, H0 = 24, W0 = 11.5f, t = 2.2f, R = 5.8f, lx = EDGE + 8, rx = lx + W0 + 4.5f;
+            vBars(EDGE, topY + H0, pads.leftBat);
+            nvgBeginPath(vg);
+            nvgRoundedRectVarying(vg, lx, topY, W0, H0, R, 1.2f, 1.2f, R);
+            nvgRoundedRectVarying(vg, lx + t, topY + t, W0 - 2 * t, H0 - 2 * t, R - t, 0, 0, R - t); nvgPathWinding(vg, NVG_HOLE);
+            nvgCircle(vg, lx + W0 * .5f, topY + 7.6f, 2.0f); nvgPathWinding(vg, NVG_SOLID);
+            nvgRoundedRectVarying(vg, rx, topY, W0, H0, 1.2f, R, R, 1.2f);
+            nvgCircle(vg, rx + W0 * .5f, topY + 15.2f, 2.15f); nvgPathWinding(vg, NVG_HOLE);
+            nvgFillColor(vg, inkC); nvgFill(vg);
+            vBars(rx + W0 + 3.8f, topY + H0, pads.rightBat);
+            hits.push_back({ { EDGE - 8, cy - 24, 62, 48 }, HTopIcon, 3, 0 });
+        } else if (pads.left || pads.right) {                     // один горизонтальний Joy-Con — весь силует за один nvgFill
+            const float sx = EDGE + 2, sy = cy - 5, W0 = 32, H0 = 15, t = 2.2f;
+            hBars(sx + 1, sy - 10, pads.left ? pads.leftBat : pads.rightBat, 5.8f, 2.4f);
+            nvgBeginPath(vg);
+            nvgRoundedRectVarying(vg, sx, sy, W0, H0, 1.5f, 1.5f, 7.5f, 7.5f);
+            nvgRoundedRectVarying(vg, sx + t, sy + t, W0 - 2 * t, H0 - 2 * t, 0, 0, 5.3f, 5.3f); nvgPathWinding(vg, NVG_HOLE);
+            nvgCircle(vg, sx + 9.5f, sy + 7.5f, 2.1f); nvgPathWinding(vg, NVG_SOLID);
+            nvgCircle(vg, sx + 22.5f, sy + 7.5f, 1.6f); nvgPathWinding(vg, NVG_SOLID);
+            nvgFillColor(vg, inkC); nvgFill(vg);
+            hits.push_back({ { EDGE - 8, cy - 24, 52, 48 }, HTopIcon, 3, 0 });
+        } else {                                                  // портатив: увесь корпус Switch зі стіками й екраном за один nvgFill
+            const float hx = EDGE, topY = cy - 12, H0 = 24, W0 = 52, jw = 11.5f, t = 2.2f, R = 6.2f;
+            nvgBeginPath(vg);
+            nvgRoundedRect(vg, hx, topY, W0, H0, R);
+            nvgRoundedRectVarying(vg, hx + t, topY + t, jw - 1.5f * t, H0 - 2 * t, R - t, 0, 0, R - t); nvgPathWinding(vg, NVG_HOLE);
+            nvgCircle(vg, hx + jw * .5f + .3f, topY + 7.6f, 2.0f); nvgPathWinding(vg, NVG_SOLID);
+            nvgRoundedRect(vg, hx + jw + .5f * t, topY + t, W0 - 2 * jw - .5f * t, H0 - 2 * t, 1.f); nvgPathWinding(vg, NVG_HOLE);
+            nvgCircle(vg, hx + W0 - jw * .5f, topY + 15.2f, 2.15f); nvgPathWinding(vg, NVG_HOLE);
+            nvgFillColor(vg, inkC); nvgFill(vg);
+            hits.push_back({ { EDGE - 8, cy - 24, 68, 48 }, HTopIcon, 3, 0 });
+        }
+    }
     float x = 1280 - EDGE;
     hintHits.clear();
-    for (int i = int(h.size()) - 1; i >= 0; i--) {
-        int lw = textWidth(h[i].second, 15, Medium);
-        float kw; float dummy = 0; keyGlyph(h[i].first, dummy, 0, true, kw);
+    for (int i = hn - 1; i >= 0; i--) {
+        int lw = textWidth(h[i].l, 15, Medium);
+        std::string ks(h[i].k);
+        float kw; float dummy = 0; keyGlyph(ks, dummy, 0, true, kw);
         float right = x;
         x -= lw;
-        textMid(h[i].second, 15, Medium, x, cy, INK);
+        textMid(h[i].l, 15, Medium, x, cy, INK);
         x -= 10 + kw;
-        float kx = x; keyGlyph(h[i].first, kx, gy, false, kw);
+        float kx = x; keyGlyph(ks, kx, gy, false, kw);
         // підказка — це й кнопка: торкання спрацьовує як натискання показаної клавіші
-        const std::string& k = h[i].first;
-        u64 btn = k == "A" ? HidNpadButton_A : k == "B" ? HidNpadButton_B : k == "X" ? HidNpadButton_X : k == "Y" ? HidNpadButton_Y
-                : k == "+" ? HidNpadButton_Plus : k == "−" ? HidNpadButton_Minus : k == "L R" ? HidNpadButton_R : k == "R" ? HidNpadButton_R : k == "L" ? HidNpadButton_L
-                : k == "← →" ? HidNpadButton_Right : 0;
+        u64 btn = ks == "A" ? HidNpadButton_A : ks == "B" ? HidNpadButton_B : ks == "X" ? HidNpadButton_X : ks == "Y" ? HidNpadButton_Y
+                : ks == "+" ? HidNpadButton_Plus : ks == "−" ? HidNpadButton_Minus : ks == "L R" ? HidNpadButton_R : ks == "R" ? HidNpadButton_R : ks == "L" ? HidNpadButton_L
+                : ks == "← →" ? HidNpadButton_Right : 0;
         if (btn) hintHits.push_back({ { x - 10, gy - 12, right - x + 20, 26 + 24 }, btn });
         x -= 32;
     }
@@ -355,7 +419,7 @@ void App::drawLibrary(float dt) {
         constexpr float IC = 26, GAP_I = 10, PL = 18, PR = 22, TH = 46, GAP = 8;
         float w[2], tot = 0;
         for (int t = 0; t < 2; t++) { w[t] = PL + IC + GAP_I + float(textWidth(names[t], 17, Semi)) + PR; tot += w[t]; }
-        const float cy = DOCK_Y, ty = cy - TH / 2;
+        const float cy = TOP_Y, ty = cy - TH / 2;
         float x = 640 - (tot + GAP) / 2, xs[2];
         for (int t = 0; t < 2; t++) { xs[t] = x; x += w[t] + GAP; }
         libTabSp.step(float(libTab), dt, 5.f, .72f);
@@ -519,9 +583,9 @@ void App::draw(float dt) {
     }
     drawLibrary(dt);
     drawTop();
-    if (libA < .99f) {                                    // меню у верхній панелі поступається вкладкам бібліотеки
+    if (libA < .99f) {                                    // док під картками від'їжджає вліво синхронно з рядом при переході в бібліотеку
         const size_t h0 = hits.size();
-        nvgSave(vg); nvgTranslate(vg, -120 * libA, 0); nvgGlobalAlpha(vg, 1 - libA);
+        nvgSave(vg); nvgTranslate(vg, -libSp.x * 220, 0); nvgGlobalAlpha(vg, 1 - libA);
         drawDock(dt);
         nvgRestore(vg);
         if (libA > .5f) hits.resize(h0);
@@ -567,7 +631,7 @@ void App::lockPress(u64 key) {
 void App::drawLock() {
     text(clockStr, 156, Semi, 60, 150, INK);
     textMid(dateStr, 24, Medium, 66, 372, INK2);
-    drawStatus(1280 - EDGE, DOCK_Y, false, false);            // той самий рядок статусу, що й на головному екрані (без годинника)
+    drawStatus(1280 - EDGE, TOP_Y, false, false);            // той самий рядок статусу, що й на головному екрані (без годинника)
     if (sys::game::active())
         for (auto& t : tiles) if (t.g.id == sys::game::id()) {
             if (t.icon) image(t.icon, 64, 600, 56, 56, 12); else fillRound(64, 600, 56, 56, 12, t.tint);

@@ -138,16 +138,6 @@ void App::startGame(int idx) {
     if (r < 0) { snd::play(snd::Error); notify(i18n::fmt("Не вдалося запустити «%s»", g.name.c_str())); }
 }
 
-void App::openOptions(int idx) {
-    if (idx < 0 || idx >= int(view.size())) return;
-    const auto& g = tiles[view[idx]].g;
-    Modal m = gameModal(&tiles[view[idx]], g.name);           // як на Switch 2: обкладинка, назва, дві кнопки на всю ширину
-    m.pair = true;
-    m.opts.push_back({ T("Видалити гру"), "", true, [this, idx] { confirmDelete(idx); } });
-    m.opts.push_back({ isActive(idx) ? T("Продовжити") : T("Грати"), "", false, [this, idx] { closeModal(); launch(idx); } });
-    openModal(std::move(m));
-}
-
 void App::confirmDelete(int idx) {
     if (idx < 0 || idx >= int(view.size())) return;
     const sys::Game g = tiles[view[idx]].g;
@@ -354,24 +344,33 @@ void App::press(u64 k) {
     if ((k & HidNpadButton_R) && (zone == ZRow || zone == ZDock || zone == ZTop)) { openLibrary(); return; }   // R — бібліотека
     if (zone == ZTop) {
         if (k & (HidNpadButton_AnyDown | HidNpadButton_B)) zone = ZRow;
-        if (k & HidNpadButton_AnyRight) { zone = ZDock; di = 0; }
-        if (k & HidNpadButton_A) { pressFx("top"); later([this] { openProfiles(); }); }
+        else if (k & HidNpadButton_A) { pressFx("top"); later([this] { openProfiles(); }); }
     } else if (zone == ZRow) {
-        if ((k & HidNpadButton_AnyLeft) && gi == 0) snd::play(snd::Limit);
-        if ((k & HidNpadButton_AnyRight) && gi >= n - 1) snd::play(snd::Limit);
-        if (k & HidNpadButton_AnyLeft) gi = std::max(0, gi - 1);
-        if (k & HidNpadButton_AnyRight) gi = std::min(n - 1, gi + 1);
-        if (k & HidNpadButton_AnyUp) zone = ZDock;
+        if (k & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight)) {
+            if ((k & HidNpadButton_AnyLeft) && gi == 0) snd::play(snd::Limit);
+            if ((k & HidNpadButton_AnyRight) && gi >= n - 1) snd::play(snd::Limit);
+            if (k & HidNpadButton_AnyLeft) gi = std::max(0, gi - 1);
+            if (k & HidNpadButton_AnyRight) gi = std::min(n - 1, gi + 1);
+        } else if (k & HidNpadButton_AnyUp) {
+            zone = ZTop; snd::play(snd::AccFocus);
+        } else if (k & HidNpadButton_AnyDown) {
+            zone = ZDock; snd::play(di == DOCK_ALBUM ? snd::AlbumFocus : snd::AppletFocus);
+        }
         if ((k & HidNpadButton_A) && n) { pressFx("tile" + std::to_string(gi)); int g = gi; later([this, g] { launch(g); }, .16f); }
-        if ((k & HidNpadButton_Plus) && n) openOptions(gi);
+        if ((k & HidNpadButton_Plus) && n) confirmDelete(gi);
         if ((k & HidNpadButton_X) && n && isActive(gi)) askCloseGame();   // як у стоковому меню: X на запущеній грі — підтвердження
 
         if ((k & HidNpadButton_B) && !query.empty()) { snd::play(snd::Back); query.clear(); rebuildView(); }
     } else if (zone == ZDock) {
-        if ((k & HidNpadButton_AnyLeft) && di == 0) { zone = ZTop; snd::play(snd::AccFocus); }   // ліворуч від меню — профіль
-        else if (k & HidNpadButton_AnyLeft) di = di - 1;
-        if (k & HidNpadButton_AnyRight) di = std::min(dockN() - 1, di + 1);
-        if (k & (HidNpadButton_AnyDown | HidNpadButton_B)) zone = ZRow;
+        if (k & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight)) {
+            if ((k & HidNpadButton_AnyLeft) && di == 0) snd::play(snd::Limit);
+            else if (k & HidNpadButton_AnyLeft) di = di - 1;
+            if ((k & HidNpadButton_AnyRight) && di >= dockN() - 1) snd::play(snd::Limit);
+            else if (k & HidNpadButton_AnyRight) di = std::min(dockN() - 1, di + 1);
+        } else if (k & HidNpadButton_AnyUp) {
+            zone = ZRow;
+        }
+        if (k & HidNpadButton_B) zone = ZRow;
         if (k & HidNpadButton_A) { pressFx("dock" + std::to_string(di)); dockIconT[di] = 0; int d = dockAt(di); later([this, d] { dockAction(d); }, .22f); }
     }
     if (gi < 0) gi = 0;
@@ -380,6 +379,41 @@ void App::press(u64 k) {
 void App::input(float dt) {
     padUpdate(&pad);
     u64 down = padGetButtonsDown(&pad), held = padGetButtons(&pad);
+
+    // Як у стоковому qlaunch: замінюємо сирі діагональні псевдокнопки стіка з HOS на 4-позиційний фільтр
+    // із вузьким вертикальним конусом і блокуванням осі під час гортання вліво/вправо, щоб не зривало в док чи профіль.
+    constexpr u64 STICK_PSEUDO =
+        HidNpadButton_StickLLeft | HidNpadButton_StickLRight | HidNpadButton_StickLUp | HidNpadButton_StickLDown |
+        HidNpadButton_StickRLeft | HidNpadButton_StickRRight | HidNpadButton_StickRUp | HidNpadButton_StickRDown;
+    u64 stickHeld = 0;
+    for (int s = 0; s < 2; s++) {
+        const HidAnalogStickState st = padGetStickPos(&pad, s);
+        const float fx = st.x / float(JOYSTICK_MAX), fy = st.y / float(JOYSTICK_MAX);
+        const float ax = std::fabs(fx), ay = std::fabs(fy);
+        const u64 bL = s == 0 ? HidNpadButton_StickLLeft  : HidNpadButton_StickRLeft;
+        const u64 bR = s == 0 ? HidNpadButton_StickLRight : HidNpadButton_StickRRight;
+        const u64 bU = s == 0 ? HidNpadButton_StickLUp    : HidNpadButton_StickRUp;
+        const u64 bD = s == 0 ? HidNpadButton_StickLDown  : HidNpadButton_StickRDown;
+        u64 cur = stickLatch[s];
+        if (cur == bL || cur == bR) {
+            const bool keepX = (cur == bL ? fx <= -.36f : fx >= .36f);
+            if (ay >= .72f && ay > ax * 2.2f) cur = fy > 0 ? bU : bD;     // явний перевід стіка строго по вертикалі
+            else if (!keepX) cur = (fx <= -.56f && ax > ay * 1.45f) ? bL : (fx >= .56f && ax > ay * 1.45f) ? bR : 0;
+        } else if (cur == bU || cur == bD) {
+            const bool keepY = (cur == bU ? fy >= .38f : fy <= -.38f);
+            if (ax >= .68f && ax > ay * 2.0f) cur = fx > 0 ? bR : bL;     // явний перевід стіка строго по горизонталі
+            else if (!keepY) cur = (fy >= .60f && ay > ax * 1.75f) ? bU : (fy <= -.60f && ay > ax * 1.75f) ? bD : 0;
+        } else if (fx * fx + fy * fy >= .58f * .58f) {
+            if (ax >= .54f && ax > ay * 1.45f) cur = fx > 0 ? bR : bL;
+            else if (ay >= .60f && ay > ax * 1.75f) cur = fy > 0 ? bU : bD;
+        }
+        stickLatch[s] = cur;
+        stickHeld |= cur;
+    }
+    const u64 stickDown = stickHeld & ~stickPrev;
+    stickPrev = stickHeld;
+    held = (held & ~STICK_PSEUDO) | stickHeld;
+    down = (down & ~STICK_PSEUDO) | stickDown;
     // повтор напрямків при утриманні
     const u64 dirs = HidNpadButton_AnyLeft | HidNpadButton_AnyRight | HidNpadButton_AnyUp | HidNpadButton_AnyDown;
     // хтось набирає комбінацію оверлею (Ultrahand/Tesla): кнопки комбінації меню не обробляє
@@ -448,7 +482,16 @@ void App::handleTap(float x, float y) {
             if (zone != ZRow || gi != h.idx) { zone = ZRow; gi = h.idx; return; }
             pressFx("tile" + std::to_string(gi)); int g = gi; later([this, g] { launch(g); }, .16f); return;
         }
-        case HDock: { zone = ZDock; di = h.idx; pressFx("dock" + std::to_string(di)); dockIconT[di] = 0; int d = dockAt(di); later([this, d] { dockAction(d); }, .22f); return; }
+        case HDock: {                                  // як у стоковому меню: перше торкання фокусує значок, друге — відкриває
+            if (zone != ZDock || di != h.idx) {
+                const bool fromOtherZone = zone != ZDock;
+                zone = ZDock; di = h.idx;
+                if (fromOtherZone) snd::play(di == DOCK_ALBUM ? snd::AlbumFocus : snd::AppletFocus);
+                return;
+            }
+            pressFx("dock" + std::to_string(di)); dockIconT[di] = 0; int d = dockAt(di); later([this, d] { dockAction(d); }, .22f);
+            return;
+        }
         case HAvatar: zone = ZTop; pressFx("top"); later([this] { openProfiles(); }); return;
         case HOpt: mi = h.idx; pressFx("opt" + std::to_string(mi)); if (modal.opts[mi].fn) later(modal.opts[mi].fn, .1f); return;
         case HShade: closeModal(); return;

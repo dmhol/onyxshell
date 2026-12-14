@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <dirent.h>
 #include <strings.h>
+#include "homeswitch.h"
 #include <sys/stat.h>
 #include <sys/stat.h>
 #include <cctype>
@@ -195,10 +196,9 @@ Pads pads() {
     HidPowerInfo l{}, r{}, s{};
     if (st & HidNpadStyleTag_NpadJoyDual) {
         hidGetNpadPowerInfoSplit(HidNpadIdType_No1, &l, &r);
-        p.left = l.is_powered || l.battery_level > 0; p.right = r.is_powered || r.battery_level > 0;
         p.left = true; p.right = true;
         p.leftBat = int(l.battery_level); p.rightBat = int(r.battery_level);
-    } else if (st & HidNpadStyleTag_NpadFullKey) {
+    } else if (st & (HidNpadStyleTag_NpadFullKey | HidNpadStyleTag_NpadSystemExt | HidNpadStyleTag_NpadSystem)) {
         hidGetNpadPowerInfoSingle(HidNpadIdType_No1, &s);
         p.pro = true; p.proBat = int(s.battery_level);
     } else if (st & HidNpadStyleTag_NpadJoyLeft) {
@@ -483,28 +483,23 @@ HblKey hblKey() {
 // Реальне споживання — з malloc: uordblks зайнято зараз, arena — до скількох купа доростала (назад вона не зменшується).
 
 // ---------- яке HOME-меню запускається ----------
-static const char* kHomeOn  = "sdmc:/atmosphere/contents/0100000000001000/exefs.nsp";
-static const char* kHomeOff = "sdmc:/atmosphere/contents/0100000000001000/exefs.nsp.off";
-
+// Меню, системний оверлей і onyxloader перемикаються разом (homeswitch.h), інакше після «оригінального меню»
+// лишається наш оверлей, а редактор Mii — зайнятий.
 Home homeState() {
-    if (access(kHomeOn, F_OK) == 0) return Home::Shell;
-    if (access(kHomeOff, F_OK) == 0) return Home::Original;
-    return Home::NotInstalled;
+    const int st = homeswState();
+    return st == 1 ? Home::Shell : st == 0 ? Home::Original : Home::NotInstalled;
 }
 
 bool useOriginalHome() {
-    if (access(kHomeOn, F_OK) != 0) return access(kHomeOff, F_OK) == 0;
-    remove(kHomeOff);                                   // стара вимкнена копія не завадить
-    int r = rename(kHomeOn, kHomeOff);
-    log("use original HOME: %d", r);
-    return r == 0;
+    const bool ok = homeswSet(0);
+    log("use original HOME (menu, overlay, loader): %d", int(ok));
+    return ok;
 }
 
 bool useShellHome() {
-    if (access(kHomeOn, F_OK) == 0) return true;
-    int r = rename(kHomeOff, kHomeOn);
-    log("use onyxshell HOME: %d", r);
-    return r == 0;
+    const bool ok = homeswSet(1);
+    log("use onyxshell HOME (menu, overlay, loader): %d", int(ok));
+    return ok;
 }
 
 bool deleteGame(u64 id) {

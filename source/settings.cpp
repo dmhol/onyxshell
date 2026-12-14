@@ -23,7 +23,7 @@ void App::reloadUsers() {
 
 void App::confirmHomeSwitch(bool toOriginal) {
     bool payload = sys::rebootGoesToPayload();
-    std::string sub = toOriginal ? T("Повернути onyxshell можна з hbmenu.") : "";
+    std::string sub = toOriginal ? T("Щоб повернути onyxshell, відкрий у hbmenu програму onyxshell і натисни A.") : "";
     if (sys::game::active()) sub += std::string(sub.empty() ? "" : " ") + T("Запущену гру буде закрито.");
     if (payload) sub += std::string(sub.empty() ? "" : " ") + T("У Hekate знову вибери Atmosphère.");
     Modal m{ toOriginal ? T("Перезавантажити в оригінальне меню?") : T("Повернути onyxshell?"), sub, {} };
@@ -179,7 +179,7 @@ void App::buildSettings() {
         s.items.push_back(info(T("Після перезавантаження"), st == sys::Home::Shell ? "onyxshell" : T("оригінальне меню")));
         if (st == sys::Home::Shell) {
             s.items.push_back(action(T("Перезавантажити в оригінальне меню"), "", [this](int) { confirmHomeSwitch(true); }));
-            s.items.back().sub = T("Там є всі системні налаштування; повернення — з hbmenu");
+            s.items.back().sub = T("Там є всі системні налаштування; повернення — програмою onyxshell у hbmenu");
         } else if (st == sys::Home::Original) {
             s.items.push_back(action(T("Повернути onyxshell"), "", [this](int) { confirmHomeSwitch(false); }));
             s.note = T("Зараз вимкнено: після перезавантаження стартує стандартне меню.");

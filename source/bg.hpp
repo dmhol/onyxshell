@@ -6,7 +6,7 @@
 // Фони: кольори, вбудовані анімації і свої файли з SD (картинки, GIF, відео).
 namespace bg {
 
-enum Kind { Solid, Waves, Stars, Fog, Topo, Image, Video };
+enum Kind { Solid, Waves, Contours, Stars, Fog, Topo, Image, Video };
 
 struct Option {
     std::string id;      // що зберігаємо в налаштуваннях
