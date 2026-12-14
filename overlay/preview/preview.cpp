@@ -92,7 +92,7 @@ int main(int argc, char** argv) {
     lui = {}; lui.on = true; lui.t0 = armGetSystemTick(); lui.fade = { 0, 0 };
     settle([](float dt) { drawLaunch(dt); }, 3); dump("11_launch_a_apart");          // ~0,05 с: половинки розсунуті
     settle([](float dt) { drawLaunch(dt); }, 37); dump("11_launch_b_snap");          // ~0,64 с: клацнули
-    settle([](float dt) { drawLaunch(dt); }, 230); dump("11_launch_c_fade");         // ~4,3 с: перед згасанням
+    settle([](float dt) { drawLaunch(dt); }, 188); dump("11_launch_c_part");         // ~3,65 с: розходяться перед наступним «клац»
     gfx::setLayerX(LX);                                                      // стани батареї в рядку статусу
     host::pct = 9;   open(); settle([](float dt) { draw(dt); }, 20); dump("12_battery_low");
     host::pct = 64; host::charger = true; open(); settle([](float dt) { draw(dt); }, 20); dump("13_battery_charging");

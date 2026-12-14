@@ -588,7 +588,7 @@ void drawOsd(float dt) {
 // Система (повідомлення 55) просить показати логотип гри. Як справжній оверлей, беремо з самої гри два файли її розділу логотипів
 // (ns, IApplicationManagerInterface 40 GetApplicationLogoData): NintendoLogo.png — напис видавця вгорі ліворуч.
 // Внизу праворуч замість анімації гри (майже завжди — стандартний логотип Switch) — наша: пара Joy-Con з'їжджається й клацає,
-// як на Switch 2 (перегляд — shell-preview/launch-anim.html). 56 — гра дозволила ховати, 57 — сховати негайно.
+// як на Switch 2, безшовним циклом (перегляд — overlay/preview/out/launch-loop.html, варіант А). 56 — гра дозволила ховати, 57 — сховати негайно.
 //
 // Вмикається по кроках (на консолі впала Зельда, коли анімація крутилась довше за мить; тоді GIF розбирався на ходу старим stb).
 // Крок — число у sdmc:/config/onyxshell/splash.txt (читається на кожному запуску гри, без перезбирання):
@@ -597,7 +597,7 @@ void drawOsd(float dt) {
 //   3 — повна анімація Joy-Con
 constexpr int kSplashStageDefault = 3;
 const char* kSplashStageFile = "sdmc:/config/onyxshell/splash.txt";
-// Наша анімація: знак 72×72 з правим нижнім кутом у (1216, 676); полотно 136×104 з запасом на розсунуті половинки й віддалення
+// Наша анімація: знак 72×72 з правим нижнім кутом у (1216, 676); полотно 136×104 з запасом на розсунуті й нахилені половинки
 constexpr int JOY_CW = 136, JOY_CH = 104, JOY_X = 1216 - 72 - 32, JOY_Y = 676 - 72 - 16;
 
 int splashStage() {
@@ -610,7 +610,7 @@ struct LaunchUi {
     bool on = false, ready = false, force = false; u64 t0 = 0; float readyAt = 0; Spring fade;
     int stage = kSplashStageDefault;
     u8* canvas = nullptr;                         // поточний кадр анімації Joy-Con (JOY_CW×JOY_CH, пряма прозорість)
-    float joyKey[4] = { 1e9f, 0, 0, 0 };          // параметри намальованого кадру: перемальовуємо лише на зміну
+    float joyKey[2] = { 1e9f, 0 };                // зсув і нахил намальованого кадру: перемальовуємо лише на зміну
     int framesShown = 0; bool movieDirty = false;
     float bgA = -1, movieA = -1;                  // останні показані прозорості — шар оновлюється лише на зміну
 } lui;
@@ -639,20 +639,21 @@ float splashAlpha(float t, float since) {
     return std::min(inA, outA);
 }
 
-// Анімація Joy-Con, цикл 5,2 с (як у перегляді): половинки розсунуті й нахилені, пауза, різке «клац» з відскоком,
-// тримаються, згасають; нове коло проявляється з віддаленням. dx — зсув лівої половинки (у сітці значка 36), rot — нахил (°).
-struct JoyPose { float dx, rot, scale, alpha; };
+// Анімація Joy-Con, безшовний цикл 4,6 с (перегляд — overlay/preview/out/launch-loop.html, варіант А): половинки розсунуті й нахилені,
+// пауза, різке «клац» з відскоком, тримаються, плавно розходяться назад — і знову. Пара не зникає, тож у циклі немає стику.
+// dx — зсув лівої половинки (у сітці значка 36), rot — її нахил (°); права — дзеркально.
+struct JoyPose { float dx, rot; };
 JoyPose joyPose(float t) {
-    const float p = std::fmod(t, 5.2f) / 5.2f * 100.f;
-    auto lerp = [](float a, float b, float u) { return a + (b - a) * u; };
-    JoyPose q{ 0, 0, 1, 1 };
-    if (p < 9) { q.dx = -9; q.rot = -10; }
-    else if (p < 14) { const float u = (p - 9) / 5, e = u * u * u; q.dx = lerp(-9, 1, e); q.rot = lerp(-10, 1.5f, e); }        // з прискоренням
-    else if (p < 16.5f) { const float u = (p - 14) / 2.5f, e = 1 - (1 - u) * (1 - u); q.dx = lerp(1, -1, e); q.rot = lerp(1.5f, -.5f, e); }   // відскок
-    else if (p < 19) { const float u = (p - 16.5f) / 2.5f; q.dx = lerp(-1, 0, u); q.rot = lerp(-.5f, 0, u); }
-    if (p < 6) { const float u = p / 6, e = 1 - (1 - u) * (1 - u); q.scale = lerp(1.12f, 1, e); }                              // віддалення на початку кола
-    q.alpha = p < 84 ? 1.f : p < 92 ? 1 - (p - 84) / 8 : 0.f;
-    return q;
+    constexpr float kApartDx = -9, kApartRot = -10;
+    const float s = std::fmod(t, 4.6f);
+    auto mix = [](float a0, float r0, float a1, float r1, float e) { return JoyPose{ a0 + (a1 - a0) * e, r0 + (r1 - r0) * e }; };
+    if (s < .35f) return { kApartDx, kApartRot };
+    if (s < .61f) { const float u = (s - .35f) / .26f; return mix(kApartDx, kApartRot, 1, 1.5f, u * u * u); }               // з прискоренням
+    if (s < .74f) { const float u = (s - .61f) / .13f; return mix(1, 1.5f, -1, -.5f, 1 - (1 - u) * (1 - u)); }               // відскок
+    if (s < .87f) { const float u = (s - .74f) / .13f; return mix(-1, -.5f, 0, 0, u); }
+    if (s < 3.2f) return { 0, 0 };
+    if (s < 4.1f) { const float u = (s - 3.2f) / .9f; return mix(0, 0, kApartDx, kApartRot, u * u * (3 - 2 * u)); }          // плавно розходяться
+    return { kApartDx, kApartRot };
 }
 // Кадр анімації на полотно: половинки з тих самих фігур, що й значок «Оболонки» (icons::Joycons), кожна — зі своїм зсувом і нахилом
 void drawJoyFrame(u8* canvas, const JoyPose& q) {
@@ -674,7 +675,7 @@ void drawJoyFrame(u8* canvas, const JoyPose& q) {
         for (int i = 0; i < n; i++) {
             const float x = v[2 * i] - px, y = v[2 * i + 1] - py;
             const float gx = px + dx + x * c - y * s, gy = py + x * s + y * c;              // нахил навколо центру половинки
-            v[2 * i] = 32 + (18 + (gx - 18) * q.scale) * 2; v[2 * i + 1] = 16 + (18 + (gy - 18) * q.scale) * 2;   // віддалення, сітка 36 → 72 px
+            v[2 * i] = 32 + gx * 2; v[2 * i + 1] = 16 + gy * 2;                                // сітка 36 → 72 px
         }
         polygons(v, counts, left ? 3 : 2, rgb(0xffffff));
     };
@@ -695,11 +696,10 @@ void drawLaunch(float dt) {
         if (!lui.canvas) lui.canvas = (u8*)calloc(size_t(JOY_CW) * JOY_CH, 4);
         if (lui.canvas) {
             const JoyPose q = joyPose(lui.stage >= 3 ? t : 0.f);
-            joyA = q.alpha;
-            const float key[4] = { q.dx, q.rot, q.scale, 0 };
-            if (std::fabs(key[0] - lui.joyKey[0]) > .02f || std::fabs(key[1] - lui.joyKey[1]) > .02f || std::fabs(key[2] - lui.joyKey[2]) > .0005f) {
+            joyA = 1.f;
+            if (std::fabs(q.dx - lui.joyKey[0]) > .02f || std::fabs(q.rot - lui.joyKey[1]) > .02f) {
                 drawJoyFrame(lui.canvas, q);
-                for (int k = 0; k < 4; k++) lui.joyKey[k] = key[k];
+                lui.joyKey[0] = q.dx; lui.joyKey[1] = q.rot;
                 lui.movieDirty = true; lui.framesShown++;
             }
             if (std::fabs(joyA - lui.movieA) > .002f) lui.movieDirty = true;
