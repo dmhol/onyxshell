@@ -42,7 +42,7 @@ struct Pads {
 };
 Pads pads();
 
-bool  wifiEnabled();    void  setWifi(bool on);
+bool  wifiEnabled();    bool  setWifi(bool on);
 bool  bluetoothEnabled(); void setBluetooth(bool on);
 
 std::string firmware();
@@ -84,7 +84,7 @@ std::string ipAddress();
 std::string macAddress();
 
 // ---- системні вікна, як є ----
-int  connectNetwork();                  // 1 — вікно показано, 0 — уже підключено, -1 — помилка
+bool showNetworkSettings();
 bool createUser();
 bool editUserName(AccountUid uid);
 bool editUserIcon(AccountUid uid);
@@ -120,6 +120,8 @@ struct Nro { std::string path, name; std::vector<u8> iconJpg; u64 size = 0; bool
 // Пошук іде у фоні. Файли з тим самим шляхом і розміром, що в prev, не перечитуються: такий запис повертається
 // з same = true і без значка — значок (і вже готову текстуру) інтерфейс бере зі свого старого списку.
 // У потік ідуть лише шлях, назва й розмір, без даних значків.
+bool canDeleteNro(const Nro& n);
+bool deleteNro(const Nro& n);
 void startScanNros(const std::vector<Nro>& prev = {});
 bool nrosReady();
 std::vector<Nro> takeNros();                // забирає готовий список (відсортований за назвою)

@@ -190,8 +190,9 @@ static void closeGame() {
 }
 
 // ---------- вікна: інтерфейс і Альбом ----------
-static AppletHolder g_ui, g_album;
-static bool g_uiOpen = false, g_uiReady = false, g_albumOpen = false, g_albumPending = false;
+static AppletId g_windowId = AppletId_LibraryAppletPhotoViewer;
+static AppletHolder g_ui, g_window;
+static bool g_uiOpen = false, g_uiReady = false, g_windowOpen = false, g_windowPending = false;
 static double g_uiStartedAt = 0, g_uiExitAskedAt = -1;
 static int g_uiQuickFails = 0;
 static bool g_bootMarked = false;
@@ -391,21 +392,32 @@ static bool launchUi(u64 flags) {
     return true;
 }
 
-static void openAlbum() {
-    Result rc = appletCreateLibraryApplet(&g_album, AppletId_LibraryAppletPhotoViewer, LibAppletMode_AllForeground);
-    log("album: create 0x%X", rc);
-    if (R_FAILED(rc)) { launchUi(FlagAfterAlbum); return; }
-    LibAppletArgs args;
-    libappletArgsCreate(&args, 0x10000);
-    libappletArgsSetPlayStartupSound(&args, true);
-    libappletArgsPush(&args, &g_album);
-    u8 mode = AlbumLaArg_ShowAllAlbumFilesForHomeMenu;
-    AppletStorage st;
-    if (R_SUCCEEDED(appletCreateStorage(&st, 1))) { appletStorageWrite(&st, 0, &mode, 1); appletHolderPushInData(&g_album, &st); }
-    rc = appletHolderStart(&g_album);
-    log("album: start 0x%X", rc);
-    if (R_FAILED(rc)) { appletHolderClose(&g_album); launchUi(FlagAfterAlbum); return; }
-    g_albumOpen = true;
+// Альбом і налаштування мережі використовують один слот після виходу інтерфейсу.
+static void openSystemWindow() {
+    const bool net = g_windowId == AppletId_LibraryAppletNetConnect;
+    const char* name = net ? "netConnect" : "album";
+    Result rc = appletCreateLibraryApplet(&g_window, g_windowId, LibAppletMode_AllForeground);
+    log("%s: create 0x%X", name, rc);
+    if (R_SUCCEEDED(rc)) {
+        LibAppletArgs args;
+        libappletArgsCreate(&args, net ? 1 : 0x10000);
+        libappletArgsSetPlayStartupSound(&args, true);
+        rc = libappletArgsPush(&args, &g_window);
+        if (R_SUCCEEDED(rc)) {
+            if (net) {
+                const u32 homeMenuMode = 1; // повний список мереж, навіть за активного з'єднання
+                rc = libappletPushInData(&g_window, &homeMenuMode, sizeof homeMenuMode);
+            } else {
+                const u8 mode = AlbumLaArg_ShowAllAlbumFilesForHomeMenu;
+                rc = libappletPushInData(&g_window, &mode, sizeof mode);
+            }
+        }
+        if (R_SUCCEEDED(rc)) rc = appletHolderStart(&g_window);
+        log("%s: start 0x%X", name, rc);
+        if (R_SUCCEEDED(rc)) { g_windowOpen = true; return; }
+        appletHolderClose(&g_window);
+    }
+    launchUi(net ? (FlagAfterNetwork | FlagNetworkError) : FlagAfterAlbum);
 }
 
 // ---------- кнопка HOME ----------
@@ -416,7 +428,7 @@ static double g_homeAt = -10;
 static void onHome() {
     if (nowSec() - g_homeAt < .4f) return;                     // те саме натискання прийшло іншим шляхом
     g_homeAt = nowSec();
-    if (g_albumOpen) { Result rc = appletHolderRequestExit(&g_album); log("HOME: close album 0x%X", rc); return; }
+    if (g_windowOpen) { Result rc = appletHolderRequestExit(&g_window); log("HOME: close system applet 0x%X", rc); return; }
     if (g_uiOpen && !g_uiReady) {                               // у вікні зараз hbmenu чи інша .nro — закрити її, onyxloader поверне інтерфейс
         Result rc = appletHolderRequestExit(&g_ui); g_uiExitAskedAt = nowSec();
         log("HOME: close homebrew 0x%X", rc);
@@ -497,7 +509,15 @@ static void handleCommand(const Msg& m) {
     case CloseGame: closeGame(); reply(1); break;
     case MenuFront: { Result rc = appletRequestToGetForeground(); log("menu to foreground: 0x%X", rc); break; }
     case Sleep: { Result rc = appletStartSleepSequence(true); log("sleep: 0x%X", rc); break; }
-    case OpenAlbum: remove(kWantAlbum); g_albumPending = true; g_uiReady = false; g_uiExitAskedAt = nowSec(); log("ui asks for album"); break;
+    case OpenNetwork:
+    case OpenAlbum:
+        remove(kWantAlbum);
+        g_windowId = m.kind == OpenNetwork ? AppletId_LibraryAppletNetConnect : AppletId_LibraryAppletPhotoViewer;
+        g_windowPending = true;
+        g_uiReady = false;
+        g_uiExitAskedAt = nowSec();
+        log("ui requests system applet %u", unsigned(g_windowId));
+        break;
     case Leaving: g_uiReady = false; log("ui leaving (homebrew next)"); break;
     default: log("unknown command %u", m.kind); break;
     }
@@ -513,33 +533,40 @@ static void pollUi() {
         appletStorageClose(&st);
         if (m.magic == MAGIC) handleCommand(m);
     }
-    if (!g_albumPending && access(kWantAlbum, F_OK) == 0) {
+    if (!g_windowPending && access(kWantAlbum, F_OK) == 0) {
         remove(kWantAlbum);
-        g_albumPending = true; g_uiReady = false; g_uiExitAskedAt = nowSec();
+        g_windowId = AppletId_LibraryAppletPhotoViewer;
+        g_windowPending = true; g_uiReady = false; g_uiExitAskedAt = nowSec();
         log("ui asks for album (flag)");
     }
-    if (g_uiExitAskedAt >= 0 && nowSec() - g_uiExitAskedAt > (g_albumPending ? 3.0 : 6.0)) {   // вікно не закрилось по проханню
-        log("%s did not exit, terminate", g_albumPending ? "ui (album)" : "homebrew");
+    if (g_uiExitAskedAt >= 0 && nowSec() - g_uiExitAskedAt > (g_windowPending ? 3.0 : 6.0)) {   // вікно не закрилось по проханню
+        log("%s did not exit, terminate", g_windowPending ? "ui (system applet)" : "homebrew");
         appletHolderTerminate(&g_ui); g_uiExitAskedAt = -1;
     }
     if (!appletHolderCheckFinished(&g_ui)) return;
     LibAppletExitReason why = appletHolderGetExitReason(&g_ui);
     appletHolderClose(&g_ui);
     g_uiOpen = false;
-    const bool quick = !g_uiReady && !g_albumPending && nowSec() - g_uiStartedAt < 10;
+    const bool quick = !g_uiReady && !g_windowPending && nowSec() - g_uiStartedAt < 10;
     log("ui finished, reason %d%s", int(why), quick ? " (before ready)" : "");
     g_uiReady = false;
-    if (g_albumPending) { g_albumPending = false; openAlbum(); return; }
+    if (g_windowPending) { g_windowPending = false; openSystemWindow(); return; }
     if (quick && ++g_uiQuickFails >= 3) fallBackToStockMenu("interface fails to start");
     launchUi(0);
 }
 
-static void pollAlbum() {
-    if (!g_albumOpen || !appletHolderCheckFinished(&g_album)) return;
-    log("album finished, reason %d", int(appletHolderGetExitReason(&g_album)));
-    appletHolderClose(&g_album);
-    g_albumOpen = false;
-    launchUi(FlagAfterAlbum);
+static void pollSystemWindow() {
+    if (!g_windowOpen || !appletHolderCheckFinished(&g_window)) return;
+    const auto reason = appletHolderGetExitReason(&g_window);
+    log("system applet %u finished, reason %d", unsigned(g_windowId), int(reason));
+    appletHolderClose(&g_window);
+    g_windowOpen = false;
+    u64 flags = FlagAfterAlbum;
+    if (g_windowId == AppletId_LibraryAppletNetConnect) {
+        flags = FlagAfterNetwork;
+        if (reason == LibAppletExitReason_Abnormal || reason == LibAppletExitReason_Unexpected) flags |= FlagNetworkError;
+    }
+    launchUi(flags);
 }
 
 static int popGeneralChannel() {
@@ -615,7 +642,7 @@ int main(int, char**) {
             // 1 / 2 — передній план / фон самого ядра: ядро йде у фон, щойно поверх нього відкривається будь-яке його вікно,
             // зокрема сам інтерфейс. Інтерфейсу їх не пересилаємо — свої 1 / 2 він отримує від системи сам.
             case 22: case 26:
-                if (msg == 22 && (g_albumOpen || !g_uiReady)) { Result rc = appletStartSleepSequence(true); log("sleep (no ui): 0x%X", rc); }
+                if (msg == 22 && (g_windowOpen || !g_uiReady)) { Result rc = appletStartSleepSequence(true); log("sleep (no ui): 0x%X", rc); }
                 else sendEvent(msg);
                 break;
             case 51: { Result r = appletApproveToDisplay(); log("approve to display: 0x%X", r); break; }
@@ -651,7 +678,7 @@ int main(int, char**) {
             log("menu to foreground: 0x%X", rc);
         }
         pollUi();
-        pollAlbum();
+        pollSystemWindow();
         ovPoll();
         if (!g_bootMarked && g_readyAt >= 0 && nowSec() - g_readyAt > 5) {   // інтерфейс живе 5 с — старт вдався
             if (FILE* f = fopen(kGuard, "w")) { fputs("0", f); fclose(f); }

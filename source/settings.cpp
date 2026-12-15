@@ -76,13 +76,16 @@ void App::buildSettings() {
     {
         SetSection s{ T("Інтернет"), "", {}, icons::Wifi };
         std::string net = sys::ssid();
-        s.items.push_back(action(T("Підключитися до мережі"), "", [this](int) {
-            if (!sys::wifiEnabled()) { notify(T("Спершу ввімкни Wi-Fi")); return; }
-            int r = sys::connectNetwork();
-            if (r == 0) notify(i18n::fmt("Уже підключено: %s", sys::ssid().c_str()));
-            else if (r < 0) { snd::play(snd::Error); notify(T("Не вдалося відкрити вікно підключення")); }
+        const bool wifi = sys::wifiEnabled();
+        s.items.push_back(toggle("Wi-Fi", wifi, [this, wifi](int) {
+            if (!sys::setWifi(!wifi)) notify(T("Не вдалося змінити стан Wi-Fi"));
         }));
-        s.items.back().sub = T("Системне вікно вибору мережі");
+        if (wifi) s.items.push_back(action(T("Налаштування мережі"), "", [this](int) {
+            if (!sys::showNetworkSettings()) {
+                snd::play(snd::Error);
+                notify(T("Не вдалося відкрити вікно підключення"));
+            }
+        }));
         s.items.push_back(info(T("Мережа"), net.empty() ? T("Не підключено") : net));
         s.items.push_back(info(T("IP-адреса"), net.empty() ? "—" : sys::ipAddress()));
         s.items.push_back(info(T("MAC-адреса"), sys::macAddress()));

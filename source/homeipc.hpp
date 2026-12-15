@@ -20,9 +20,10 @@ enum Kind : u32 {
     MenuFront  = 14,
     Sleep      = 15,
     OpenAlbum  = 16,    // після цього інтерфейс закривається; система відкриває Альбом, потім знову інтерфейс
+    OpenNetwork = 18,   // системний вибір мережі після закриття інтерфейсу
     Leaving    = 17,    // інтерфейс закривається сам (наприклад, щоб onyxloader запустив hbmenu)
 };
-enum : u64 { FlagBoot = 1, FlagAfterAlbum = 2 };
+enum : u64 { FlagBoot = 1, FlagAfterAlbum = 2, FlagAfterNetwork = 4, FlagNetworkError = 8 };
 struct Msg { u32 magic = MAGIC; u32 kind = 0; u64 a = 0, b = 0, c = 0; };
 constexpr const char* UI_NRO = "sdmc:/config/onyxshell/onyxshell.nro";
 }

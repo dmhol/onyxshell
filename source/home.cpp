@@ -268,7 +268,7 @@ void App::drawHints() {
     case ZRow:
         if (!query.empty()) add("B", T("Скинути пошук"));
         add("R", T("Бібліотека"));
-        add("+", T("Видалити"));
+        if (gi < rowN && tiles[view[gi]].nro.empty() && tiles[view[gi]].g.id != sys::kAppSlotId) add("+", T("Видалити"));
         if (sys::game::active() && isActive(gi)) add("X", T("Закрити гру"));
         add("A", isActive(gi) ? T("Продовжити") : T("Запустити"));
         break;
@@ -289,15 +289,12 @@ void App::drawHints() {
             static const char* SORTS[3] = { "за назвою", "остання гра", "час у грі" };   // L / R — позначками біля вкладок
             sortLbl = i18n::fmt(T("Сортування: %s"), T(SORTS[std::clamp(cfg.sort, 0, 2)]));
             add("Y", sortLbl.c_str());
-            if (!libOrd.empty()) {                             // X — дія для вибраної гри: на головну чи з головної
-                add("X", onHome(tiles[view[lv(li)]]) ? T("Прибрати з головної") : T("На головну"));
-                add("A", isActive(lv(li)) ? T("Продовжити") : T("Запустити"));
-            }
-        } else if (!nros.empty()) {
-            const std::string& p = nros[std::clamp(hi, 0, int(nros.size()) - 1)].path;
-            const bool pinned = std::any_of(cfg.pins.begin(), cfg.pins.end(), [&](auto& q) { return q.second == p; });
-            add("X", pinned ? T("Прибрати з головної") : T("На головну"));
-            add("+", T("Як аплет")); add("A", T("Відкрити"));
+        }
+        if (libTab ? !nros.empty() : !libOrd.empty()) {
+            const bool active = libraryActive();
+            add("+", T("Опції"));
+            if (active) add("X", libTab ? T("Закрити") : T("Закрити гру"));
+            add("A", active ? T("Продовжити") : libTab ? T("Відкрити") : T("Запустити"));
         }
         break;
     case ZLock: break;

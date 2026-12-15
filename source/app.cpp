@@ -80,7 +80,10 @@ void App::updateStatus() {
     }
     if (p.charger || p.percent > 20) lowWarned = false;
     pw = p;
+    const auto previousNet = nt;
     nt = sys::net();
+    if (zone == ZSet && si == 1 && (previousNet.connected != nt.connected || previousNet.wifiEnabled != nt.wifiEnabled))
+        buildSettings();
     sys::Pads pd = sys::pads();
     if (statusInit && pd.any() != pads.any()) notify(pd.any() ? T("Контролер під'єднано") : T("Контролер від'єднано"));
     pads = pd;
@@ -91,14 +94,22 @@ void App::updateStatus() {
 }
 
 // ---------- дії ----------
+// Слот спільний для всіх .nro. Після системного аплета інтерфейс стартує заново.
+static constexpr auto RUNNING_NRO = "sdmc:/config/onyxshell/running_nro.txt";
+
 void App::askCloseGame() {
     Modal m = gameModal(tileOf(sys::game::id()), T("Закрити гру?"));
+    if (zone == ZLib && libTab == 1 && libraryActive()) {
+        m = Modal{ i18n::fmt("Закрити «%s»?", nros[hi].name.c_str()), "", {} };
+        m.icon = nroIcon[hi];
+    }
     m.pair = true;
     m.opts = { { T("Ні"), "", false, [this] { closeModal(); } },
                { T("Закрити"), "", false, [this] {
                    closeModal();
                    const u64 gid = sys::game::id();
                    sys::game::close();
+                   if (gid == sys::kAppSlotId) remove(RUNNING_NRO);
                    gameShown = false;
                    rebuildView(gid);
                } } };
@@ -119,9 +130,19 @@ void App::launch(int idx) {
     }
     const auto& g = tiles[view[idx]].g;
     if (sys::game::active()) {
-        if (sys::game::id() == g.id) { giveScreenToGame(); return; }     // та сама гра — просто повертаємось
+        if (sys::game::id() == g.id && (g.id != sys::kAppSlotId || runningNro == appNro)) { giveScreenToGame(); return; }     // та сама гра — просто повертаємось
         Modal m = gameModal(tileOf(sys::game::id()), T("Закрити гру й запустити іншу?"));
         m.cover2 = tiles[view[idx]].icon; m.pair = true;
+        if (sys::game::id() == sys::kAppSlotId && !runningNro.empty()) {
+            m.icon = {};
+            for (size_t i = 0; i < nros.size(); ++i)
+                if (nros[i].path == runningNro) { m.icon = nroIcon[i]; break; }
+        }
+        if (g.id == sys::kAppSlotId && !appNro.empty()) {
+            m.cover2 = {};
+            for (size_t i = 0; i < nros.size(); ++i)
+                if (nros[i].path == appNro) { m.cover2 = nroIcon[i]; break; }
+        }
         m.opts = { { T("Ні"), "", false, [this] { closeModal(); } },
                    { T("Запустити"), "", false, [this, idx] { closeModal(); sys::game::close(); launch(idx); } } };
         openModal(std::move(m));
@@ -147,9 +168,19 @@ void App::startGame(int idx) {
         else if (users.size() == 1) uid = users[0].uid;     // один профіль і вибір пропускається
     }
     launchUser = -1;
-    if (gid == sys::kAppSlotId) { sys::setAppRequest(appNro); appNro.clear(); }   // що відкриє onyxloader у слоті гри
+    if (gid == sys::kAppSlotId && !sys::setAppRequest(appNro)) {
+        snd::play(snd::Error); notify(T("Не вдалося записати запит на SD-карту")); return;
+    }   // що відкриє onyxloader у слоті гри
     int r = sys::game::start(gid, g.startupUser, uid);
     if (r > 0) {
+        if (gid == sys::kAppSlotId) {
+            runningNro = appNro;
+            if (runningNro.empty()) remove(RUNNING_NRO);
+            else if (FILE* f = fopen(RUNNING_NRO, "wb")) {
+                fwrite(runningNro.data(), 1, runningNro.size(), f);
+                fclose(f);
+            }
+        }
         inFront = false;
         for (auto& t : tiles) if (t.g.id == gid) t.g.lastPlayed = nowPosix ? nowPosix : t.g.lastPlayed + 1;   // статистика системи оновиться пізніше
         { std::vector<sys::Game*> all; for (auto& t : tiles) all.push_back(&t.g); sys::refreshRecordTimes(all); }   // ядро вже «торкнулось» запису
@@ -161,6 +192,7 @@ void App::startGame(int idx) {
 
 void App::confirmDelete(int idx) {
     if (idx < 0 || idx >= int(view.size())) return;
+    if (!tiles[view[idx]].nro.empty() || tiles[view[idx]].g.id == sys::kAppSlotId) return;
     const sys::Game g = tiles[view[idx]].g;
     Modal m = gameModal(&tiles[view[idx]], T("Гру буде видалено."));
     m.sub = T("Щоб грати знову, її доведеться встановити заново.");
@@ -172,9 +204,15 @@ void App::confirmDelete(int idx) {
             closeModal();
             if (sys::game::active() && sys::game::id() == g.id) sys::game::close();
             if (!sys::deleteGame(g.id)) { snd::play(snd::Error); notify(i18n::fmt("Не вдалося видалити «%s»", g.name.c_str())); return; }
+            const u64 keep = gi < rowN ? tiles[view[gi]].g.id : 0;
+            modalA = 0; modal.icon = {};
+            view.clear();   // після erase старі індекси вже недійсні
             for (int i = 0; i < int(tiles.size()); i++)
                 if (tiles[i].g.id == g.id) { freeImage(tiles[i].icon); tiles.erase(tiles.begin() + i); break; }
-            rebuildView();
+            rebuildView(keep);
+            li = std::min(li, std::max(0, int(libOrd.size()) - 1));
+            libFreeRow[0] = -1;
+            if (libOrd.empty()) { libScroll = 0; libRingInit = false; }
             notify(i18n::fmt("«%s» видалено", g.name.c_str()));
         } } };
     openModal(std::move(m));
@@ -283,6 +321,7 @@ void App::rebuildPinned() {
         if (same && have == want.size()) return;
     }
     const u64 keep = gi < rowN ? tiles[view[gi]].g.id : 0;
+    view.clear();  // індекси зміняться після видалення закріплених плиток
     for (int i = int(tiles.size()) - 1; i >= 0; i--)
         if (!tiles[i].nro.empty()) { freeImage(tiles[i].icon); tiles.erase(tiles.begin() + i); }
     for (auto& p : cfg.pins)
@@ -298,7 +337,88 @@ void App::rebuildPinned() {
     rebuildView(keep);
 }
 
-// X у бібліотеці: вибрана гра чи .nro — на головну або з головної. Ефект одразу, коротке сповіщення.
+void App::libraryOptions() {
+    const bool hb = libTab == 1;
+    const Tile* t = hb ? nullptr : &tiles[view[lv(li)]];
+    const std::string path = hb ? nros[hi].path : "";
+    const u64 id = hb ? 0 : t->g.id;
+    Modal m = gameModal(t, hb ? nros[hi].name : t->g.name);
+    if (hb) m.icon = nroIcon[hi];
+    const bool pinned = hb ? std::any_of(cfg.pins.begin(), cfg.pins.end(),
+        [&](const auto& p) { return p.second == path; }) : onHome(*t);
+    // Після зміни сортування не застосовувати дію до сусідньої плитки.
+    auto select = [this, hb, id, path] {
+        closeModal();
+        if (hb) {
+            for (int k = 0; k < int(nros.size()); ++k)
+                if (nros[k].path == path) { hi = k; return true; }
+        } else {
+            for (int k = 0; k < int(libOrd.size()); ++k)
+                if (tiles[view[lv(k)]].g.id == id) { li = k; return true; }
+        }
+        return false;
+    };
+    m.opts.push_back({ pinned ? T("Прибрати з головної") : T("На головну"), "", false,
+        [this, select] { if (select()) toggleHome(); } });
+    if (libraryActive()) m.opts.push_back({ T("Закрити"), "", false,
+        [this, select] { if (select() && libraryActive()) askCloseGame(); } });
+    if (hb && !libraryActive()) {
+        m.opts.push_back({ T("Як аплет"), "", false, [this, path, select] { if (select()) openNro(path, true); } });
+        if (sys::canDeleteNro(nros[hi]))
+            m.opts.push_back({ T("Видалити програму"), "", true, [this, select] { if (select()) confirmDeleteNro(); } });
+    } else if (!hb && id != sys::kAppSlotId) {
+        m.opts.push_back({ T("Видалити гру"), "", true, [this, select] { if (select()) confirmDelete(lv(li)); } });
+    }
+    openModal(std::move(m));
+}
+
+void App::confirmDeleteNro() {
+    if (libTab != 1 || hi < 0 || hi >= int(nros.size()) || libraryActive()) return;
+    const auto& n = nros[hi];
+    if (!sys::canDeleteNro(n)) return;
+    Modal m{ i18n::fmt("Видалити «%s»?", ellipsize(n.name, 24, Semi, 370).c_str()),
+             T("Інші файли залишаться на SD-карті."), {} };
+    m.pair = true;
+    m.focus = 0;
+    // Повний шлях без скорочень. Переноси лише між символами UTF-8.
+    std::string line;
+    for (size_t i = 0; i < n.path.size();) {
+        size_t end = i + 1;
+        while (end < n.path.size() && (n.path[end] & 0xc0) == 0x80) ++end;
+        const auto glyph = n.path.substr(i, end - i);
+        if (textWidth(line + glyph, 16, Medium) > 570) { m.fileLines.push_back(line); line.clear(); }
+        line += glyph;
+        i = end;
+    }
+    m.fileLines.push_back(line);
+    m.opts = {
+        { T("Скасувати"), "", false, [this] { closeModal(); } },
+        { T("Видалити"), "", true, [this, path = n.path, name = n.name] {
+            closeModal();
+            if (libTab != 1 || hi < 0 || hi >= int(nros.size()) || nros[hi].path != path ||
+                libraryActive() || !sys::deleteNro(nros[hi])) {
+                snd::play(snd::Error);
+                notify(i18n::fmt("Не вдалося видалити «%s»", name.c_str()));
+                return;
+            }
+            freeImage(nroIcon[hi]);
+            nros.erase(nros.begin() + hi);
+            nroIcon.erase(nroIcon.begin() + hi);
+            nroTried.erase(nroTried.begin() + hi);
+            nroName.erase(nroName.begin() + hi);
+            hi = std::min(hi, std::max(0, int(nros.size()) - 1));
+            libFreeRow[1] = -1;
+            if (nros.empty()) { libScroll = 0; libRingInit = false; }
+            if (std::erase_if(cfg.pins, [&](const auto& p) { return p.second == path; })) {
+                markDirty();
+                rebuildPinned();
+            }
+            notify(i18n::fmt("«%s» видалено", name.c_str()));
+        } }
+    };
+    openModal(std::move(m));
+}
+
 void App::toggleHome() {
     bool nowOn;
     if (libTab == 0) {
@@ -373,6 +493,7 @@ void App::press(u64 k) {
     const int n = rowN;                                      // головний ряд — без форвардера Kefir
     if (k & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight)) freeRow = false;   // кнопки — ряд знову йде за вибором
     if (zone == ZModal) {
+        if (k & HidNpadButton_B) { snd::play(snd::Back); launchUser = -1; closeModal(); return; }
         const int n = int(modal.opts.size());
         const bool row = modal.pair || modal.people;
         const u64 prev = row ? HidNpadButton_AnyLeft : HidNpadButton_AnyUp, next = row ? HidNpadButton_AnyRight : HidNpadButton_AnyDown;
@@ -381,7 +502,6 @@ void App::press(u64 k) {
         for (int i = 0; i < n; i++)                          // кнопка з власною літерою (X — hbmenu у підказці Альбому)
             if (modal.opts[i].glyph == "X" && (k & HidNpadButton_X)) { mi = i; k |= HidNpadButton_A; }
         if ((k & HidNpadButton_A) && n) { auto fn = modal.opts[mi].fn; pressFx("opt" + std::to_string(mi)); if (fn) later(fn, .1f); }
-        if (k & HidNpadButton_B) { snd::play(snd::Back); launchUser = -1; closeModal(); }
         return;
     }
     if (zone == ZSet) {
@@ -429,13 +549,11 @@ void App::press(u64 k) {
         if (k & HidNpadButton_AnyUp) cur = cur - C >= 0 ? cur - C : cur;
         if (k & HidNpadButton_AnyDown) cur = std::min(last, cur + C);
         if ((k & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight | HidNpadButton_AnyUp | HidNpadButton_AnyDown)) && cur == prev) snd::play(snd::Limit);
+        if (k & HidNpadButton_Plus) { libraryOptions(); return; }
+        if (k & HidNpadButton_X) { if (libraryActive()) askCloseGame(); return; }
         if (k & HidNpadButton_A) {
             if (libTab == 0) { pressFx("lib" + std::to_string(li)); int g = lv(li); later([this, g] { gi = g; appNro.clear(); launch(g); }, .16f); }
             else { pressFx("hb" + std::to_string(hi)); const std::string p = nros[hi].path; later([this, p] { openNro(p); }, .16f); }
-        }
-        if (k & HidNpadButton_X) { toggleHome(); return; }      // X — на головну / прибрати з головної
-        if ((k & HidNpadButton_Plus) && libTab == 1 && !nros.empty()) {   // + — одразу аплетом (A — як гра)
-            pressFx("hb" + std::to_string(hi)); const std::string p = nros[hi].path; later([this, p] { openNro(p, true); }, .16f);
         }
         return;
     }
@@ -592,7 +710,7 @@ void App::handleTap(float x, float y) {
             return;
         }
         case HAvatar: zone = ZTop; pressFx("top"); later([this] { openProfiles(); }); return;
-        case HOpt: mi = h.idx; pressFx("opt" + std::to_string(mi)); if (modal.opts[mi].fn) later(modal.opts[mi].fn, .1f); return;
+        case HOpt: if (zone != ZModal || pending || h.idx >= int(modal.opts.size())) return; mi = h.idx; pressFx("opt" + std::to_string(mi)); if (modal.opts[mi].fn) later(modal.opts[mi].fn, .1f); return;
         case HShade: closeModal(); return;
         case HBlock: return;                 // торкання поверхні (вікно, бібліотека) — нічого не робить
         case HTopIcon: {
@@ -682,6 +800,13 @@ void App::onMessage(u32 msg) {
 
 int App::run() {
     cfg.load();
+    if (sys::game::id() == sys::kAppSlotId) {
+        if (FILE* f = fopen(RUNNING_NRO, "rb")) {
+            char path[FS_MAX_PATH];
+            if (fgets(path, sizeof path, f)) runningNro = path;
+            fclose(f);
+        }
+    }
     i18n::set(cfg.lang);
     for (auto& d : dockSp) d = { 1.f, 0.f };
     ovlCombo = sys::overlayCombo();
@@ -710,6 +835,12 @@ int App::run() {
 
     u64 prev = armGetSystemTick();
     if (sys::homeFlags() & homeipc::FlagBoot) { zone = ZLock; for (auto& s : lockSp) s = {}; snd::play(snd::LockIn); }   // екран блокування — лише після ввімкнення
+    if (sys::homeFlags() & homeipc::FlagAfterNetwork) {
+        openSettingsAt(1);
+        setInItems = true;
+        sj = sys::wifiEnabled() ? 1 : 0;
+        if (sys::homeFlags() & homeipc::FlagNetworkError) notify(T("Не вдалося відкрити вікно підключення"));
+    }
     sys::log("onyxshell " NXS_VERSION " started under onyxcore");
     // поки відкрите вікно інтерфейсу (клавіатура, вибір гравця…): HOME від ядра закриває його
     sys::setAppletPump([this] {
@@ -751,6 +882,7 @@ int App::run() {
         u64 gid = sys::game::id();
         int reason = sys::game::poll();
         if (reason >= 0) {
+            if (gid == sys::kAppSlotId) remove(RUNNING_NRO);
             std::string name = nameOf(gid);
             if (reason != 0) notify(i18n::fmt("«%s» завершилась з помилкою", name.c_str()));   // звичайне закриття — без сповіщення
             for (auto& t : tiles) if (t.g.id == gid) { std::vector<sys::Game> one{ t.g }; sys::refreshStats(one, curUser >= 0 ? users[curUser].uid : AccountUid{}); t.g = one[0]; }
@@ -778,7 +910,7 @@ int App::run() {
         pressSp.step(1.f, dt, 6.f, .42f);
         if (pending && (pendingT -= dt) <= 0) { auto f = std::move(pending); pending = nullptr; f(); }
 
-        if (sys::nrosReady()) {                               // список .nro готовий
+        if (zone != ZModal && modalA < .01f && sys::nrosReady()) {                               // список .nro готовий
             auto fresh = sys::takeNros();
             const std::string focused = hi < int(nros.size()) ? nros[hi].path : "";
             std::vector<Image> icons(fresh.size()); std::vector<u8> tried(fresh.size(), 0); std::vector<LibName> names(fresh.size());

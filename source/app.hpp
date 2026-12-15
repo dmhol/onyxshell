@@ -89,6 +89,7 @@ struct Opt { std::string label, hint; bool danger = false; std::function<void()>
 // pair — дві кнопки поруч: opts[0] — «Ні» (B), opts[1] — головна (A, світла, у фокусі). Інакше — пункти списком.
 struct Modal {
     std::string title, sub; std::vector<Opt> opts;
+    std::vector<std::string> fileLines;
     Image icon{};                     // картка гри
     Image cover2{};                   // друга картка («закрити й запустити іншу»)
     int badge = MINone;               // круглий значок, коли картки немає
@@ -148,7 +149,14 @@ private:
         return !isKefirForwarder(t.g) || Config::has(cfg.shown, t.g.id);
     }
     void rebuildPinned();                // плитки .nro на головній — з cfg.pins і знайдених .nro
-    void toggleHome();                   // X у бібліотеці: на головну / прибрати з головної (вибрана плитка)
+    void toggleHome();
+    void libraryOptions();
+    void confirmDeleteNro();
+    std::string runningNro;
+    bool libraryActive() const {
+        if (!libTab) return li >= 0 && li < int(libOrd.size()) && isActive(lv(li));
+        return sys::game::id() == sys::kAppSlotId && hi >= 0 && hi < int(nros.size()) && nros[hi].path == runningNro;
+    }
     u64 nextOrder() const { u64 m = 0; for (auto& t : tiles) m = std::max(m, t.g.recordTime); return m + 1; }   // «новіше за все»
     int kefirIdx = -1, appSlotIdx = -1;  // у view: форвардер Kefir Hub і «гра» зі слотом onyxloader (рахуються в rebuildView)
     bool kefirOtherId = false;           // «Kefir Hub» є, але з іншим ID — onyxloader його слот не знайде
@@ -228,7 +236,7 @@ private:
         const bool dockKey = k.rfind("dock", 0) == 0;
         if (!sound || dockKey) {}
         else if (k.rfind("tile", 0) == 0) snd::play(isActive(atoi(k.c_str() + 4)) ? snd::Resume : snd::Launch);
-        else if (k.rfind("lib", 0) == 0) snd::play(isActive(atoi(k.c_str() + 3)) ? snd::Resume : snd::LibDecide);
+        else if (k.rfind("lib", 0) == 0) snd::play(isActive(lv(atoi(k.c_str() + 3))) ? snd::Resume : snd::LibDecide);
         else if (k == "top") snd::play(snd::AccDecide);
         else snd::play(snd::Decide);
         if (cfg.haptics) sys::vibratePress();
@@ -294,7 +302,8 @@ private:
     Spring lockSp[3];
     std::string nameOf(u64 id) const { for (auto& t : tiles) if (t.g.id == id) return t.g.name; return T("гру"); }
     bool isActive(int idx) const {
-        return idx >= 0 && idx < int(view.size()) && sys::game::active() && tiles[view[idx]].g.id == sys::game::id();
+        return idx >= 0 && idx < int(view.size()) && sys::game::active() && tiles[view[idx]].g.id == sys::game::id()
+            && (sys::game::id() != sys::kAppSlotId || runningNro.empty());
     }
     void onMessage(u32 msg);
     void lockPress(u64 key);
@@ -378,7 +387,7 @@ private:
         for (int k = 0; k < int(libOrd.size()); k++) if (libOrd[k] == gi) li = k;
         libRingInit = false; zone = ZLib;
     }   // L / R — лише вібрація, без звуку
-    void closeLibrary() { if (libTab == 0) gi = lv(li); freeRow = false; zone = ZRow; }
+    void closeLibrary() { if (!libTab && li < int(libOrd.size()) && lv(li) < rowN) gi = lv(li); freeRow = false; zone = ZRow; }
     void drawLibrary(float dt);
     void drawLibGrid(int tab, float dx, float alpha, bool live, float dt);
     std::string noteKey; std::vector<std::string> noteLines;   // перенесена по словах примітка налаштувань

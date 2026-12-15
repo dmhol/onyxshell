@@ -91,10 +91,9 @@ static const char* const EN[][2] = {
     { "Вібрація при навігації", "Vibration on navigation" }, { "Звуки інтерфейсу", "Interface sounds" },
     // налаштування: інтернет
     { "Інтернет", "Internet" },
-    { "Пошук мереж і введення пароля — стандартне системне вікно. Воно відкривається, лише коли консоль не підключена.",
-      "Network search and password entry use the standard system window. It only opens when the console isn't connected." },
-    { "Підключитися до мережі", "Connect to a network" }, { "Спершу ввімкни Wi-Fi", "Turn on Wi-Fi first" },
-    { "Уже підключено: %s", "Already connected: %s" }, { "Не вдалося відкрити вікно підключення", "Couldn't open the connection window" },
+    { "Налаштування мережі", "Network settings" },
+    { "Не вдалося змінити стан Wi-Fi", "Couldn't change Wi-Fi status" },
+    { "Не вдалося відкрити вікно підключення", "Couldn't open the connection window" },
     { "Мережа", "Network" }, { "Не підключено", "Not connected" }, { "IP-адреса", "IP address" }, { "MAC-адреса", "MAC address" },
     { "Дротова мережа", "Wired network" },
     // налаштування: профілі, контролери, amiibo
@@ -126,6 +125,7 @@ static const char* const EN[][2] = {
     // екран блокування
     { "Натисни будь-яку кнопку тричі", "Press any button three times" }, { "Натисни тричі", "Press three times" },
     { "Закрити гру й запустити іншу?", "Close the game and start another?" }, { "Ні", "No" }, { "Так", "Yes" },
+    { "Видалити програму", "Delete app" }, { "Інші файли залишаться на SD-карті.", "Other files will stay on the SD card." },
     { "Закрити гру?", "Close the game?" }, { "Видалити гру?", "Delete the game?" }, { "Гру буде видалено.", "The game will be deleted." }, { "Видалити гру", "Delete game" },
     { "Щоб грати знову, її доведеться встановити заново.", "To play again, you'll have to reinstall it." },
     { "Грати", "Play" }, { "Награно", "Played" }, { "Запусків", "Launches" }, { "зараз", "current" },

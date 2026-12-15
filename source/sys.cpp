@@ -24,7 +24,7 @@ namespace sys {
 static std::vector<homeipc::Msg> g_inbox;
 static u64 g_flags = 0;
 static bool g_quit = false;
-static void ipcSend(const homeipc::Msg& m);
+static bool ipcSend(const homeipc::Msg& m);
 static void ipcDrain();
 static bool waitReply(u64& out, u64 ms);
 static void homeStart();
@@ -215,7 +215,7 @@ Pads pads() {
 
 
 bool wifiEnabled() { bool e = true; if (okNifm) nifmIsWirelessCommunicationEnabled(&e); return e; }
-void setWifi(bool on) { if (okNifm) nifmSetWirelessCommunicationEnabled(on); }
+bool setWifi(bool on) { return okNifm && R_SUCCEEDED(nifmSetWirelessCommunicationEnabled(on)); }
 bool bluetoothEnabled() { bool e = true; if (okSetsys) setsysGetBluetoothEnableFlag(&e); return e; }
 void setBluetooth(bool on) { if (okSetsys) setsysSetBluetoothEnableFlag(on); }
 
@@ -385,16 +385,12 @@ std::string macAddress() {
 }
 
 // ---------- системні вікна ----------
-int connectNetwork() {
-    if (!okNifm) return -1;
-    NifmRequest r;
-    if (R_FAILED(nifmCreateRequest(&r, true))) return -1;
-    nifmRequestSubmitAndWait(&r);
-    bool ok = R_SUCCEEDED(nifmGetResult(&r));
-    Result rc = ok ? 0 : nifmLaHandleNetworkRequestResult(&r);   // немає з'єднання — система показує вікно вибору мережі
-    log("connect network: ok=%d rc=0x%X", ok, rc);
-    nifmRequestClose(&r);
-    return ok ? 0 : 1;
+bool showNetworkSettings() {
+    homeipc::Msg msg;
+    msg.kind = homeipc::OpenNetwork;
+    if (!ipcSend(msg)) return false;
+    g_quit = true;
+    return true;
 }
 
 bool createUser() { return R_SUCCEEDED(pselShowUserCreator()); }
@@ -649,13 +645,15 @@ void setInitial(u64 id) { curId = id; }
 void menuToForeground() { homeipc::Msg m; m.kind = homeipc::MenuFront; ipcSend(m); }
 void sleepNow() { homeipc::Msg m; m.kind = homeipc::Sleep; ipcSend(m); log("sleep: asked core"); }
 
-static void ipcSend(const homeipc::Msg& m) {
+static bool ipcSend(const homeipc::Msg& m) {
     AppletStorage st;
     Result rc = appletCreateStorage(&st, sizeof m);
-    if (R_FAILED(rc)) { log("create storage kind %u: 0x%X", m.kind, rc); return; }
-    appletStorageWrite(&st, 0, &m, sizeof m);
+    if (R_FAILED(rc)) { log("create storage kind %u: 0x%X", m.kind, rc); return false; }
+    rc = appletStorageWrite(&st, 0, &m, sizeof m);
+    if (R_FAILED(rc)) { appletStorageClose(&st); return false; }
     rc = appletPushInteractiveOutData(&st);
     if (R_FAILED(rc)) log("to core kind %u: 0x%X", m.kind, rc);
+    return R_SUCCEEDED(rc);
 }
 
 static bool readMsg(AppletStorage& st, homeipc::Msg& m) {
@@ -761,6 +759,34 @@ static std::mutex nroMx;
 static std::vector<Nro> nroList;
 static std::atomic<bool> nroReady{ false }, nroBusy{ false };
 
+// Лише звичайні файли на двох рівнях, які читає сканер бібліотеки.
+bool canDeleteNro(const Nro& n) {
+    const std::string& path = n.path;
+    constexpr char root[] = "sdmc:/switch/";
+    if (!path.starts_with(root) || path.find_first_of("\\:", sizeof(root)-1) != std::string::npos ||
+        path.find('\0') != std::string::npos) return false;
+    std::string rel = path.substr(sizeof(root)-1);
+    for (char& c : rel) c = char(std::tolower((unsigned char)c));
+    if (rel.empty() || rel.front() == '.' || !rel.ends_with(".nro")) return false;
+    const size_t slash = rel.find('/');
+    if (slash != rel.rfind('/') || slash == 0) return false;
+    const auto file = slash == std::string::npos ? rel : rel.substr(slash+1);
+    if (file.front() == '.' || rel.starts_with("onyxshell/") || rel.starts_with("kefir/")) return false;
+    return file != "onyxshell.nro" && file != "hbmenu.nro" && file != "kefir.nro" &&
+           file != "kefirhub.nro" && file != "kefir hub.nro" && n.name != "Kefir Hub";
+}
+
+// Якщо сканування вже побачило файл, відкидаємо його зі знімка під час отримання.
+static std::vector<std::string> deletedDuringScan;
+bool deleteNro(const Nro& n) {
+    if (!canDeleteNro(n)) return false;
+    struct stat st{};
+    if (stat(n.path.c_str(), &st) || !S_ISREG(st.st_mode) || u64(st.st_size) != n.size) return false;
+    if (unlink(n.path.c_str()) != 0) return false;
+    if (nroBusy || nroReady) deletedDuringScan.push_back(n.path);
+    return true;
+}
+
 void startScanNros(const std::vector<Nro>& prev) {
     if (nroBusy || nroReady) return;                  // пошук уже йде або результат ще не забрали
     if (nroThread.joinable()) nroThread.join();
@@ -802,7 +828,14 @@ void startScanNros(const std::vector<Nro>& prev) {
 }
 static void nroJoin() { if (nroThread.joinable()) nroThread.join(); }
 bool nrosReady() { return nroReady; }
-std::vector<Nro> takeNros() { std::lock_guard<std::mutex> lk(nroMx); nroReady = false; return std::move(nroList); }
+std::vector<Nro> takeNros() {
+    std::lock_guard<std::mutex> lk(nroMx);
+    nroReady = false;
+    for (const auto& path : deletedDuringScan)
+        std::erase_if(nroList, [&](const Nro& n) { return n.path == path; });
+    deletedDuringScan.clear();
+    return std::move(nroList);
+}
 
 bool setAppRequest(const std::string& path) {
     static const char* req = "sdmc:/config/onyxshell/launch_app.txt";

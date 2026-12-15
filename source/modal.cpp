@@ -169,7 +169,7 @@ void App::drawModal() {
     if (modal.pair && modal.icon && !modal.cover2) { drawGameCard(a); return; }
     // Як вікна Switch у темній темі: сіре вікно, кнопки на всю ширину знизу через тонку лінію, головна дія — кольоровим текстом
     const Color SURF = rgb(C_DIALOG), SURF2 = rgb(C_DIALOG_HI);
-    const float W = 440, PAD = 28, IW = W - 2 * PAD, BAR = 64;
+    const float W = modal.fileLines.empty() ? 440 : 640, PAD = 28, IW = W - 2 * PAD, BAR = 64;
     fillRect(0, 0, 1280, 720, rgb(0x000000, Uint8(190 * a)));
     hits.push_back({ { 0, 0, 1280, 720 }, HShade, 0, 0 });
 
@@ -195,6 +195,7 @@ void App::drawModal() {
     const float ROW = 58, RGAP = 8;
 
     float H = PAD + topH + (topH > 0 ? 22 : 0) + titleL.size() * 30;
+    if (!modal.fileLines.empty()) H += 14 + modal.fileLines.size() * 22;
     if (!subL.empty()) H += 8 + subL.size() * 22;
     if (!modal.stats.empty()) H += 16 + 64;
     // довгий список (мова системи тощо): вікно не вище за екран, список прокручується за фокусом
@@ -237,6 +238,10 @@ void App::drawModal() {
     }
     cy += topH + (topH > 0 ? 22 : 0);
     for (auto& l : titleL) { textMid(l, 24, Semi, 640, cy + 15, withA(INK, a), Center); cy += 30; }
+    if (!modal.fileLines.empty()) {
+        cy += 14;
+        for (const auto& line : modal.fileLines) { textMid(line, 16, Medium, 640, cy + 11, withA(INK, a), Center); cy += 22; }
+    }
     if (!subL.empty()) { cy += 8; for (auto& l : subL) { textMid(l, 15, Regular, 640, cy + 11, withA(rgb(0xb4afa7), a), Center); cy += 22; } }
     if (!modal.stats.empty()) {
         cy += 16;
@@ -275,7 +280,7 @@ void App::drawModal() {
             float lx = ox + 18;
             if (o.img) { image(o.img, lx, oy + oh / 2 - 16, 32, 32, 16, ra); lx += 44; }
             else if (o.icon != MINone) { mIcon(o.icon, lx + 11, oy + oh / 2, withA(rgb(0xb4afa7), ra)); lx += 36; }
-            textMid(o.label, 16, Medium, lx, oy + oh / 2, withA(INK, ra), Left, int(ox + ow - lx - 100));
+            textMid(o.label, 16, Medium, lx, oy + oh / 2, withA(o.danger ? rgb(0xff8a80) : INK, ra), Left, int(ox + ow - lx - 100));
             if (!o.hint.empty()) textMid(o.hint, 13, Regular, ox + ow - 18, oy + oh / 2, withA(INK3, ra), Right);
             if (i == mi && zone == ZModal) { rt[0] = ox - 6; rt[1] = oy - 6; rt[2] = ow + 12; rt[3] = oh + 12; rt[4] = R_S + 6; ring = true; }
             if (vis > .5f) hits.push_back({ { ox, oy, ow, oh }, HOpt, i, 0 });
