@@ -92,6 +92,10 @@ void beginFrame() {
 // ---------- фон «Топографія» шейдером ----------
 // Ізолінії з шуму, що повільно змінюється в часі, і нечастий розсип крапок. Усе рахує відеокарта.
 static GLuint topoProg = 0, topoVao = 0; static GLint topoT = -1; static bool topoFailed = false;
+// Фон змінюється дуже повільно, тож шейдер (3 шари 3D-шуму на кожен піксель) малює його в текстуру лише ~12 разів
+// на секунду, а кожен кадр текстура просто копіюється на екран. На паузі час стоїть — шейдер не запускається зовсім.
+static GLuint topoFbo = 0, topoTex = 0; static float topoLastT = -1e9f;
+constexpr float TOPO_STEP = 1.f / 12;
 
 static GLuint compileShader(GLenum type, const char* src) {
     GLuint sh = glCreateShader(type);
@@ -147,13 +151,39 @@ void drawTopo(float t) {
         topoT = glGetUniformLocation(topoProg, "t");
         glGenVertexArrays(1, &topoVao);
     }
+    if (!topoFbo) {
+        glGenTextures(1, &topoTex);
+        glBindTexture(GL_TEXTURE_2D, topoTex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, W, H, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glGenFramebuffers(1, &topoFbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, topoFbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, topoTex, 0);
+        const bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        if (!ok) { glDeleteFramebuffers(1, &topoFbo); glDeleteTextures(1, &topoTex); topoFbo = topoTex = 0; }
+        topoLastT = -1e9f;
+    }
     glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDisable(GL_STENCIL_TEST); glDisable(GL_CULL_FACE);
-    glUseProgram(topoProg);
-    glUniform1f(topoT, t);
-    glBindVertexArray(topoVao);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-    glBindVertexArray(0);
-    glUseProgram(0);
+    const bool redraw = !topoFbo || std::fabs(t - topoLastT) >= TOPO_STEP;
+    if (redraw) {
+        if (topoFbo) glBindFramebuffer(GL_FRAMEBUFFER, topoFbo);
+        glUseProgram(topoProg);
+        glUniform1f(topoT, t);
+        glBindVertexArray(topoVao);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glBindVertexArray(0);
+        glUseProgram(0);
+        topoLastT = t;
+    }
+    if (topoFbo) {                                             // готовий кадр фону — на екран
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, topoFbo);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        glBlitFramebuffer(0, 0, W, H, 0, 0, W, H, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
 }
 bool topoAvailable() { return !topoFailed; }
 
@@ -164,6 +194,7 @@ void suspend() {
     vg = nullptr;
     fonts[0] = fonts[1] = fonts[2] = -1;
     topoProg = 0; topoVao = 0; topoT = -1;               // об'єкти шейдера зникають разом із контекстом
+    topoFbo = 0; topoTex = 0;
     if (glctx) { SDL_GL_MakeCurrent(window, nullptr); SDL_GL_DeleteContext(glctx); }
     glctx = nullptr;
     if (window) SDL_DestroyWindow(window);
