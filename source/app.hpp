@@ -80,7 +80,8 @@ inline std::string firstLetter(const std::string& s) {
 
 // Назва під плиткою бібліотеки рахується один раз: ширина повної назви і коротка версія з трикрапкою.
 struct LibName { std::string shortName; int width = -1; };
-struct Tile { sys::Game g; Image icon; bool tried = false; float scale = 1.f; Spring sp{ 1.f, 0.f }; Color tint{}; LibName ln; };
+// nro — не порожній у плитки .nro, доданої на головну (кнопка X у бібліотеці): у g — назва, значок і порядок.
+struct Tile { sys::Game g; Image icon; bool tried = false; float scale = 1.f; Spring sp{ 1.f, 0.f }; Color tint{}; LibName ln; std::string nro; u64 nroSize = 0; };
 // Значки пунктів і круглого значка вгорі вікна
 enum MIcon { MINone, MISleep, MIRestart, MIPower, MIPen, MIFace, MIPlus, MIPlay, MITrash, MIInfo, MIAlbum, MIKefir, MISwap, MIClose };
 struct Opt { std::string label, hint; bool danger = false; std::function<void()> fn; int icon = MINone; Image img{}; std::string glyph; };
@@ -140,6 +141,15 @@ private:
     // Форвардер Kefir Hub (встановлений як гра) — у доці, а не в головному ряду: у view він завжди в кінці,
     // головний ряд показує лише перші rowN, бібліотека — усі.
     int rowN = 0;
+    // Головний ряд: ігри, крім прибраних (X у бібліотеці), і додані .nro. Форвардер Kefir Hub — прихований, доки його не повернули.
+    bool onHome(const Tile& t) const {
+        if (!t.nro.empty()) return true;
+        if (Config::has(cfg.hidden, t.g.id)) return false;
+        return !isKefirForwarder(t.g) || Config::has(cfg.shown, t.g.id);
+    }
+    void rebuildPinned();                // плитки .nro на головній — з cfg.pins і знайдених .nro
+    void toggleHome();                   // X у бібліотеці: на головну / прибрати з головної (вибрана плитка)
+    u64 nextOrder() const { u64 m = 0; for (auto& t : tiles) m = std::max(m, t.g.recordTime); return m + 1; }   // «новіше за все»
     int kefirIdx = -1, appSlotIdx = -1;  // у view: форвардер Kefir Hub і «гра» зі слотом onyxloader (рахуються в rebuildView)
     bool kefirOtherId = false;           // «Kefir Hub» є, але з іншим ID — onyxloader його слот не знайде
     std::string appNro;                  // .nro, який «гра» Kefir Hub має відкрити при найближчому запуску (порожньо — сам Kefir Hub)
@@ -373,7 +383,7 @@ private:
     void drawLibGrid(int tab, float dx, float alpha, bool live, float dt);
     std::string noteKey; std::vector<std::string> noteLines;   // перенесена по словах примітка налаштувань
     void drawLibName(const std::string& name, LibName& ln, float x, float cy, float w, bool focused, float a);
-    void openNro(const std::string& path);      // .nro з бібліотеки — через onyxloader, як Kefir Hub
+    void openNro(const std::string& path, bool applet = false);   // .nro з бібліотеки — як гра (слот Kefir Hub) або аплетом
     void openSettingsAt(int section) { openSettings(); si = section; sj = 0; buildSettings(); }
     void buildSettings();
     void settingsChange(int dir);

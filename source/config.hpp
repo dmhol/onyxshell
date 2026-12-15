@@ -4,6 +4,9 @@
 #include <cstring>
 #include <cstdlib>
 #include <sys/stat.h>
+#include <vector>
+#include <utility>
+#include <algorithm>
 
 // Налаштування оболонки: sdmc:/config/onyxshell/config.ini, формат key=value.
 struct Config {
@@ -14,6 +17,13 @@ struct Config {
     bool haptics = true;
     bool sounds = true;
     int lang = 0;          // мова оболонки: 0 — українська, 1 — English
+    // Що показує головний ряд (перемикається кнопкою X у бібліотеці):
+    std::vector<unsigned long long> hidden;   // ігри, прибрані з головної
+    std::vector<unsigned long long> shown;    // ігри, що за замовчуванням приховані (форвардер Kefir Hub), але повернуті
+    std::vector<std::pair<unsigned long long, std::string>> pins;   // .nro на головній: порядок (як час запуску гри) і шлях
+
+    static bool has(const std::vector<unsigned long long>& v, unsigned long long id) { return std::find(v.begin(), v.end(), id) != v.end(); }
+    static void drop(std::vector<unsigned long long>& v, unsigned long long id) { v.erase(std::remove(v.begin(), v.end(), id), v.end()); }
 
     static constexpr const char* kPath = "sdmc:/config/onyxshell/config.ini";
 
@@ -34,6 +44,12 @@ struct Config {
             else if (k == "haptics") haptics = v == "1";
             else if (k == "sounds") sounds = v == "1";
             else if (k == "lang") lang = atoi(v.c_str());
+            else if (k == "hide") hidden.push_back(strtoull(v.c_str(), nullptr, 16));
+            else if (k == "show") shown.push_back(strtoull(v.c_str(), nullptr, 16));
+            else if (k == "pin") {                        // pin=порядок|шлях
+                const size_t bar = v.find('|');
+                if (bar != std::string::npos) pins.push_back({ strtoull(v.substr(0, bar).c_str(), nullptr, 10), v.substr(bar + 1) });
+            }
         }
         fclose(f);
     }
@@ -45,6 +61,9 @@ struct Config {
         FILE* f = fopen(kPath, "w");
         if (!f) return;
         fprintf(f, "accent=%d\nbackground=%s\ndim=%d\nsort=%d\nhaptics=%d\nsounds=%d\nlang=%d\n", accent, background.c_str(), dim, sort, haptics ? 1 : 0, sounds ? 1 : 0, lang);
+        for (auto id : hidden) fprintf(f, "hide=%016llX\n", id);
+        for (auto id : shown) fprintf(f, "show=%016llX\n", id);
+        for (auto& p : pins) fprintf(f, "pin=%llu|%s\n", p.first, p.second.c_str());
         fclose(f);
     }
 };

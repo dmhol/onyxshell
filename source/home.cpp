@@ -129,11 +129,7 @@ void App::drawRow(float dt) {
     // над рядом: завантаження чи пошук, інакше — назва гри у фокусі (як на Switch 2; на самій плитці назви немає)
     std::string shelf = loading ? T("Завантаження ігор…") : !query.empty() ? i18n::fmt("Результати для «%s» · B, щоб скинути", query.c_str()) : std::string();
     if (!shelf.empty() || n == 0) text(shelf, 14, Medium, EDGE, BOTTOM - BIGS - 34, INK2);
-    if (n == 0) {
-        if (!loading) {
-            strokeRound(EDGE, BOTTOM - SMALL, 520, SMALL, R_S, 1, rgb(C_SEP_DIALOG));
-            text(query.empty() ? T("Ігор не знайдено") : T("Нічого не знайдено"), 16, Regular, EDGE + 260, BOTTOM - SMALL / 2, INK2, Center);
-        }
+    if (n == 0) {                                            // нічого на головній — ні тексту, ні рамок: лише фон
         ringA = approach(ringA, 0, dt, 20);
         tileRects.clear();
         return;
@@ -293,9 +289,15 @@ void App::drawHints() {
             static const char* SORTS[3] = { "за назвою", "остання гра", "час у грі" };   // L / R — позначками біля вкладок
             sortLbl = i18n::fmt(T("Сортування: %s"), T(SORTS[std::clamp(cfg.sort, 0, 2)]));
             add("Y", sortLbl.c_str());
-            if (!view.empty()) add("A", isActive(lv(li)) ? T("Продовжити") : T("Запустити"));
-        } else {
-            if (!nros.empty()) add("A", T("Відкрити"));
+            if (!libOrd.empty()) {                             // X — дія для вибраної гри: на головну чи з головної
+                add("X", onHome(tiles[view[lv(li)]]) ? T("Прибрати з головної") : T("На головну"));
+                add("A", isActive(lv(li)) ? T("Продовжити") : T("Запустити"));
+            }
+        } else if (!nros.empty()) {
+            const std::string& p = nros[std::clamp(hi, 0, int(nros.size()) - 1)].path;
+            const bool pinned = std::any_of(cfg.pins.begin(), cfg.pins.end(), [&](auto& q) { return q.second == p; });
+            add("X", pinned ? T("Прибрати з головної") : T("На головну"));
+            add("+", T("Як аплет")); add("A", T("Відкрити"));
         }
         break;
     case ZLock: break;
@@ -484,7 +486,7 @@ void App::drawLibGrid(int tab, float dx, float alpha, bool live, float dt) {
     const float a0 = libA * alpha;
     if (a0 < .01f) return;
     const bool games = tab == 0;
-    const int n = games ? int(view.size()) : int(nros.size());
+    const int n = games ? int(libOrd.size()) : int(nros.size());
     int& cur = games ? li : hi;
     float& scroll = live ? libScroll : libScrollTab[tab];
     if (n == 0) {
