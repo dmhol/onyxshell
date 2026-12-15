@@ -804,6 +804,18 @@ static void nroJoin() { if (nroThread.joinable()) nroThread.join(); }
 bool nrosReady() { return nroReady; }
 std::vector<Nro> takeNros() { std::lock_guard<std::mutex> lk(nroMx); nroReady = false; return std::move(nroList); }
 
+bool setAppRequest(const std::string& path) {
+    static const char* req = "sdmc:/config/onyxshell/launch_app.txt";
+    if (path.empty()) { remove(req); return true; }
+    FILE* f = fopen(req, "wb");
+    if (!f) return false;
+    if (path.find(' ') != std::string::npos) fprintf(f, "%s\n\"%s\"\n", path.c_str(), path.c_str());   // argv[0] — шлях у лапках
+    else fprintf(f, "%s\n%s\n", path.c_str(), path.c_str());
+    fclose(f);
+    log("app request %s", path.c_str());
+    return true;
+}
+
 bool launchNro(const char* path) {
     {   // ми вже всередині onyxloader: просимо його запустити .nro, коли інтерфейс закриється (як hbmenu)
         char argv[600];

@@ -197,7 +197,10 @@ void App::drawModal() {
     float H = PAD + topH + (topH > 0 ? 22 : 0) + titleL.size() * 30;
     if (!subL.empty()) H += 8 + subL.size() * 22;
     if (!modal.stats.empty()) H += 16 + 64;
-    H += list ? 22 + n * (ROW + RGAP) - RGAP + 18 + 20 + PAD : 28 + BAR;   // кнопки — смугою по низу вікна
+    // довгий список (мова системи тощо): вікно не вище за екран, список прокручується за фокусом
+    const float listFull = list ? n * (ROW + RGAP) - RGAP : 0;
+    const float listH = list ? std::min(listFull, std::max(ROW, 720 - 2 * 40 - (H + 22 + 18 + 20 + PAD))) : 0;
+    H += list ? 22 + listH + 18 + 20 + PAD : 28 + BAR;   // кнопки — смугою по низу вікна
 
     const float x = 640 - W / 2, y = 360 - H / 2 + (1 - a) * 12;
     const float sc = .965f + .035f * a;                                       // поява: легке збільшення
@@ -251,21 +254,34 @@ void App::drawModal() {
     float rt[5] = {}; bool ring = false;
     if (list) {
         cy += 22;
+        const float top = cy, STEP = ROW + RGAP, maxScroll = std::max(0.f, listFull - listH);
+        {   // прокрутка: фокус завжди повністю видно; щойно відкрите вікно — одразу на вибраному пункті
+            const float fy = mi * STEP;
+            const float want = std::clamp(std::clamp(modalScroll, fy + ROW - listH, fy), 0.f, maxScroll);
+            if (modalScrollSnap) { modalScroll = want; modalScrollSnap = false; }
+            else modalScroll += (want - modalScroll) * .3f;
+        }
+        if (maxScroll > 0) scissor(x + PAD - 12, top - 10, IW + 24, listH + 20);
         for (int i = 0; i < n; i++) {
             const Opt& o = modal.opts[i];
+            const float ry = top + i * STEP - modalScroll;
+            if (ry + ROW < top - 10 || ry > top + listH + 10) { continue; }
+            // пункти, що виходять за край списку, плавно гаснуть (як у сітці бібліотеки)
+            const float vis = maxScroll > 0 ? std::clamp(std::min(ry + ROW - top, top + listH - ry) / ROW, 0.f, 1.f) : 1.f;
+            const float ra = a * vis * vis;
             const float ps = pressScale("opt" + std::to_string(i));
-            const float ow = IW * ps, oh = ROW * ps, ox = x + PAD + (IW - ow) / 2, oy = cy + (ROW - oh) / 2;
-            fillRound(ox, oy, ow, oh, R_S, withA(SURF2, a));
+            const float ow = IW * ps, oh = ROW * ps, ox = x + PAD + (IW - ow) / 2, oy = ry + (ROW - oh) / 2;
+            fillRound(ox, oy, ow, oh, R_S, withA(SURF2, ra));
             float lx = ox + 18;
-            if (o.img) { image(o.img, lx, oy + oh / 2 - 16, 32, 32, 16, a); lx += 44; }
-            else if (o.icon != MINone) { mIcon(o.icon, lx + 11, oy + oh / 2, withA(rgb(0xb4afa7), a)); lx += 36; }
-            textMid(o.label, 16, Medium, lx, oy + oh / 2, withA(INK, a), Left, int(ox + ow - lx - 100));
-            if (!o.hint.empty()) textMid(o.hint, 13, Regular, ox + ow - 18, oy + oh / 2, withA(INK3, a), Right);
+            if (o.img) { image(o.img, lx, oy + oh / 2 - 16, 32, 32, 16, ra); lx += 44; }
+            else if (o.icon != MINone) { mIcon(o.icon, lx + 11, oy + oh / 2, withA(rgb(0xb4afa7), ra)); lx += 36; }
+            textMid(o.label, 16, Medium, lx, oy + oh / 2, withA(INK, ra), Left, int(ox + ow - lx - 100));
+            if (!o.hint.empty()) textMid(o.hint, 13, Regular, ox + ow - 18, oy + oh / 2, withA(INK3, ra), Right);
             if (i == mi && zone == ZModal) { rt[0] = ox - 6; rt[1] = oy - 6; rt[2] = ow + 12; rt[3] = oh + 12; rt[4] = R_S + 6; ring = true; }
-            hits.push_back({ { ox, oy, ow, oh }, HOpt, i, 0 });
-            cy += ROW + RGAP;
+            if (vis > .5f) hits.push_back({ { ox, oy, ow, oh }, HOpt, i, 0 });
         }
-        cy += 18 - RGAP;
+        if (maxScroll > 0) resetScissor();
+        cy = top + listH + 18;
         float gx = 0, gw = 0;
         keyGlyph("B", gx, 0, true, gw);
         const std::string back = T("Назад");

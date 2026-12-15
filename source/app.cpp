@@ -22,8 +22,17 @@ void App::rebuildView(u64 keepId) {
         if ((A.id == run) != (B.id == run)) return A.id == run;
         return A.recordTime > B.recordTime;
     });
+    // форвардер Kefir — у кінець: його показує док, а не головний ряд
+    auto mid = std::stable_partition(view.begin(), view.end(), [&](int t) { return !isKefirForwarder(tiles[t].g); });
+    rowN = int(mid - view.begin());
+    kefirIdx = appSlotIdx = -1; kefirOtherId = false;
+    for (int i = rowN; i < int(view.size()); i++) {
+        const auto& g = tiles[view[i]].g;
+        if (kefirIdx < 0) kefirIdx = i;
+        if (g.id == sys::kAppSlotId) appSlotIdx = i; else kefirOtherId = true;
+    }
     gi = 0;
-    for (int i = 0; i < int(view.size()); i++) if (tiles[view[i]].g.id == keepId) gi = i;
+    for (int i = 0; i < rowN; i++) if (tiles[view[i]].g.id == keepId) gi = i;
     libOrd.resize(view.size());
     for (int i = 0; i < int(view.size()); i++) libOrd[i] = i;
     std::stable_sort(libOrd.begin(), libOrd.end(), [&](int a, int b) {   // Y у бібліотеці: за назвою / остання гра / час у грі
@@ -127,6 +136,7 @@ void App::startGame(int idx) {
         else if (users.size() == 1) uid = users[0].uid;     // один профіль і вибір пропускається
     }
     launchUser = -1;
+    if (gid == sys::kAppSlotId) { sys::setAppRequest(appNro); appNro.clear(); }   // що відкриє onyxloader у слоті гри
     int r = sys::game::start(gid, g.startupUser, uid);
     if (r > 0) {
         inFront = false;
@@ -230,12 +240,23 @@ void App::powerScreen(bool off) {
 }
 
 // Kefir: якщо його програма встановлена як гра (форвардер) — запускаємо її; інакше відкриваємо hbmenu, де лежить kefir-updater.
+// .nro з бібліотеки: як гра через onyxloader у слоті форвардера Kefir Hub (повна пам'ять гри).
+// Немає «гри» з цим ID — повідомляємо (раз за сеанс) і відкриваємо аплетом через слот редактора Mii.
 void App::openNro(const std::string& path) {
+    if (appSlotIdx >= 0) { appNro = path; launch(appSlotIdx); return; }
+    if (!appSlotWarned) {
+        appSlotWarned = true;
+        const bool renamed = kefirOtherId;
+        notify(renamed ? T("onyxloader не знайшов гру Kefir Hub: її ID змінився. Програми .nro відкриваються з обмеженою пам'яттю.")
+                       : T("onyxloader не знайшов гру Kefir Hub. Програми .nro відкриваються з обмеженою пам'яттю."));
+        sys::log("app slot %016lX not installed%s", sys::kAppSlotId, renamed ? " (Kefir Hub has another ID)" : "");
+    }
     if (!sys::launchNro(path.c_str())) { snd::play(snd::Error); return; }
     closeFor([] { sys::openLoader(); });
 }
 
 void App::openKefir() {
+    if (kefirIdx >= 0) { appNro.clear(); launch(kefirIdx); return; }   // форвардер Kefir Hub встановлено — запускаємо як гру (повна пам'ять)
     if (loader) {                                         // onyxloader запускає sdmc:/hbmenu.nro напряму, без R і форвардера
         if (!sys::launchNro("sdmc:/hbmenu.nro")) { snd::play(snd::Error); notify(T("Не вдалося записати запит на SD-карту")); return; }
         closeFor([] { sys::openLoader(); });
@@ -276,7 +297,7 @@ void App::dockAction(int i) {
 
 // ---------- ввід ----------
 void App::press(u64 k) {
-    const int n = int(view.size());
+    const int n = rowN;                                      // головний ряд — без форвардера Kefir
     if (k & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight)) freeRow = false;   // кнопки — ряд знову йде за вибором
     if (zone == ZModal) {
         const int n = int(modal.opts.size());
@@ -327,7 +348,7 @@ void App::press(u64 k) {
             return;
         }
         int& cur = libTab == 0 ? li : hi;
-        const int cnt = libTab == 0 ? n : int(nros.size());
+        const int cnt = libTab == 0 ? int(view.size()) : int(nros.size());
         const int last = cnt - 1, prev = cur;
         if (cnt <= 0) return;
         if (k & HidNpadButton_AnyLeft) cur = std::max(0, cur - 1);
@@ -336,7 +357,7 @@ void App::press(u64 k) {
         if (k & HidNpadButton_AnyDown) cur = std::min(last, cur + C);
         if ((k & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight | HidNpadButton_AnyUp | HidNpadButton_AnyDown)) && cur == prev) snd::play(snd::Limit);
         if (k & HidNpadButton_A) {
-            if (libTab == 0) { pressFx("lib" + std::to_string(li)); int g = lv(li); later([this, g] { gi = g; launch(g); }, .16f); }
+            if (libTab == 0) { pressFx("lib" + std::to_string(li)); int g = lv(li); later([this, g] { gi = g; appNro.clear(); launch(g); }, .16f); }
             else { pressFx("hb" + std::to_string(hi)); const std::string p = nros[hi].path; later([this, p] { openNro(p); }, .16f); }
         }
         return;
@@ -356,7 +377,7 @@ void App::press(u64 k) {
         } else if (k & HidNpadButton_AnyDown) {
             zone = ZDock; snd::play(di == DOCK_ALBUM ? snd::AlbumFocus : snd::AppletFocus);
         }
-        if ((k & HidNpadButton_A) && n) { pressFx("tile" + std::to_string(gi)); int g = gi; later([this, g] { launch(g); }, .16f); }
+        if ((k & HidNpadButton_A) && n) { pressFx("tile" + std::to_string(gi)); int g = gi; later([this, g] { appNro.clear(); launch(g); }, .16f); }
         if ((k & HidNpadButton_Plus) && n) confirmDelete(gi);
         if ((k & HidNpadButton_X) && n && isActive(gi)) askCloseGame();   // як у стоковому меню: X на запущеній грі — підтвердження
 
@@ -445,7 +466,7 @@ void App::input(float dt) {
             // ряд ігор і бібліотека тягнуться пальцем (свайп від правого краю ловить сам onyxoverlay)
             drag = DNone;
             if (zone == ZLib && ty > 96) { drag = DLib; libDragStart = libScroll; }
-            else if (zone != ZModal && zone != ZSet && ty > BOTTOM - BIGS - 40 && ty < BOTTOM + 20 && !view.empty()) drag = DRow;
+            else if (zone != ZModal && zone != ZSet && ty > BOTTOM - BIGS - 40 && ty < BOTTOM + 20 && rowN > 0) drag = DRow;
         }
         if (std::fabs(tx - tx0) > 12 || std::fabs(ty - ty0) > 12) dragMoved = true;
         if (drag == DRow && dragMoved) dragOff = tx - tx0;
@@ -480,7 +501,7 @@ void App::handleTap(float x, float y) {
         switch (h.kind) {
         case HTile: {                                  // як в оригіналі: перше торкання вибирає, торкання вибраної — запускає
             if (zone != ZRow || gi != h.idx) { zone = ZRow; gi = h.idx; return; }
-            pressFx("tile" + std::to_string(gi)); int g = gi; later([this, g] { launch(g); }, .16f); return;
+            pressFx("tile" + std::to_string(gi)); int g = gi; later([this, g] { appNro.clear(); launch(g); }, .16f); return;
         }
         case HDock: {                                  // як у стоковому меню: перше торкання фокусує значок, друге — відкриває
             if (zone != ZDock || di != h.idx) {
@@ -513,7 +534,7 @@ void App::handleTap(float x, float y) {
                 pressFx("hb" + std::to_string(hi)); const std::string p = nros[hi].path; later([this, p] { openNro(p); }, .16f); return;
             }
             if (li != h.idx) { li = h.idx; return; }                  // перше торкання вибирає, друге — запускає
-            pressFx("lib" + std::to_string(li)); int g = lv(li); later([this, g] { gi = g; launch(g); }, .16f); return;
+            pressFx("lib" + std::to_string(li)); int g = lv(li); later([this, g] { gi = g; appNro.clear(); launch(g); }, .16f); return;
         }
         case HLibTab: setLibTab(h.idx); return;
         case HSetSec:
@@ -554,7 +575,7 @@ void App::onMessage(u32 msg) {
             sys::menuToForeground();
             snd::play(snd::MenuFromGame);
             zone = ZRow;
-            for (int i = 0; i < int(view.size()); i++) if (isActive(i)) gi = i;
+            for (int i = 0; i < rowN; i++) if (isActive(i)) gi = i;
             lastFocusSig.clear();                            // фокус переїхав на гру — без звуку руху поверх звуку HOME
         } else if (zone != ZRow) {                           // налаштування, панель, вікно, док — HOME веде на головний екран
             snd::play(snd::Back);

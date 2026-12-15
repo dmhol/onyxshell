@@ -123,7 +123,11 @@ struct Nro { std::string path, name; std::vector<u8> iconJpg; u64 size = 0; bool
 void startScanNros(const std::vector<Nro>& prev = {});
 bool nrosReady();
 std::vector<Nro> takeNros();                // забирає готовий список (відсортований за назвою)
-bool launchNro(const char* path);         // попросити onyxloader запустити .nro, коли інтерфейс закриється
+bool launchNro(const char* path);
+// Запит для onyxloader у слоті гри (форвардер Kefir Hub): який .nro відкрити як гру. Порожній шлях — запит прибрати
+// (тоді «гра» відкриє сам Kefir Hub).
+constexpr u64 kAppSlotId = 0x05C838DF22834000ULL;
+bool setAppRequest(const std::string& path);         // попросити onyxloader запустити .nro, коли інтерфейс закриється
 void openLoader();
 bool showOverlay();
 bool showOverlayPower();

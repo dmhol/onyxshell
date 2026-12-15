@@ -137,6 +137,14 @@ private:
     float dirtyTimer = 0;
     std::vector<Tile> tiles;
     std::vector<int> view;
+    // Форвардер Kefir Hub (встановлений як гра) — у доці, а не в головному ряду: у view він завжди в кінці,
+    // головний ряд показує лише перші rowN, бібліотека — усі.
+    int rowN = 0;
+    int kefirIdx = -1, appSlotIdx = -1;  // у view: форвардер Kefir Hub і «гра» зі слотом onyxloader (рахуються в rebuildView)
+    bool kefirOtherId = false;           // «Kefir Hub» є, але з іншим ID — onyxloader його слот не знайде
+    std::string appNro;                  // .nro, який «гра» Kefir Hub має відкрити при найближчому запуску (порожньо — сам Kefir Hub)
+    bool appSlotWarned = false;          // повідомлення «onyxloader не знайшов гру» — раз за сеанс
+    static bool isKefirForwarder(const sys::Game& g) { return g.id == 0x05C838DF22834000ULL || g.name == "Kefir Hub"; }
     bool loading = true;
     int gi = 0, di = 0, mi = 0;
     Zone zone = ZRow, beforeModal = ZRow;
@@ -254,7 +262,7 @@ private:
         Color tgt = rgb(ACCENTS[std::clamp(cfg.accent, 0, ACCENT_N - 1)]);
         if (cfg.accent == ACCENT_GAME) {
             tgt = rgb(0xece8e1);
-            if (!view.empty() && gi >= 0 && gi < int(view.size())) { const Tile& t = tiles[view[gi]]; if (t.icon && t.icon.tone) tgt = rgb(t.icon.tone); }
+            if (rowN > 0 && gi >= 0 && gi < rowN) { const Tile& t = tiles[view[gi]]; if (t.icon && t.icon.tone) tgt = rgb(t.icon.tone); }
         }
         accCur = mix(accCur, tgt, 1.f - std::exp(-dt * 7.f));
         // той самий колір — оверлею (рамка фокуса в панелі керування); пишемо лише коли ціль змінилась, не частіше ніж раз на 0,4 с
@@ -283,7 +291,8 @@ private:
     void drawLock(float dt);
     void closeFor(const std::function<void()>& f);   // Альбом / hbmenu: попросити ядро і закрити інтерфейс
     Zone lastZone = ZRow;
-    void openModal(Modal m) { if (zone != ZModal) { beforeModal = zone; snd::play(snd::DialogOpen); } modal = std::move(m); mi = modal.focus >= 0 ? modal.focus : modal.pair && modal.opts.size() > 1 ? 1 : 0; zone = ZModal; }
+    float modalScroll = 0; bool modalScrollSnap = true;      // прокрутка довгого списку у вікні
+    void openModal(Modal m) { if (zone != ZModal) { beforeModal = zone; snd::play(snd::DialogOpen); } modal = std::move(m); modalScroll = 0; modalScrollSnap = true; mi = modal.focus >= 0 ? modal.focus : modal.pair && modal.opts.size() > 1 ? 1 : 0; zone = ZModal; }
     void mIcon(int k, float cx, float cy, Color c);
     Modal gameModal(const Tile* t, const std::string& title);
     void drawGameCard(float a);
@@ -362,6 +371,7 @@ private:
     void closeLibrary() { if (libTab == 0) gi = lv(li); freeRow = false; zone = ZRow; }
     void drawLibrary(float dt);
     void drawLibGrid(int tab, float dx, float alpha, bool live, float dt);
+    std::string noteKey; std::vector<std::string> noteLines;   // перенесена по словах примітка налаштувань
     void drawLibName(const std::string& name, LibName& ln, float x, float cy, float w, bool focused, float a);
     void openNro(const std::string& path);      // .nro з бібліотеки — через onyxloader, як Kefir Hub
     void openSettingsAt(int section) { openSettings(); si = section; sj = 0; buildSettings(); }

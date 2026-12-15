@@ -282,6 +282,7 @@ void App::drawSettings(float dt) {
         const SetItem& it = sec.items[i];
         y = TOP - setScroll + slide + ys[i];
         const float h = rowH(it);
+        if (y + h < TOP - 16 || y > TOP + viewH + 16) continue;          // прокручено за межі — не малюємо
         const bool f = setInItems && i == sj;
         const float ps = f ? pressScale("set" + std::to_string(i)) : 1.f;
         const float dw = RW * (1 - ps) / 2, dh = h * (1 - ps) / 2;
@@ -328,16 +329,21 @@ void App::drawSettings(float dt) {
     }
     if (!sec.note.empty()) {
         // примітка під пунктами (лише де справді потрібна), з перенесенням по словах
+        // рядки примітки рахуються один раз на текст (а не щокадру з виміром кожного слова)
+        if (noteKey != sec.note) {
+            noteKey = sec.note; noteLines.clear();
+            std::string cur, word;
+            auto flush = [&] {
+                std::string t = cur.empty() ? word : cur + " " + word;
+                if (textWidth(t, 14, Regular) > int(RW - 36) && !cur.empty()) { noteLines.push_back(cur); cur = word; }
+                else cur = t;
+                word.clear();
+            };
+            for (char c : sec.note) { if (c == ' ') flush(); else word += c; }
+            flush(); if (!cur.empty()) noteLines.push_back(cur);
+        }
         float ny = TOP - setScroll + slide + acc + 18;
-        std::string cur, word;
-        auto flush = [&] {
-            std::string t = cur.empty() ? word : cur + " " + word;
-            if (textWidth(t, 14, Regular) > int(RW - 36) && !cur.empty()) { text(cur, 14, Regular, RX + 18, ny, INK3); ny += 21; cur = word; }
-            else cur = t;
-            word.clear();
-        };
-        for (char c : sec.note) { if (c == ' ') flush(); else word += c; }
-        flush(); if (!cur.empty()) text(cur, 14, Regular, RX + 18, ny, INK3);
+        for (auto& l : noteLines) { text(l, 14, Regular, RX + 18, ny, INK3); ny += 21; }
     }
     resetScissor();
     nvgGlobalAlpha(vg, 1.f);

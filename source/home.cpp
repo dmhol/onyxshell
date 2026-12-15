@@ -125,7 +125,7 @@ void App::drawTop() {
 }
 
 void App::drawRow(float dt) {
-    const int n = int(view.size());
+    const int n = rowN;                                      // форвардер Kefir — у доці, не в ряду
     // над рядом: завантаження чи пошук, інакше — назва гри у фокусі (як на Switch 2; на самій плитці назви немає)
     std::string shelf = loading ? T("Завантаження ігор…") : !query.empty() ? i18n::fmt("Результати для «%s» · B, щоб скинути", query.c_str()) : std::string();
     if (!shelf.empty() || n == 0) text(shelf, 14, Medium, EDGE, BOTTOM - BIGS - 34, INK2);
@@ -550,11 +550,8 @@ void App::drawLibGrid(int tab, float dx, float alpha, bool live, float dt) {
 void App::draw(float dt) {
     hits.clear();
     updateAccent(dt);
-    if (setA > .99f && (zone == ZSet || zone == ZModal)) {   // налаштування закривають усе — ряд не малюємо
-        if (si == 0) {                                        // «Оболонка»: живий фон позаду, щоб бачити, що вибираєш
-            bg::draw(time, ground(), accent(), INK, false);
-            if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f));
-        }
+    if (setA > .99f && (zone == ZSet || zone == ZModal)) {   // налаштування закривають усе — ні ряду, ні фону не малюємо
+        // (живий фон тут малювався під непрозорим сірим фоном налаштувань — шейдер на весь екран без жодного видимого пікселя)
         drawSettings(dt);
         drawHints();
         modalA = approach(modalA, zone == ZModal ? 1.f : 0.f, dt, 20);

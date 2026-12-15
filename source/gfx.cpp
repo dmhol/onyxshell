@@ -1,3 +1,4 @@
+#include <unordered_map>
 #include "gfx.hpp"
 #include <functional>
 #include <algorithm>
@@ -214,7 +215,7 @@ int textWidth(const std::string& s, int size, Weight w) {
     return int(std::ceil(nvgTextBounds(vg, 0, 0, s.c_str(), nullptr, nullptr)));
 }
 
-std::string ellipsize(const std::string& s, int size, Weight w, int maxw) {
+static std::string ellipsizeRaw(const std::string& s, int size, Weight w, int maxw) {
     if (maxw <= 0 || textWidth(s, size, w) <= maxw) return s;
     std::string t = s;
     while (!t.empty()) {
@@ -225,6 +226,19 @@ std::string ellipsize(const std::string& s, int size, Weight w, int maxw) {
         if (textWidth(t + "…", size, w) <= maxw) return t + "…";
     }
     return "…";
+}
+
+// Підписи з обмеженням ширини малюються щокадру: результат запам'ятовуємо (рядок, розмір, вага, ширина → що малювати),
+// щоб не міряти текст 60 разів на секунду. Кеш невеликий і просто очищається, коли розростається.
+std::string ellipsize(const std::string& s, int size, Weight w, int maxw) {
+    if (maxw <= 0) return s;
+    static std::unordered_map<std::string, std::string> cache;
+    std::string key = s;
+    key += '\x1f'; key += char(size); key += char(int(w)); key += std::to_string(maxw);
+    auto it = cache.find(key);
+    if (it != cache.end()) return it->second;
+    if (cache.size() > 1024) cache.clear();
+    return cache.emplace(std::move(key), ellipsizeRaw(s, size, w, maxw)).first->second;
 }
 
 void text(const std::string& s0, int size, Weight w, float x, float y, Color c, Align a, int maxw) {

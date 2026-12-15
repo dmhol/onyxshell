@@ -145,7 +145,7 @@ static const char* const EN[][2] = {
     { "Додати", "Add" }, { "Пропускати вибір користувача", "Skip user selection" },
     // бібліотека
     { "Ігри", "Games" }, { "Немає .nro", "No .nro files" },
-    { "Сортування: %s", "Sort: %s" }, { "за назвою", "name" }, { "остання гра", "last played" }, { "час у грі", "play time" },
+    { "Сортування: %s", "Sort: %s" }, { "onyxloader не знайшов гру Kefir Hub: її ID змінився. Програми .nro відкриваються з обмеженою пам'яттю.", "onyxloader couldn't find the Kefir Hub game: its ID has changed. .nro apps open with limited memory." }, { "onyxloader не знайшов гру Kefir Hub. Програми .nro відкриваються з обмеженою пам'яттю.", "onyxloader couldn't find the Kefir Hub game. .nro apps open with limited memory." }, { "за назвою", "name" }, { "остання гра", "last played" }, { "час у грі", "play time" },
 };
 
 static const std::unordered_map<std::string_view, const char*>& table() {

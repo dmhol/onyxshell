@@ -16,6 +16,11 @@
 #include <unistd.h>
 
 #define REQUEST_FILE "sdmc:/config/onyxshell/launch.txt"
+// Режим гри: той самий код стоїть і на місці форвардера Kefir Hub (встановлений як гра, atmosphere/contents/05C838DF22834000).
+// Там .nro отримують повну пам'ять гри. Запит — свій файл; без запиту відкривається sdmc:/hbmenu.nro (сам Kefir Hub).
+#define APP_REQUEST_FILE "sdmc:/config/onyxshell/launch_app.txt"
+#define APP_DEFAULT_NRO  "sdmc:/hbmenu.nro"
+static bool g_app;                 // запущені як гра (не в слоті редактора Mii)
 #define LOG_FILE     "sdmc:/config/onyxshell/loader.log"
 
 static const char g_notice[] = "onyxloader\0onyxshell .nro loader";
@@ -91,12 +96,15 @@ static void logRc(const char* what, Result rc) {
 
 static void NX_NORETURN finish(void) {
     // Програма вже закрила свої служби. Відкриваємо службу applet як «вікно» і кажемо системі, що ми завершились.
+    // Гра (режим застосунку) просто завершує процес — HOME-меню бачить це саме.
     extern u32 __nx_applet_exit_mode;
-    __nx_applet_type = AppletType_LibraryApplet;
-    if (R_SUCCEEDED(smInitialize())) {
-        if (R_SUCCEEDED(appletInitialize())) {
-            __nx_applet_exit_mode = 1;                  // appletExit -> ExitProcessAndReturn
-            appletExit();
+    if (!g_app) {
+        __nx_applet_type = AppletType_LibraryApplet;
+        if (R_SUCCEEDED(smInitialize())) {
+            if (R_SUCCEEDED(appletInitialize())) {
+                __nx_applet_exit_mode = 1;              // appletExit -> ExitProcessAndReturn
+                appletExit();
+            }
         }
     }
     svcExitProcess();
@@ -124,8 +132,12 @@ static bool requestFromArgs(int argc, char** argv) {
 static bool readRequest(void) {
     if (R_FAILED(fsdevMountSdmc())) return false;
     char buf[2600];
-    int fd = open(REQUEST_FILE, O_RDONLY), n = -1;
-    if (fd >= 0) { n = read(fd, buf, sizeof buf - 1); close(fd); unlink(REQUEST_FILE); }   // запит одноразовий
+    const char* req = g_app ? APP_REQUEST_FILE : REQUEST_FILE;
+    int fd = open(req, O_RDONLY), n = -1;
+    if (fd >= 0) { n = read(fd, buf, sizeof buf - 1); close(fd); unlink(req); }   // запит одноразовий
+    if (n <= 0 && g_app) {                          // гра без запиту — це кнопка Kefir: відкриваємо сам Kefir Hub
+        strcpy(buf, APP_DEFAULT_NRO); n = (int)strlen(buf);
+    }
     if (n <= 0) { fsdevUnmountAll(); return false; }
     buf[n] = 0;
     char* line2 = strchr(buf, '\n');
@@ -281,7 +293,7 @@ static void NX_NORETURN run(const char* path, const char* argv) {
     int n = 0;
     e[n++] = (ConfigEntry){ EntryType_MainThreadHandle, 0, { envGetMainThreadHandle(), 0 } };
     e[n++] = (ConfigEntry){ EntryType_ProcessHandle, 0, { g_proc, 0 } };
-    e[n++] = (ConfigEntry){ EntryType_AppletType, 0, { AppletType_LibraryApplet, 0 } };
+    e[n++] = (ConfigEntry){ EntryType_AppletType, 0, { g_app ? AppletType_Application : AppletType_LibraryApplet, 0 } };
     e[n++] = (ConfigEntry){ EntryType_OverrideHeap, EntryFlag_IsMandatory, { heapStart, heapSize } };
     e[n++] = (ConfigEntry){ EntryType_Argv, 0, { 0, (u64)(uintptr_t)g_argv } };
     e[n++] = (ConfigEntry){ EntryType_NextLoadPath, 0, { (u64)(uintptr_t)g_nextPath, (u64)(uintptr_t)g_nextArgv } };
@@ -319,6 +331,9 @@ void NX_NORETURN onyxNext(void) {
 
 int main(int argc, char** argv) {
     memcpy(g_savedTls, (u8*)armGetTls() + 0x100, sizeof g_savedTls);
+    u64 pid = 0;
+    svcGetInfo(&pid, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0);
+    g_app = pid != 0x0100000000001009ULL;           // не слот редактора Mii — значить, нас запустили як гру
     if (!requestFromArgs(argc, argv) && !readRequest()) finish();   // нас відкрила не onyxshell (наприклад, гра просить редактор Mii)
     smExit();                                      // далі служби відкриває сама програма
     g_sameProcessCodeMemory = detectMesosphere();

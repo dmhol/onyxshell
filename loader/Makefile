@@ -41,11 +41,17 @@ $(BUILD):
 	@[ -d $@ ] || mkdir -p $@
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 clean:
-	@rm -fr $(BUILD) $(TARGET).nsp $(TARGET).nso $(TARGET).npdm $(TARGET).elf
+	@rm -fr $(BUILD) $(TARGET).nsp $(TARGET)_app.nsp $(TARGET)_app.npdm $(TARGET).nso $(TARGET).npdm $(TARGET).elf
 else
 DEPENDS	:=	$(OFILES:.o=.d)
-all	:	$(OUTPUT).nsp
+all	:	$(OUTPUT).nsp $(OUTPUT)_app.nsp
 $(OUTPUT).nsp	:	$(OUTPUT).nso $(OUTPUT).npdm
+# той самий код для слоту гри (форвардер Kefir Hub): інший main.npdm — ID застосунку, пам'ять гри
+$(OUTPUT)_app.nsp	:	$(OUTPUT).nso $(TOPDIR)/onyxloader_app.json
+	@npdmtool $(TOPDIR)/onyxloader_app.json $(OUTPUT)_app.npdm
+	@rm -rf exefs_app && mkdir exefs_app && cp $(OUTPUT).nso exefs_app/main && cp $(OUTPUT)_app.npdm exefs_app/main.npdm
+	@build_pfs0 exefs_app $@
+	@echo built ... $(notdir $@)
 $(OUTPUT).nso	:	$(OUTPUT).elf
 $(OUTPUT).elf	:	$(OFILES)
 -include $(DEPENDS)
