@@ -7,6 +7,7 @@ $(error "Please set DEVKITPRO in your environment. export DEVKITPRO=<path to>/de
 endif
 
 TOPDIR ?= $(CURDIR)
+FWD_PYTHON ?= python3
 include $(DEVKITPRO)/libnx/switch_rules
 
 #---------------------------------------------------------------------------------
@@ -40,7 +41,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 TARGET		:=	onyxshell
 APP_TITLE	:=	onyxshell
 APP_AUTHOR	:=	onyxshell
-APP_VERSION	:=	1.0.191
+APP_VERSION	:=	1.0.195
 BUILD		:=	build
 SOURCES		:=	source source/nanovg
 DATA		:=	data
@@ -165,6 +166,8 @@ endif
 all: $(BUILD)
 
 $(BUILD):
+	@$(MAKE) --no-print-directory -C loader
+	@"$(FWD_PYTHON)" tools/forwarder.py
 	@[ -d $@ ] || mkdir -p $@
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
@@ -192,7 +195,7 @@ ifeq ($(strip $(APP_JSON)),)
 all	:	$(OUTPUT).nro
 
 ifeq ($(strip $(NO_NACP)),)
-$(OUTPUT).nro	:	$(OUTPUT).elf $(OUTPUT).nacp
+$(OUTPUT).nro	:	$(OUTPUT).elf $(OUTPUT).nacp $(TOPDIR)/romfs/onyxforward.bin
 else
 $(OUTPUT).nro	:	$(OUTPUT).elf
 endif

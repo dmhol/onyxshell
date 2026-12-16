@@ -1,8 +1,8 @@
 {
- "name": "onyxloader",
- "title_id": "0x05C838DF22834000",
- "title_id_range_min": "0x05C838DF22834000",
- "title_id_range_max": "0x05C838DF22834000",
+ "name": "onyxforward",
+ "title_id": "0x05A79C42B6E82000",
+ "title_id_range_min": "0x05A79C42B6E82000",
+ "title_id_range_max": "0x05A79C42B6E82000",
  "main_thread_stack_size": "0x00100000",
  "main_thread_priority": 44,
  "default_cpu_id": 0,

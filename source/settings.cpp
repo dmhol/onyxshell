@@ -100,6 +100,8 @@ void App::buildSettings() {
                 Modal m{ users[i].name, "", {
                     { T("Змінити ім'я"), "", false, [this, uid] { closeModal(); sys::editUserName(uid); reloadUsers(); buildSettings(); }, MIPen },
                     { T("Змінити аватар"), "", false, [this, uid] { closeModal(); sys::editUserIcon(uid); reloadUsers(); buildSettings(); }, MIFace } } };
+                if (users.size() > 1 && !sys::game::active())
+                    m.opts.push_back({ T("Видалити профіль"), "", true, [this, uid, name = users[i].name] { removeProfile(uid, name); } });
                 if (i < int(avatars.size()) && avatars[i]) m.avatar = avatars[i]; else m.letter = firstLetter(users[i].name);
                 openModal(std::move(m));
             }));
@@ -175,6 +177,7 @@ void App::buildSettings() {
         s.items.push_back(info(T("Оболонка"), std::string("onyxshell ") + NXS_VERSION));
         sets.push_back(std::move(s));
     }
+    deviceSettings();
     // HOME-меню
     {
         SetSection s{ T("HOME-меню"), "", {}, icons::HomeScreen };
@@ -250,7 +253,7 @@ void App::drawSettings(float dt) {
     };
 
     // розділи
-    const float LX = EDGE, LW = 280, TOP = 96, SH = 50;
+    const float LX = EDGE, LW = 280, TOP = 96, SH = std::min(50.f, 550.f / float(sets.size()) - 4);
     for (int i = 0; i < int(sets.size()); i++) {
         const float y = TOP + i * (SH + 4) + slide;
         const bool sel = i == si;
@@ -270,14 +273,14 @@ void App::drawSettings(float dt) {
     std::vector<float> ys(sec.items.size());
     float acc = 0;
     for (int i = 0; i < int(sec.items.size()); i++) { ys[i] = acc; acc += rowH(sec.items[i]) + 2; }
-    const float contentH = acc + (sec.note.empty() ? 0 : 90), viewH = 720 - TOP - 80;
+    const float contentH = sec.note.empty() ? std::max(0.f, acc - 2) : acc + 90;
+    const float viewH = 720 - TOP - 80, maxScroll = std::max(0.f, contentH - viewH);
     float target = 0;
     if (setInItems && !sec.items.empty()) {
         const float top = ys[sj], bot = top + rowH(sec.items[sj]);
-        target = std::clamp(setScroll, bot - viewH, top);
+        target = sj == int(sec.items.size()) - 1 ? maxScroll : std::clamp(setScroll, bot - viewH, top);
     }
-    target = std::clamp(target, 0.f, std::max(0.f, contentH - viewH));
-    setScroll = approach(setScroll, target, dt, 11);
+    setScroll = std::clamp(approach(setScroll, target, dt, 11), 0.f, maxScroll);
     scissor(RX - 16, TOP - 10, RW + 32, viewH + 20);
     if (setKnob.size() != sec.items.size()) setKnob.assign(sec.items.size(), 0.f);
     float y = TOP - setScroll + slide;
@@ -349,6 +352,13 @@ void App::drawSettings(float dt) {
         for (auto& l : noteLines) { text(l, 14, Regular, RX + 18, ny, INK3); ny += 21; }
     }
     resetScissor();
+    if (maxScroll > 0) {
+        const float x = RX + RW + 16, y0 = TOP + slide;
+        const float thumbH = std::max(32.f, viewH * viewH / contentH);
+        const float offset = (viewH - thumbH) * (setScroll / maxScroll);
+        fillRound(x, y0, 4, viewH, 2, TRK);
+        fillRound(x, y0 + offset, 4, thumbH, 2, INK2);
+    }
     nvgGlobalAlpha(vg, 1.f);
 }
 

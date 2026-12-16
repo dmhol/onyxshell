@@ -19,6 +19,7 @@ using namespace style;
 #include <vector>
 #include <string>
 #include <functional>
+#include <thread>
 #include <cmath>
 #include <cstdio>
 using namespace gfx;
@@ -145,25 +146,32 @@ private:
     // Головний ряд: ігри, крім прибраних (X у бібліотеці), і додані .nro. Форвардер Kefir Hub — прихований, доки його не повернули.
     bool onHome(const Tile& t) const {
         if (!t.nro.empty()) return true;
+        if (t.g.id == sys::kAppSlotId) return false;
         if (Config::has(cfg.hidden, t.g.id)) return false;
         return !isKefirForwarder(t.g) || Config::has(cfg.shown, t.g.id);
     }
     void rebuildPinned();                // плитки .nro на головній — з cfg.pins і знайдених .nro
     void toggleHome();
     void libraryOptions();
+    void finishNro();
+    bool activeNro(const std::string& path) const {
+        return !path.empty() && sys::game::id() == sys::kAppSlotId && path == runningNro;
+    }
     void confirmDeleteNro();
     std::string runningNro;
     bool libraryActive() const {
         if (!libTab) return li >= 0 && li < int(libOrd.size()) && isActive(lv(li));
-        return sys::game::id() == sys::kAppSlotId && hi >= 0 && hi < int(nros.size()) && nros[hi].path == runningNro;
+        return hi >= 0 && hi < int(nros.size()) && activeNro(nros[hi].path);
     }
     u64 nextOrder() const { u64 m = 0; for (auto& t : tiles) m = std::max(m, t.g.recordTime); return m + 1; }   // «новіше за все»
-    int kefirIdx = -1, appSlotIdx = -1;  // у view: форвардер Kefir Hub і «гра» зі слотом onyxloader (рахуються в rebuildView)
-    bool kefirOtherId = false;           // «Kefir Hub» є, але з іншим ID — onyxloader його слот не знайде
-    std::string appNro;                  // .nro, який «гра» Kefir Hub має відкрити при найближчому запуску (порожньо — сам Kefir Hub)
-    bool appSlotWarned = false;          // повідомлення «onyxloader не знайшов гру» — раз за сеанс
-    static bool isKefirForwarder(const sys::Game& g) { return g.id == 0x05C838DF22834000ULL || g.name == "Kefir Hub"; }
-    bool loading = true;
+    int kefirIdx = -1;
+    static constexpr int Forward = -2;  // internal launch target, never a view index
+    Tile forwardTile;
+    std::string appNro;
+    static bool isKefirForwarder(const sys::Game& g) { return g.id == sys::kKefirId || g.name == "Kefir Hub"; }
+    bool loading = true, scanningGames = true;
+    float rescanIn = -1;
+    void updateLibrary(float dt);
     int gi = 0, di = 0, mi = 0;
     Zone zone = ZRow, beforeModal = ZRow;
     std::string query;
@@ -302,8 +310,10 @@ private:
     Spring lockSp[3];
     std::string nameOf(u64 id) const { for (auto& t : tiles) if (t.g.id == id) return t.g.name; return T("гру"); }
     bool isActive(int idx) const {
-        return idx >= 0 && idx < int(view.size()) && sys::game::active() && tiles[view[idx]].g.id == sys::game::id()
-            && (sys::game::id() != sys::kAppSlotId || runningNro.empty());
+        if (idx < 0 || idx >= int(view.size()) || !sys::game::active()) return false;
+        const auto& t = tiles[view[idx]];
+        if (!t.nro.empty()) return activeNro(t.nro);
+        return t.g.id == sys::game::id();
     }
     void onMessage(u32 msg);
     void lockPress(u64 key);
@@ -316,12 +326,18 @@ private:
     Modal gameModal(const Tile* t, const std::string& title);
     void drawGameCard(float a);
     bool drawButtonBar(float x, float by, float W, float BAR, float a, float* rt);
-    const Tile* tileOf(u64 id) const { for (auto& t : tiles) if (t.g.id == id) return &t; return nullptr; }
+    const Tile* tileOf(u64 id) const {
+        for (const auto& t : tiles) {
+            if (id == sys::kAppSlotId ? !runningNro.empty() && t.nro == runningNro : t.g.id == id) return &t;
+        }
+        return nullptr;
+    }
     void closeModal() { zone = beforeModal; }
     void openQS();
     void launch(int idx);
     void startGame(int idx);
     void confirmDelete(int idx);
+    void confirmDeleteTile(const Tile& tile);
     void openProfiles();
     void openPeople(std::function<void(int)> pick, bool withAdd);   // «Хто грає?»: pick(i) — індекс у users
     int launchUser = -1;                                // профіль, вибраний для наступного запуску гри
@@ -392,9 +408,26 @@ private:
     void drawLibGrid(int tab, float dx, float alpha, bool live, float dt);
     std::string noteKey; std::vector<std::string> noteLines;   // перенесена по словах примітка налаштувань
     void drawLibName(const std::string& name, LibName& ln, float x, float cy, float w, bool focused, float a);
-    void openNro(const std::string& path, bool applet = false);   // .nro з бібліотеки — як гра (слот Kefir Hub) або аплетом
+    void openNro(const std::string& path, bool applet = false);   // .nro з бібліотеки — як гра (Onyx Box) або аплетом
     void openSettingsAt(int section) { openSettings(); si = section; sj = 0; buildSettings(); }
     void buildSettings();
+    void deviceSettings();
+    void settingsTick();
+    void removeProfile(AccountUid uid, std::string name);
+    void stopAudioScan();
+    bool audioReady = false, audioScanning = false;
+    struct SizeEntry { u64 id, internal, sd; };
+    std::vector<SizeEntry> sizes, sizeResult;
+    std::thread sizeThread;
+    std::atomic<bool> sizesDone{false}, stopSizes{false};
+    bool sizesValid = false;
+    void invalidateSizes() { sizesValid = false; sizes.clear(); if (sizeThread.joinable()) stopSizes = true; }
+    u64 audioDeadline = 0;
+    void audioItems(SetSection& section);
+    void storageItems(SetSection& section);
+    void clockItems(SetSection& section);
+    void tvItems(SetSection& section);
+    void historyItems(SetSection& section);
     void settingsChange(int dir);
     void reloadUsers();
     void confirmHomeSwitch(bool toOriginal);

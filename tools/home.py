@@ -89,6 +89,7 @@ def status(f):
 
 
 def build():
+    os.environ["FWD_PYTHON"] = sys.executable.replace("\\", "/")
     root_posix = "/" + ROOT[0].lower() + ROOT[2:].replace("\\", "/")
     for what, cmd, out in (("onyxcore", f"cd '{root_posix}/core' && make -j8 2>&1", NSP),
                            ("onyxloader", f"cd '{root_posix}/loader' && make -j8 2>&1", os.path.join(ROOT, "loader", "onyxloader.nsp")),
@@ -137,19 +138,7 @@ def install(f):
             f.delete(LDIR + "/exefs.nsp")
         f.rename(LDIR + "/exefs.nsp.tmp", LDIR + "/exefs.nsp")
         print("onyxloader на місці (слот редактора Mii; копія в config/onyxshell)")
-    # onyxloader у слоті гри Kefir Hub (форвардер Kefir, ID 05C838DF22834000): .nro з бібліотеки — з пам'яттю гри;
-    # без запиту відкриває sdmc:/hbmenu.nro, тобто сам Kefir Hub. Немає такої гри — файл просто не використовується.
-    lapp = os.path.join(ROOT, "loader", "onyxloader_app.nsp")
-    if os.path.exists(lapp):
-        adir = "/atmosphere/contents/05C838DF22834000"
-        mkdirs(f, adir)
-        put(f, lapp, adir + "/exefs.nsp.tmp")
-        for p in (adir + "/exefs.nsp", adir + "/exefs.nsp.off"):
-            if size(f, p) is not None:
-                f.delete(p)
-        f.rename(adir + "/exefs.nsp.tmp", adir + "/exefs.nsp")
-        print("onyxloader на місці у слоті гри Kefir Hub (.nro як гра)")
-    # onyxoverlay: заміна системного оверлея (overlayDisp). Відкат — home.py off або видалити теку 010000000000100C.
+    # onyxforward is packaged inside the UI. Kefir owns its installed title.
     ovl = os.path.join(ROOT, "overlay", "onyxoverlay.nsp")
     if os.path.exists(ovl):
         odir = "/atmosphere/contents/010000000000100C"

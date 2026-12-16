@@ -10,6 +10,26 @@ static int cur = Uk;
 
 // { український рядок, англійський }. Ключі мають збігатися з текстом у коді літера в літеру.
 static const char* const EN[][2] = {
+    { "Bluetooth-аудіо", "Bluetooth Audio" }, { "Ім’я не збігається", "Name does not match" },
+    { "Введіть ім’я профілю для підтвердження", "Enter the profile name to confirm" },
+    { "Ви втратите доступ до збережень цього профілю. Цю дію не можна скасувати.", "You will lose access to this user's save data. This cannot be undone." },
+    { "Видалити профіль", "Delete user" }, { "Не вдалося видалити профіль", "Could not delete user" },
+    { "Підключити", "Connect" }, { "Відключити", "Disconnect" }, { "Підключення…", "Connecting…" },
+    { "Знайти пристрій", "Pair device" }, { "Зупинити пошук", "Stop searching" },
+    { "Не вдалося змінити підключення", "Could not change the connection" }, { "Не вдалося почати пошук", "Could not start searching" },
+    { "Увімкніть режим сполучення на навушниках.", "Put your headphones in pairing mode." },
+    { "Забути пристрій", "Forget device" }, { "Збережено", "Paired" }, { "Недоступно", "Unavailable" },
+    { "Вільно / усього", "Free / total" }, { "Пам’ять", "Storage" },
+    { "Дата й час", "Date and time" }, { "Часовий пояс", "Time zone" }, { "РРРР-ММ-ДД ГГ:ХХ", "YYYY-MM-DD HH:MM" },
+    { "Синхронізація через інтернет", "Synchronize via internet" }, { "Не вдалося змінити час", "Could not set the date or time" },
+    { "Звук", "Sound" }, { "Моно", "Mono" }, { "Стерео", "Stereo" }, { "Об’ємний", "Surround" },
+    { "Телевізор", "TV" }, { "Діапазон RGB", "RGB range" }, { "Роздільна здатність", "Resolution" },
+    { "Повний", "Full" }, { "Обмежений", "Limited" }, { "Авто", "Auto" },
+    { "Не вдалося змінити налаштування телевізора", "Could not change TV settings" },
+    { "Картридж", "Game card" }, { "Картридж вийнято", "Game card removed" }, { "Картридж вставлено", "Game card inserted" },
+    { "Не вдалося прочитати картридж", "Could not read the game card" },
+    { "Не вдалося очистити історію", "Could not clear history" }, { "Очистити", "Clear" },
+    { "Очистити історію", "Clear history" }, { "Очистити історію?", "Clear history?" },
     // кольори, фони
     { "Синій", "Blue" }, { "Бірюзовий", "Teal" }, { "Бурштин", "Amber" }, { "Корал", "Coral" }, { "Білий", "White" }, { "Від гри", "From game" }, { "Червоний", "Red" }, { "Системне вікно вибору мережі", "System network window" }, { "Коли на консолі один профіль", "When the console has one profile" },
     { "Для ігор і системних вікон, після перезавантаження", "For games and system windows, after a restart" }, { "Може заважати бездротовим контролерам", "May interfere with wireless controllers" },
@@ -145,7 +165,7 @@ static const char* const EN[][2] = {
     { "Додати", "Add" }, { "Пропускати вибір користувача", "Skip user selection" },
     // бібліотека
     { "Ігри", "Games" }, { "Немає .nro", "No .nro files" },
-    { "Сортування: %s", "Sort: %s" }, { "Як аплет", "As applet" }, { "Прибрати з головної", "Remove from Home" }, { "На головну", "Add to Home" }, { "Додано на головну", "Added to Home" }, { "Прибрано з головної", "Removed from Home" }, { "onyxloader не знайшов гру Kefir Hub: її ID змінився. Програми .nro відкриваються з обмеженою пам'яттю.", "onyxloader couldn't find the Kefir Hub game: its ID has changed. .nro apps open with limited memory." }, { "onyxloader не знайшов гру Kefir Hub. Програми .nro відкриваються з обмеженою пам'яттю.", "onyxloader couldn't find the Kefir Hub game. .nro apps open with limited memory." }, { "за назвою", "name" }, { "остання гра", "last played" }, { "час у грі", "play time" },
+    { "Сортування: %s", "Sort: %s" }, { "Як аплет", "As applet" }, { "Прибрати з головної", "Remove from Home" }, { "На головну", "Add to Home" }, { "Додано на головну", "Added to Home" }, { "Прибрано з головної", "Removed from Home" }, { "Onyx Box недоступний. Виберіть «Як аплет».", "Onyx Box unavailable. Choose As applet." }, { "за назвою", "name" }, { "остання гра", "last played" }, { "час у грі", "play time" },
 };
 
 static const std::unordered_map<std::string_view, const char*>& table() {

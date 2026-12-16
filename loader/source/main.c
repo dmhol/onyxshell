@@ -1,9 +1,6 @@
 // onyxloader — завантажувач .nro для onyxshell.
 //
-// Постійно на SD у слоті редактора Mii не стоїть: ядро onyxcore на мить запуску віддає системі його код
-// для слоту редактора Mii (ldr:shel «зовнішній код», файл config/onyxshell/onyxloader.nsp), а шлях до .nro
-// передає аргументом програми. Після старту ядро свій код прибирає — редактор Mii для ігор справжній.
-// (Стара установка з atmosphere/contents/0100000000001009/exefs.nsp і файлом-запитом launch.txt теж працює.)
+// Режим аплета для інтерфейсу та окремий застосунок onyxforward для Homebrew.
 // Завантажувач кладе .nro у свою пам'ять як код і передає йому керування. Коли програма закривається:
 //   - попросила запустити наступну (envSetNextLoad, як робить hbmenu) — запускаємо її;
 //   - це була «дочірня» програма — повертаємось до першої (як hbl повертається до hbmenu);
@@ -16,10 +13,7 @@
 #include <unistd.h>
 
 #define REQUEST_FILE "sdmc:/config/onyxshell/launch.txt"
-// Режим гри: той самий код стоїть і на місці форвардера Kefir Hub (встановлений як гра, atmosphere/contents/05C838DF22834000).
-// Там .nro отримують повну пам'ять гри. Запит — свій файл; без запиту відкривається sdmc:/hbmenu.nro (сам Kefir Hub).
 #define APP_REQUEST_FILE "sdmc:/config/onyxshell/launch_app.txt"
-#define APP_DEFAULT_NRO  "sdmc:/hbmenu.nro"
 static bool g_app;                 // запущені як гра (не в слоті редактора Mii)
 #define LOG_FILE     "sdmc:/config/onyxshell/loader.log"
 
@@ -135,9 +129,6 @@ static bool readRequest(void) {
     const char* req = g_app ? APP_REQUEST_FILE : REQUEST_FILE;
     int fd = open(req, O_RDONLY), n = -1;
     if (fd >= 0) { n = read(fd, buf, sizeof buf - 1); close(fd); unlink(req); }   // запит одноразовий
-    if (n <= 0 && g_app) {                          // гра без запиту — це кнопка Kefir: відкриваємо сам Kefir Hub
-        strcpy(buf, APP_DEFAULT_NRO); n = (int)strlen(buf);
-    }
     if (n <= 0) { fsdevUnmountAll(); return false; }
     buf[n] = 0;
     char* line2 = strchr(buf, '\n');
@@ -312,6 +303,12 @@ static void NX_NORETURN run(const char* path, const char* argv) {
 
     g_nroAddr = (u64)at;
     g_nroSize = nroSize;
+    // Only the independent application reaches this point after mapping a valid NRO.
+    if (g_app && R_SUCCEEDED(fsdevMountSdmc())) {
+        int fd = open("sdmc:/config/onyxshell/forward.ready", O_WRONLY|O_CREAT|O_EXCL, 0600);
+        if (fd >= 0) close(fd);
+        fsdevUnmountAll();
+    }
     onyxEnter(e, (u64)-1, g_nroAddr);
 }
 
@@ -334,7 +331,7 @@ int main(int argc, char** argv) {
     u64 pid = 0;
     svcGetInfo(&pid, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0);
     g_app = pid != 0x0100000000001009ULL;           // не слот редактора Mii — значить, нас запустили як гру
-    if (!requestFromArgs(argc, argv) && !readRequest()) finish();   // нас відкрила не onyxshell (наприклад, гра просить редактор Mii)
+    if ((g_app || !requestFromArgs(argc, argv)) && !readRequest()) finish();   // нас відкрила не onyxshell (наприклад, гра просить редактор Mii)
     smExit();                                      // далі служби відкриває сама програма
     g_sameProcessCodeMemory = detectMesosphere();
     setupHeap();

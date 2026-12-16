@@ -10,7 +10,10 @@
 
 namespace sys {
 
+enum class CardChange { None, Inserted, Removed, Error };
+bool pollLibrary(CardChange& change);
 struct Game {
+    bool onCard = false;
     u64 id = 0;
     std::string name, version;
     std::vector<u8> iconJpg;     // сира іконка з гри; текстуру робить UI на головному потоці
@@ -22,9 +25,10 @@ struct Game {
 };
 
 // Список ігор вантажиться у фоновому потоці: ns + pdm.
-void startLoadingGames(AccountUid user);
+struct GameStamp { u64 id, updated; };
+void startLoadingGames(AccountUid user, std::vector<GameStamp> known = {});
 bool gamesReady();
-std::vector<Game> takeGames();            // забирає готовий список (один раз після кожного завантаження)
+std::vector<Game> takeGames(bool& valid);            // забирає готовий список (один раз після кожного завантаження)
 void refreshStats(std::vector<Game>& games, AccountUid user);
 void refreshRecordTimes(std::vector<Game*>& games);
 
@@ -87,6 +91,8 @@ std::string macAddress();
 bool showNetworkSettings();
 bool createUser();
 bool editUserName(AccountUid uid);
+bool deleteProfile(AccountUid uid);
+bool serviceExists(const char* name);
 bool editUserIcon(AccountUid uid);
 bool updateControllers();
 enum Amiibo { AmiiboOwner, AmiiboErase, AmiiboRestore, AmiiboFormat };
@@ -126,10 +132,12 @@ void startScanNros(const std::vector<Nro>& prev = {});
 bool nrosReady();
 std::vector<Nro> takeNros();                // забирає готовий список (відсортований за назвою)
 bool launchNro(const char* path);
-// Запит для onyxloader у слоті гри (форвардер Kefir Hub): який .nro відкрити як гру. Порожній шлях — запит прибрати
-// (тоді «гра» відкриє сам Kefir Hub).
-constexpr u64 kAppSlotId = 0x05C838DF22834000ULL;
-bool setAppRequest(const std::string& path);         // попросити onyxloader запустити .nro, коли інтерфейс закриється
+constexpr u64 kAppSlotId = 0x05A79C42B6E82000ULL;
+constexpr u64 kKefirId = 0x05C838DF22834000ULL;
+void prepareForwarder();
+bool forwarderReady();
+void restoreKefir();
+bool setAppRequest(const std::string& path);
 void openLoader();
 bool showOverlay();
 bool showOverlayPower();

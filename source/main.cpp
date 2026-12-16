@@ -3,6 +3,7 @@
 #include "gfx.hpp"
 #include "sys.hpp"
 
+extern "C" { TimeServiceType __nx_time_service_type = TimeServiceType_Menu; }
 int runApp();
 
 int main(int, char**) {

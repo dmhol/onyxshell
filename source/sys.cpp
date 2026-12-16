@@ -31,6 +31,32 @@ static void homeStart();
 
 static bool okNs, okPdm, okAcc, okPsm, okNifm, okSetsys, okSpl, okBpc, okCaps, okSet, okSetcal;
 
+static Event recordsEvent{}, cardFailure{};
+static bool cardPresent, cardKnown;
+bool pollLibrary(CardChange& change) {
+    change = CardChange::None;
+    if (!okNs) return false;
+    bool changed = eventActive(&recordsEvent) && R_SUCCEEDED(eventWait(&recordsEvent, 0));
+    if (changed && !recordsEvent.autoclear) eventClear(&recordsEvent);
+    static int fallback = 0;
+    if (!eventActive(&recordsEvent) && ++fallback >= 30) { changed = true; fallback = 0; }
+    bool inserted = false;
+    if (R_SUCCEEDED(nsIsGameCardInserted(&inserted))) {
+        if (cardKnown && inserted != cardPresent) {
+            changed = true;
+            change = inserted ? CardChange::Inserted : CardChange::Removed;
+        }
+        cardKnown = true;
+        cardPresent = inserted;
+    }
+    if (eventActive(&cardFailure) && R_SUCCEEDED(eventWait(&cardFailure, 0))) {
+        if (!cardFailure.autoclear) eventClear(&cardFailure);
+        log("card mount error: 0x%X",nsGetLastGameCardMountFailureResult());
+        change = CardChange::Error;
+    }
+    return changed;
+}
+
 void init() {
     okNs     = R_SUCCEEDED(nsInitialize());
     okPdm    = R_SUCCEEDED(pdmqryInitialize());
@@ -43,12 +69,18 @@ void init() {
     okCaps   = R_SUCCEEDED(capsaInitialize());
     okSet    = R_SUCCEEDED(setInitialize());
     okSetcal = R_SUCCEEDED(setcalInitialize());
+    if (okNs) {
+        nsGetApplicationRecordUpdateSystemEvent(&recordsEvent);
+        nsGetGameCardMountFailureEvent(&cardFailure);
+        cardKnown = R_SUCCEEDED(nsIsGameCardInserted(&cardPresent));
+    }
     homeStart();
 }
 
 static std::thread loader;
 static std::mutex gamesMx;
 static std::vector<Game> loaded;
+static bool snapshotValid;
 static std::atomic<bool> ready{ false };
 
 static void nroJoin();
@@ -65,6 +97,8 @@ void exit() {
     if (okPsm) psmExit();
     if (okAcc) accountExit();
     if (okPdm) pdmqryExit();
+    if (eventActive(&recordsEvent)) eventClose(&recordsEvent);
+    if (eventActive(&cardFailure)) eventClose(&cardFailure);
     if (okNs) nsExit();
 }
 
@@ -109,39 +143,74 @@ static void removeOldLogoCache() {
     rmdir(dir);
 }
 
-void startLoadingGames(AccountUid user) {
+void startLoadingGames(AccountUid user, std::vector<GameStamp> known) {
     if (loader.joinable()) loader.join();
     ready = false;
-    loader = std::thread([user] {
+    loader = std::thread([user,known=std::move(known)] {
         std::vector<Game> out;
+        bool valid = false;
         if (okNs) {
-            auto data = std::make_unique<NsApplicationControlData>();
-            std::vector<NsApplicationRecord> recs(64);
-            s32 offset = 0, count = 0;
-            while (R_SUCCEEDED(nsListApplicationRecord(recs.data(), s32(recs.size()), offset, &count)) && count > 0) {
-                for (s32 i = 0; i < count; i++) {
-                    u64 size = 0;
-                    if (R_FAILED(nsGetApplicationControlData(NsApplicationControlSource_Storage, recs[i].application_id,
-                                                             data.get(), sizeof(*data), &size)) || size < sizeof(NacpStruct))
-                        continue;
-                    Game g;
-                    g.id = recs[i].application_id;
-                    g.recordTime = recs[i].last_updated;
-                    NacpLanguageEntry* lang = nullptr;
-                    if (R_SUCCEEDED(nacpGetLanguageEntry(&data->nacp, &lang)) && lang) g.name = lang->name;
-                    if (g.name.empty()) { char b[32]; snprintf(b, sizeof b, "%016lX", g.id); g.name = b; }
-                    g.version = data->nacp.display_version;
-                    g.startupUser = data->nacp.startup_user_account;
-                    size_t iconSize = size - sizeof(NacpStruct);
-                    g.iconJpg.assign(data->icon, data->icon + std::min<size_t>(iconSize, sizeof(data->icon)));
-                    fillStats(g, user);
-                    out.push_back(std::move(g));
-                }
-                offset += count;
+            static bool attempted=false;
+            if (!attempted) {
+                attempted=true;
+                prepareForwarder();
+                restoreKefir();
             }
-            removeOldLogoCache();
+            u64 card[64]{}; s32 countCard = 0;
+            bool inserted = false;
+            if (R_SUCCEEDED(nsIsGameCardInserted(&inserted)) && inserted) {
+                if (R_FAILED(nsListApplicationIdOnGameCard(card,64,&countCard)) || !countCard) {
+                    countCard=0;
+                    if (R_SUCCEEDED(nsEnsureGameCardAccess()) &&
+                        R_FAILED(nsListApplicationIdOnGameCard(card,64,&countCard))) countCard=0;
+                }
+            }
+            auto data = std::make_unique<NsApplicationControlData>();
+            auto append = [&](u64 id, u64 updated, bool onCard) {
+                if (id == kAppSlotId && forwarderReady()) return;
+                Game g;
+                g.id=id; g.recordTime=updated; g.onCard=onCard;
+                const bool cached = updated && std::any_of(known.begin(),known.end(),[&](const auto& k){
+                    return k.id==id && k.updated==updated;
+                });
+                if (!cached) {
+                    u64 size = 0;
+                    if (R_FAILED(nsGetApplicationControlData(NsApplicationControlSource_Storage,id,data.get(),sizeof(*data),&size))
+                        || size < sizeof(NacpStruct)) return;
+                    NacpLanguageEntry* lang = nullptr;
+                    if (R_SUCCEEDED(nacpGetLanguageEntry(&data->nacp,&lang)) && lang) g.name = lang->name;
+                    if (g.name.empty()) { char b[32]; snprintf(b,sizeof b,"%016lX",id); g.name=b; }
+                    // A failed verification must not expose the internal title as a game.
+                    if (id == kAppSlotId && g.name == "Onyx Box") return;
+                    g.version=data->nacp.display_version;
+                    g.startupUser=data->nacp.startup_user_account;
+                    size_t iconSize=size-sizeof(NacpStruct);
+                    g.iconJpg.assign(data->icon,data->icon+std::min<size_t>(iconSize,sizeof data->icon));
+                }
+                fillStats(g,user);
+                out.push_back(std::move(g));
+            };
+            std::vector<NsApplicationRecord> recs(64);
+            s32 offset=0, count=0;
+            countCard = std::clamp(countCard,0,64);
+            for (;;) {
+                if (R_FAILED(nsListApplicationRecord(recs.data(),s32(recs.size()),offset,&count))) break;
+                if (!count) { valid=true; break; }
+                for (int i=0; i<count; ++i) {
+                    const auto& r=recs[i];
+                    append(r.application_id,r.last_updated,
+                           std::find(card,card+countCard,r.application_id)!=card+countCard);
+                }
+                offset+=count;
+            }
+            for (int j=0; j<countCard; ++j) {
+                if (std::none_of(out.begin(),out.end(),[&](const Game& g){return g.id==card[j];}))
+                    append(card[j],0,true);
+            }
+            if (known.empty()) removeOldLogoCache();
         }
         std::lock_guard<std::mutex> lk(gamesMx);
+        snapshotValid = valid;
         loaded = std::move(out);
         ready = true;
     });
@@ -149,8 +218,9 @@ void startLoadingGames(AccountUid user) {
 
 bool gamesReady() { return ready; }
 
-std::vector<Game> takeGames() {
+std::vector<Game> takeGames(bool& valid) {
     std::lock_guard<std::mutex> lk(gamesMx);
+    valid = snapshotValid;
     ready = false;
     return std::move(loaded);
 }
@@ -840,11 +910,15 @@ std::vector<Nro> takeNros() {
 bool setAppRequest(const std::string& path) {
     static const char* req = "sdmc:/config/onyxshell/launch_app.txt";
     if (path.empty()) { remove(req); return true; }
-    FILE* f = fopen(req, "wb");
+    if (!path.starts_with("sdmc:/switch/") || path.size()>=512 ||
+        path.find_first_of("\r\n\"")!=std::string::npos) return false;
+    constexpr auto temp = "sdmc:/config/onyxshell/launch_app.tmp";
+    FILE* f = fopen(temp,"wb");
     if (!f) return false;
-    if (path.find(' ') != std::string::npos) fprintf(f, "%s\n\"%s\"\n", path.c_str(), path.c_str());   // argv[0] — шлях у лапках
-    else fprintf(f, "%s\n%s\n", path.c_str(), path.c_str());
-    fclose(f);
+    bool ok = fprintf(f,"%s\n\"%s\"\n",path.c_str(),path.c_str())>0;
+    if (fclose(f) || !ok) { remove(temp); return false; }
+    remove(req);
+    if (rename(temp,req)) { remove(temp); return false; }
     log("app request %s", path.c_str());
     return true;
 }
@@ -868,10 +942,26 @@ void openLoader() {
 // Служба onyxoverlay (фонова, поруч з Ultrahand) слухає «onyx:ov»: саме підключення до неї — сигнал показати панель.
 // Чи зареєстрована служба (Atmosphère: sm 65100 AtmosphereHasService). Звичайний smGetService на службу, якої немає,
 // не повертає помилку, а чекає, поки вона з'явиться, — вічно (наприклад, служб onyxoverlay, коли стоїть стандартний оверлей).
-static bool serviceExists(const char* name) {
+bool serviceExists(const char* name) {
     u8 has = 0;
     const SmServiceName n = smEncodeName(name);
     return R_SUCCEEDED((hosversionAtLeast(12, 0, 0) ? tipcDispatchInOut(smGetServiceSessionTipc(), 65100, n, has)   /* з fw 12 sm говорить TIPC */ : serviceDispatchInOut(smGetServiceSession(), 65100, n, has))) && has;
+}
+
+bool deleteProfile(AccountUid uid) {
+    // acc:su DeleteUser. Не видаляємо збереження окремими командами файлової системи.
+    s32 count=0;
+    if (!okAcc || game::active() || !accountUidIsValid(&uid) || R_FAILED(accountGetUserCount(&count))
+        || count<2 || !serviceExists("acc:su")) return false;
+    Service admin{};
+    Result rc=smGetService(&admin,"acc:su");
+    if (R_FAILED(rc)) return false;
+    rc=serviceDispatchIn(&admin,203,uid);
+    u8 exists=1;
+    if (R_SUCCEEDED(rc)) rc=serviceDispatchInOut(&admin,1,uid,exists);
+    serviceClose(&admin);
+    log("DeleteUser: 0x%X, exists=%u",rc,exists);
+    return R_SUCCEEDED(rc) && !exists;
 }
 
 bool showOverlay() {

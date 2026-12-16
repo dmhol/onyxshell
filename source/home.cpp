@@ -185,6 +185,10 @@ void App::drawRow(float dt) {
             fillRound(tx, ty, w, h, rad, t.tint);
             textCentered(firstLetter(t.g.name), int(56 * w / SMALL), Semi, tx + w / 2, ty + h / 2, withA(INK, .9f));
         }
+        if (t.g.onCard) {
+            fillRound(tx+6, ty+6, 26, 26, 7, rgb(0x121212, 210));
+            icon(icons::Card, tx+19, ty+19, 19, INK);
+        }
         hits.push_back({ { tx, ty, w, h }, HTile, i, 0 });
     };
     for (int i = 0; i < n; i++) if (i != gi) drawTile(i);
@@ -268,8 +272,8 @@ void App::drawHints() {
     case ZRow:
         if (!query.empty()) add("B", T("Скинути пошук"));
         add("R", T("Бібліотека"));
-        if (gi < rowN && tiles[view[gi]].nro.empty() && tiles[view[gi]].g.id != sys::kAppSlotId) add("+", T("Видалити"));
-        if (sys::game::active() && isActive(gi)) add("X", T("Закрити гру"));
+        if (gi < rowN && !tiles[view[gi]].g.onCard && tiles[view[gi]].nro.empty() && !isKefirForwarder(tiles[view[gi]].g) && tiles[view[gi]].g.id != sys::kAppSlotId) add("+", T("Видалити"));
+        if (sys::game::active() && isActive(gi)) add("X", tiles[view[gi]].nro.empty() ? T("Закрити гру") : T("Закрити"));
         add("A", isActive(gi) ? T("Продовжити") : T("Запустити"));
         break;
     case ZDock: add("B", T("Назад")); add("A", T("Відкрити")); break;
@@ -526,6 +530,14 @@ void App::drawLibGrid(int tab, float dx, float alpha, bool live, float dt) {
         if (a < .01f) continue;
         if (*im) image(*im, tx, ty, w, w, R_S, a);
         else { fillRound(tx, ty, w, w, R_S, withA(tint, a)); textCentered(letter, 52, Semi, tx + w / 2, ty + w / 2, withA(INK, a)); }
+        if (!games && activeNro(nros[i].path)) {
+            fillCircle(tx+w-17, ty+17, 9, withA(rgb(0x101010),a*.9f));
+            fillCircle(tx+w-17, ty+17, 5, withA(rgb(0x65e49b),a));
+        }
+        if (games && tiles[view[lv(i)]].g.onCard) {
+            fillRound(tx+6, ty+6, 26, 26, 7, withA(rgb(0x121212), a*.82f));
+            icon(icons::Card, tx+19, ty+19, 19, withA(INK,a));
+        }
         if (focused && zone == ZLib) gameRing(tx, ty, w, w, R_S, a, focusKey, dt);
         drawLibName(*name, *ln, x, y + S + 24, S + 16, focused, a);
         if (live) hits.push_back({ { tx, ty, w, w }, HLib, i, games ? 0 : 1 });
@@ -630,7 +642,7 @@ void App::drawLock(float dt) {
     drawStatus(1280 - EDGE, TOP_Y, false, false);            // той самий рядок статусу, що й на головному екрані (без годинника)
 
     if (sys::game::active()) {
-        for (auto& t : tiles) if (t.g.id == sys::game::id()) {
+        for (auto& t : tiles) if (t.g.id == sys::game::id() || activeNro(t.nro)) {
             constexpr float S = 116, Y = 540, R = R_M;
             if (!t.icon && !t.tried && !t.g.iconJpg.empty()) {
                 t.icon = imageFromMemory(t.g.iconJpg.data(), t.g.iconJpg.size());

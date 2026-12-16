@@ -46,7 +46,7 @@ else
 DEPENDS	:=	$(OFILES:.o=.d)
 all	:	$(OUTPUT).nsp $(OUTPUT)_app.nsp
 $(OUTPUT).nsp	:	$(OUTPUT).nso $(OUTPUT).npdm
-# той самий код для слоту гри (форвардер Kefir Hub): інший main.npdm — ID застосунку, пам'ять гри
+# Application ExeFS for the standalone onyxforward package.
 $(OUTPUT)_app.nsp	:	$(OUTPUT).nso $(TOPDIR)/onyxloader_app.json
 	@npdmtool $(TOPDIR)/onyxloader_app.json $(OUTPUT)_app.npdm
 	@rm -rf exefs_app && mkdir exefs_app && cp $(OUTPUT).nso exefs_app/main && cp $(OUTPUT)_app.npdm exefs_app/main.npdm

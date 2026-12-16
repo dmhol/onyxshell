@@ -9,6 +9,7 @@ VFILE = os.path.join(ROOT, "version.txt")
 
 
 def build():
+    os.environ["FWD_PYTHON"] = sys.executable.replace("\\", "/")
     n = int(open(VFILE).read().strip()) + 1
     version, stamp = f"1.0.{n}", time.strftime("%d.%m %H:%M")
     open(VFILE, "w").write(f"{n}\n")

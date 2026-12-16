@@ -9,6 +9,7 @@
 #include <cstring>
 #include <cstdio>
 #include "../../source/style.hpp"
+#include "../../source/history.hpp"
 #include "../../source/icons.hpp"
 using namespace style;
 #include <cstdlib>
@@ -169,7 +170,7 @@ bool coreCommand(const char* name) {
     return true;
 }
 
-// Коротка плашка від onyxshell («гру видалено», «не вдалося запустити»…): один рядок у toast.txt; списку сповіщень немає
+// Коротка плашка від onyxshell («гру видалено», «не вдалося запустити»…): один рядок у toast.txt
 std::string loadToast() {
     std::string msg;
     if (FILE* f = fopen("sdmc:/config/onyxshell/toast.txt", "r")) {
@@ -296,7 +297,7 @@ void sdSpace(s64& freeB, s64& totalB) {
 
 std::string clockNow() {
     u64 t = 0;
-    if (!okTime || R_FAILED(timeGetCurrentTime(TimeType_LocalSystemClock, &t))) return "";
+    if (!okTime || R_FAILED(timeGetCurrentTime(TimeType_UserSystemClock, &t))) return "";
     TimeCalendarTime c; TimeCalendarAdditionalInfo ai;
     if (R_FAILED(timeToCalendarTimeWithMyRule(t, &c, &ai))) return "";
     char b[8]; snprintf(b, sizeof b, "%02d:%02d", c.hour, c.minute);
@@ -855,7 +856,18 @@ int main(int argc, char** argv) {
         olog("launch screen: start (stage %d)", lui.stage);
     };
     auto osd = [&](int kind, int icon, const std::string& text) {   // індикатор / плашка, коли панель схована
-        if (visible) { if (kind == 1) osnd::play(snd::NtfIn); return; }   // панель відкрита: лише звук, рядок з'явиться у вкладці
+        if (kind == 1) {
+            std::string stamp = clockNow();
+            u64 now = 0;
+            TimeCalendarTime c{}; TimeCalendarAdditionalInfo info{};
+            if (okTime && R_SUCCEEDED(timeGetCurrentTime(TimeType_UserSystemClock,&now)) &&
+                R_SUCCEEDED(timeToCalendarTimeWithMyRule(now,&c,&info))) {
+                char b[32]; snprintf(b,sizeof b,"%02d.%02d  %02d:%02d",c.day,c.month,c.hour,c.minute);
+                stamp=b;
+            }
+            history::append(stamp,text);
+        }
+        if (visible) { if (kind == 1) osnd::play(snd::NtfIn); return; }
         if (!gfxOk) { gfxOk = gfx::init(); olog("gfx init: %s%s%s", gfxOk ? "ok" : "FAILED at ", gfx::g_why, gfx::g_fullLayer ? " (applet layer)" : ""); }
         if (!gfxOk) return;
         if (closing || lui.on) return;
