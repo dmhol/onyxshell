@@ -41,7 +41,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 TARGET		:=	onyxshell
 APP_TITLE	:=	onyxshell
 APP_AUTHOR	:=	onyxshell
-APP_VERSION	:=	1.0.195
+APP_VERSION	:=	1.0.200
 BUILD		:=	build
 SOURCES		:=	source source/nanovg
 DATA		:=	data
@@ -64,7 +64,7 @@ CXXFLAGS	:= $(CFLAGS) -std=gnu++20 -fno-rtti -fno-exceptions
 ASFLAGS	:=	-g $(ARCH)
 LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) -Wl,--gc-sections -Wl,--wrap=appletHolderJoin -Wl,--wrap=appletHolderCheckFinished -Wl,--wrap=appletCreateLibraryApplet
 
-LIBS	:= -lSDL2_image -lpng16 -ljpeg -lwebpdemux -lwebp -lSDL2 -lglad -lEGL -lglapi -ldrm_nouveau -lz -lstdc++ -lnx -lm
+LIBS	:= -lSDL2_image -lpng16 -ljpeg -lturbojpeg -lwebpdemux -lwebp -lSDL2 -lglad -lEGL -lglapi -ldrm_nouveau -lz -lstdc++ -lnx -lm
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level containing

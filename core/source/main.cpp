@@ -343,15 +343,29 @@ static void loaderEnd() {
     log("loader code: unregistered 0x%X", rc);
 }
 
+static constexpr char uiBackup[] = "sdmc:/config/onyxshell/onyxshell.nro.previous";
+static bool uiTrial = false;
+
+static void applyUiUpdate() {
+    constexpr char staged[] = "sdmc:/config/onyxshell/onyxshell.nro.new";
+    if (access(UI_NRO,F_OK) != 0 && access(uiBackup,F_OK) == 0)
+        rename(uiBackup,UI_NRO);
+    if (access(staged,F_OK) != 0 || uiTrial) return;
+    const bool existing = access(UI_NRO,F_OK) == 0;
+    if (existing) {
+        remove(uiBackup);
+        if (rename(UI_NRO,uiBackup) != 0) { log("ui: backup failed"); return; }
+    }
+    int r = rename(staged,UI_NRO);
+    if (r && existing) rename(uiBackup,UI_NRO);
+    uiTrial = !r && existing;
+    log("ui: new version applied: %d", r);
+}
+
 static bool launchUi(u64 flags) {
     remove(kWantAlbum);
     // Нова версія інтерфейсу: встановлювач кладе її поруч (поки інтерфейс працює, його файл відкритий і не замінюється)
-    static bool checkedNew = false;
-    if (!checkedNew) {
-        checkedNew = true;
-        char nw[128]; snprintf(nw, sizeof nw, "%s.new", UI_NRO);
-        if (access(nw, F_OK) == 0) { remove(UI_NRO); int r = rename(nw, UI_NRO); log("ui: new version applied: %d", r); }
-    }
+    applyUiUpdate();
     if (access(UI_NRO, F_OK) != 0) fallBackToStockMenu("onyxshell.nro is missing");
     // onyxloader постійно в слоті редактора Mii (так на Kefir, де зареєстрований код не працює) — одразу через нього.
     // Зареєстрований код (слот Альбому) пробуємо лише без нього — на звичайному Atmosphère.
@@ -494,6 +508,7 @@ static void onHomeHold() {
 static void handleCommand(const Msg& m) {
     switch (m.kind) {
     case Ready:
+        uiTrial = false;
         g_uiReady = true; g_uiQuickFails = 0;
         if (g_readyAt < 0) g_readyAt = nowSec();
         log("ui ready");
@@ -551,6 +566,15 @@ static void pollUi() {
     log("ui finished, reason %d%s", int(why), quick ? " (before ready)" : "");
     g_uiReady = false;
     if (g_windowPending) { g_windowPending = false; openSystemWindow(); return; }
+    if (uiTrial && access(uiBackup,F_OK) == 0) {
+        constexpr char failed[] = "sdmc:/config/onyxshell/onyxshell.nro.failed";
+        remove(failed);
+        if (rename(UI_NRO,failed) == 0) {
+            if (rename(uiBackup,UI_NRO) != 0) rename(failed,UI_NRO);
+            else log("ui: restored previous build after failure before Ready");
+        }
+        uiTrial = false;
+    }
     if (quick && ++g_uiQuickFails >= 3) fallBackToStockMenu("interface fails to start");
     launchUi(0);
 }

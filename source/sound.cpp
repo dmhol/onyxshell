@@ -1,4 +1,5 @@
 #include "sound.hpp"
+#include "power_fade.hpp"
 #include <switch.h>
 #include "sys.hpp"
 #include <unistd.h>
@@ -201,6 +202,7 @@ int16_t* audioMem[BUFS]{};
 
 struct Voice { const int16_t* d = nullptr; size_t len = 0, pos = 0; };
 Voice voices[8];
+PowerFade fade;
 
 void fillBuf(int16_t* out) {
     memset(out, 0, FRAMES * 4);
@@ -215,6 +217,7 @@ void fillBuf(int16_t* out) {
         v.pos += n;
         if (v.pos >= v.len) v = {};
     }
+    fade.mix(out, FRAMES);
     mutexUnlock(&audioMx);
 }
 
@@ -275,6 +278,7 @@ bool init() {
 static bool loadedOk = false;
 bool openDevice() {
     if (devOpen) return true;
+    fade = {};
     Result rc = audoutInitialize();
     if (R_FAILED(rc)) { sys::log("sound: audoutInitialize failed 0x%X", rc); return false; }
     rc = audoutStartAudioOut();
@@ -308,6 +312,11 @@ bool openDevice() {
 }
 
 // На час Альбому або виходу звук закриваємо: audoutStopAudioOut + таймаут 100 мс гарантують вихід без зависань.
+void fadeForPower() {
+    if (!devOpen) return;
+    mutexLock(&audioMx); fade.start(); mutexUnlock(&audioMx);
+}
+
 void suspend() {
     if (!devOpen) return;
     audioRun.store(false, std::memory_order_relaxed);

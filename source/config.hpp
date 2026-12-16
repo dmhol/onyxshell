@@ -16,6 +16,8 @@ struct Config {
     int sort = 0;          // бібліотека (Y): 0 — за назвою, 1 — остання гра, 2 — час у грі
     bool haptics = true;
     bool sounds = true;
+    bool developer = false;
+    bool bridgeEnabled = false;
     int lang = 0;          // мова оболонки: 0 — українська, 1 — English
     // Що показує головний ряд (перемикається кнопкою X у бібліотеці):
     std::vector<unsigned long long> hidden;   // ігри, прибрані з головної
@@ -43,6 +45,8 @@ struct Config {
             else if (k == "sort") sort = atoi(v.c_str());
             else if (k == "haptics") haptics = v == "1";
             else if (k == "sounds") sounds = v == "1";
+            else if (k == "developer") developer = v == "1";
+            else if (k == "bridge") bridgeEnabled = v == "1";
             else if (k == "lang") lang = atoi(v.c_str());
             else if (k == "hide") hidden.push_back(strtoull(v.c_str(), nullptr, 16));
             else if (k == "show") shown.push_back(strtoull(v.c_str(), nullptr, 16));
@@ -61,6 +65,8 @@ struct Config {
         FILE* f = fopen(kPath, "w");
         if (!f) return;
         fprintf(f, "accent=%d\nbackground=%s\ndim=%d\nsort=%d\nhaptics=%d\nsounds=%d\nlang=%d\n", accent, background.c_str(), dim, sort, haptics ? 1 : 0, sounds ? 1 : 0, lang);
+        if (developer) fprintf(f, "developer=1\n");
+        if (developer && bridgeEnabled) fprintf(f, "bridge=1\n");
         for (auto id : hidden) fprintf(f, "hide=%016llX\n", id);
         for (auto id : shown) fprintf(f, "show=%016llX\n", id);
         for (auto& p : pins) fprintf(f, "pin=%llu|%s\n", p.first, p.second.c_str());

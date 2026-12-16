@@ -19,7 +19,10 @@ Atmosphère-папка contents спільна для emuMMC і sysMMC з CFW; �
 import ftplib, io, os, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HOST = os.environ.get("SWITCH_IP", "192.168.1.206")   # IP консолі; FTP з Sphaira
+HOST = os.environ.get("SWITCH_IP")
+if not HOST and os.path.isfile(os.path.join(ROOT, ".switch-ip")):
+    with open(os.path.join(ROOT, ".switch-ip"), encoding="utf-8") as local:
+        HOST = local.read().strip()
 PORT = int(os.environ.get("SWITCH_FTP_PORT", "5000"))
 BASH = r"C:\App\devkitPro\msys2\usr\bin\bash.exe"
 NSP = os.path.join(ROOT, "core", "onyxcore.nsp")
@@ -37,6 +40,8 @@ RES_FILES = [("fonts", n) for n in ("Onest-Regular.ttf", "Onest-Medium.ttf", "On
 
 
 def connect():
+    if not HOST:
+        sys.exit("Set SWITCH_IP or put the console IP in .switch-ip.")
     f = ftplib.FTP()
     try:
         f.connect(HOST, PORT, timeout=15)
@@ -94,8 +99,8 @@ def build():
     for what, cmd, out in (("onyxcore", f"cd '{root_posix}/core' && make -j8 2>&1", NSP),
                            ("onyxloader", f"cd '{root_posix}/loader' && make -j8 2>&1", os.path.join(ROOT, "loader", "onyxloader.nsp")),
                            ("onyxoverlay", f"cd '{root_posix}/overlay' && make -j8 2>&1", os.path.join(ROOT, "overlay", "onyxoverlay.nsp")),
-                           ("програма повернення", f"cd '{root_posix}/switcher' && make -j8 2>&1", os.path.join(ROOT, "switcher", "onyxshell.nro")),
-                           ("інтерфейс", f"cd '{root_posix}' && make -j8 2>&1", UI_NRO)):
+                           ("інтерфейс", f"cd '{root_posix}' && make -j8 2>&1", UI_NRO),
+                           ("програма повернення", f"cd '{root_posix}/switcher' && make -j8 2>&1", os.path.join(ROOT, "switcher", "onyxshell.nro"))):
         r = subprocess.run([BASH, "-lc", cmd], capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode != 0 or not os.path.exists(out):
             print(r.stdout[-3000:])

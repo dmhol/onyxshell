@@ -1,5 +1,6 @@
 #include <unordered_map>
 #include "gfx.hpp"
+#include "bridge.hpp"
 #include <functional>
 #include <algorithm>
 #include <string>
@@ -229,8 +230,13 @@ Image imageBlurredFromMemory(const void* data, size_t size) {
     return imageRGBA(N, N, out.data(), false);
 }
 
-void endFrame() {
+void endFrame(bool capture) {
     nvgEndFrame(vg);
+    if (capture) {
+        bridge::Bytes pixels(W * H * 4);
+        glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        bridge::screenshot(std::move(pixels));
+    }
     SDL_GL_SwapWindow(window);
 }
 

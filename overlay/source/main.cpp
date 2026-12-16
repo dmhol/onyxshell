@@ -742,7 +742,8 @@ Act activate(int row, int col) {
 
 Act powerAction(int i) {
     pressFx(9 + i); osnd::play(snd::Decide);
-    coreCommand(i == 0 ? "onyx:slp" : i == 1 ? "onyx:rbt" : "onyx:off");
+    if (coreCommand(i == 0 ? "onyx:slp" : i == 1 ? "onyx:rbt" : "onyx:off") && i != 0)
+        osnd::fadeForPower();
     return ActHide;
 }
 
@@ -881,6 +882,7 @@ int main(int argc, char** argv) {
         const u64 now = armGetSystemTick();
         if (!guardReset && armTicksToNs(now - started) > 15'000'000'000ULL) { guardReset = true; bootOk(); }
         haptics::update();
+        osnd::tickPower();
         // повідомлення системи для оверлея
         for (u32 msg; R_SUCCEEDED(appletGetMessage(&msg));) {
             olog("message %u", msg);

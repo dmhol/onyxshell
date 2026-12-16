@@ -9,6 +9,7 @@ using namespace style;
 #include <strings.h>
 #include "homeipc.hpp"
 #include "bg.hpp"
+#include "library_scroll.hpp"
 #include "config.hpp"
 #include "version.hpp"
 #include "sound.hpp"
@@ -90,6 +91,7 @@ struct Opt { std::string label, hint; bool danger = false; std::function<void()>
 // pair — дві кнопки поруч: opts[0] — «Ні» (B), opts[1] — головна (A, світла, у фокусі). Інакше — пункти списком.
 struct Modal {
     std::string title, sub; std::vector<Opt> opts;
+    void addLines(const std::string& path);
     std::vector<std::string> fileLines;
     Image icon{};                     // картка гри
     Image cover2{};                   // друга картка («закрити й запустити іншу»)
@@ -100,12 +102,13 @@ struct Modal {
     Color glow{}; bool hasGlow = false;                       // світіння кольору гри позаду вікна
     bool people = false;                                      // вибір профілю: аватари в ряд (opts — профілі, img — аватари)
     int focus = -1;                                           // кнопка у фокусі на старті (-1 — головна)
+    uint64_t promptId = 0;
 };
 enum Zone { ZRow, ZDock, ZTop, ZModal, ZLock, ZSet, ZLib };
 enum HitKind { HTile, HDock, HAvatar, HOpt, HShade, HBlock, HSetSec, HSetItem, HTopIcon, HLib, HLibTab };
 
 // Налаштування: розділи ліворуч, пункти праворуч.
-enum SetKind { SToggle, SChoice, SAction, SInfo };
+enum SetKind { SToggle, SChoice, SAction, SInfo, SVersion, SPair, SCommand };
 struct SetItem {
     SetKind kind; std::string label, value;     // value — для вибору, дії й відомостей
     bool on = false, danger = false;
@@ -160,7 +163,8 @@ private:
     void confirmDeleteNro();
     std::string runningNro;
     bool libraryActive() const {
-        if (!libTab) return li >= 0 && li < int(libOrd.size()) && isActive(lv(li));
+        if (!libraryCount()) return false;
+        if (!homebrewSelected()) return li >= 0 && li < int(libOrd.size()) && isActive(lv(li));
         return hi >= 0 && hi < int(nros.size()) && activeNro(nros[hi].path);
     }
     u64 nextOrder() const { u64 m = 0; for (auto& t : tiles) m = std::max(m, t.g.recordTime); return m + 1; }   // «новіше за все»
@@ -276,7 +280,15 @@ private:
     PadState pad;
     u64 heldDir = 0, stickPrev = 0, stickLatch[2] = {}; float repeatT = 0;
     bool touching = false; float tx0 = 0, ty0 = 0, tx = 0, ty = 0;
-    enum Drag { DNone, DRow, DLib } drag = DNone;
+    enum Drag { DNone, DRow, DLib, DLibBar, DSettings, DSettingsList } drag = DNone;
+    struct SwipeList {
+        Rect area{};
+        float limit = 0, start = 0;
+        bool contains(float x, float y) const {
+            return limit > 0 && x >= area.x && x < area.x + area.w && y >= area.y && y < area.y + area.h;
+        }
+        float offset(float dy) const { return std::clamp(start - dy, 0.f, limit); }
+    } settingsSwipe, choiceSwipe;
     float dragOff = 0; bool dragMoved = false;
     bool freeRow = false; float freeTarget = 0;
     int lastScrollTile = -100000;                 // для «клацання» при свайпі: на якій плитці зараз край ряду   // ряд прокручено пальцем незалежно від вибору
@@ -321,7 +333,7 @@ private:
     void closeFor(const std::function<void()>& f);   // Альбом / hbmenu: попросити ядро і закрити інтерфейс
     Zone lastZone = ZRow;
     float modalScroll = 0; bool modalScrollSnap = true;      // прокрутка довгого списку у вікні
-    void openModal(Modal m) { if (zone != ZModal) { beforeModal = zone; snd::play(snd::DialogOpen); } modal = std::move(m); modalScroll = 0; modalScrollSnap = true; mi = modal.focus >= 0 ? modal.focus : modal.pair && modal.opts.size() > 1 ? 1 : 0; zone = ZModal; }
+    void openModal(Modal m) { if (zone != ZModal) { beforeModal = zone; snd::play(snd::DialogOpen); } modal = std::move(m); modalScroll = 0; modalScrollSnap = true; choiceSwipe = {}; mi = modal.focus >= 0 ? modal.focus : modal.pair && modal.opts.size() > 1 ? 1 : 0; zone = ZModal; }
     void mIcon(int k, float cx, float cy, Color c);
     Modal gameModal(const Tile* t, const std::string& title);
     void drawGameCard(float a);
@@ -351,6 +363,16 @@ private:
     // --- налаштування ---
     std::vector<SetSection> sets;
     int si = 0, sj = 0; bool setInItems = false;
+    int versionTaps = 0;
+    float versionDeadline = 0;
+    bool bridgeDiagnostics(const std::string& op);
+    void bridgeInput(float dt);
+    uint64_t bridgePrompt = 0;
+    bool bridgeTools(const std::string& op);
+    std::string bridgeResult = "idle";
+    bool captureFrame = false;
+    float frameWindow = 0, bridgeFps = 0;
+    int frameCount = 0;
     float setA = 0, setScroll = 0, setRing = 0;
     std::vector<float> setKnob;
     // сумісність з утилітами на SD
@@ -380,22 +402,55 @@ private:
     // бібліотека: сітка всіх ігор, як у SteamOS
     Spring libSp;   // перехід головна ↔ бібліотека: 0 — головна, 1 — бібліотека (з легким перельотом)
     int li = 0; float libA = 0, libScroll = 0, libDragStart = 0; Spring libRing[4]; bool libRingInit = false;
+    float libBarTime = 0, libBarAlpha = 0;
+    bool draggingLibrary() const { return drag == DLib || drag == DLibBar; }
+    struct CardRef { bool hb; int index; };
+    struct Collection {
+        std::string name;
+        std::vector<std::string> keys;
+        std::vector<CardRef> cards;
+        int cursor = 0;
+    };
+    std::vector<Collection> collections;
+    int tabCount() const { return int(collections.size()) + 2; }
+    std::string tabName(int tab) const;
+    int countFor(int tab) const { return tab == 0 ? int(libOrd.size()) : tab == 1 ? int(nros.size()) : int(collections[tab-2].cards.size()); }
+    int libraryCount() const { return countFor(libTab); }
+    int& cursorFor(int tab) { return tab == 0 ? li : tab == 1 ? hi : collections[tab-2].cursor; }
+    CardRef cardAt(int tab, int pos) const { return tab < 2 ? CardRef{tab == 1,pos} : collections[tab-2].cards[pos]; }
+    bool homebrewSelected() const {
+        return libTab == 1 || (libTab >= 2 && libraryCount() && cardAt(libTab,collections[libTab-2].cursor).hb);
+    }
+    void syncSelection();
+    std::string cardKey(CardRef card) const;
+    const std::string& cardName(CardRef card) const;
+    void loadCollections();
+    bool saveCollections();
+    void refreshCollections();
+    void manageCollections();
+    void nameCollection(int index, std::string key = {});
+    void chooseCollection(std::string key);
+    void editMembers();
+    void toggleMember(int index, const std::string& key);
+    float tabOffset = 0;
     // Вкладки бібліотеки: 0 — ігри, 1 — homebrew (.nro з sdmc:/switch). Ланцюжок бамперів: головна ⟵L ігри R⟶ homebrew.
-    int libTab = 0, hi = 0; float libScrollTab[2] = { 0, 0 };
+    int libTab = 0, hi = 0; std::vector<float> libScrollTab{0,0};
     int libGrowFor = -1; float libMarq = 0;               // біжучий рядок назви вибраної плитки
     Spring libTabSp;                                      // підкладка вибраної вкладки їде між вкладками
     int libPrevTab = 0; float libSwitch = 1, libSwitchDir = 1;   // анімація перемикання сіток між вкладками
     std::vector<sys::Nro> nros; std::vector<Image> nroIcon; std::vector<u8> nroTried; std::vector<LibName> nroName; bool nrosLoaded = false;
-    int libFreeRow[2] = { -1, -1 };                      // ряд, для якого востаннє звільняли далекі значки
+    std::vector<int> libFreeRow{-1,-1};                      // ряд, для якого востаннє звільняли далекі значки
     void setLibTab(int t) {
-        if (t == libTab) return;
+        if (t == libTab || t < 0 || t >= tabCount()) return;
+        libBarTime = 1.15f;
         libScrollTab[libTab] = libScroll; libPrevTab = libTab; libSwitchDir = t > libTab ? 1.f : -1.f; libSwitch = 0;
-        libTab = t; libScroll = libScrollTab[t]; libRingInit = false;   // звук і вібрація — від зміни фокуса
+        libTab = t; syncSelection(); libScroll = libScrollTab[t]; libRingInit = false;   // звук і вібрація — від зміни фокуса
     }
     // Бібліотека має власний порядок — за назвою (головний ряд — останні запущені). libOrd: позиція в бібліотеці -> індекс у view.
     std::vector<int> libOrd;
     int lv(int k) const { return k >= 0 && k < int(libOrd.size()) ? libOrd[k] : k; }
     void openLibrary() {
+        libBarTime = 1.15f;
         if (libTab != 0) { libScrollTab[libTab] = libScroll; libTab = 0; libScroll = libScrollTab[0]; libTabSp = { 0.f, 0.f }; }
         libPrevTab = 0; libSwitch = 1;   // з головної R — завжди «Ігри»
         if (nrosLoaded) sys::startScanNros(nros);      // нові чи змінені .nro на SD — у фоні, поки дивишся «Ігри»

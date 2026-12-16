@@ -34,7 +34,7 @@ namespace gfx {
     void setUnderlay(std::function<void()> f);   // малювати до NanoVG (шейдерний фон)
     void drawTopo(float t);                       // фон «Топографія» шейдером
     bool topoAvailable();
-    void endFrame();
+    void endFrame(bool capture = false);
 
     enum Weight { Regular = 0, Medium = 1, Semi = 2 };
     enum Align { Left = 0, Center = 1, Right = 2 };

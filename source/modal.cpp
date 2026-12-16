@@ -260,7 +260,13 @@ void App::drawModal() {
     if (list) {
         cy += 22;
         const float top = cy, STEP = ROW + RGAP, maxScroll = std::max(0.f, listFull - listH);
-        {   // прокрутка: фокус завжди повністю видно; щойно відкрите вікно — одразу на вибраному пункті
+        choiceSwipe.area = { x, top, W, listH };
+        choiceSwipe.limit = maxScroll;
+        if (drag == DSettingsList && dragMoved && zone == ZModal) {
+            modalScroll = std::clamp(modalScroll, 0.f, maxScroll);
+            while (mi+1 < n && mi*STEP < modalScroll) ++mi;
+            while (mi > 0 && mi*STEP+ROW > modalScroll+listH) --mi;
+        } else {
             const float fy = mi * STEP;
             const float want = std::clamp(std::clamp(modalScroll, fy + ROW - listH, fy), 0.f, maxScroll);
             if (modalScrollSnap) { modalScroll = want; modalScrollSnap = false; }

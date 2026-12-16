@@ -48,6 +48,7 @@ enum Id {
 bool init();          // false — звуків немає (програма працює тихо)
 void play(Id id);
 void setEnabled(bool on);
+void fadeForPower();
 void suspend();       // закрити аудіопристрій (перед Альбомом)
 void resume();
 void shutdown();

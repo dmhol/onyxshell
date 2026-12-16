@@ -156,6 +156,7 @@ namespace game {
 void menuToForeground();
 void sleepNow();
 bool popEvent(u32& ev);                   // наступне повідомлення системи від ядра (номери — як у am; 1005/1006 — вимкнути/перезавантажити)
+void homeReady();
 u64  homeFlags();                         // homeipc::FlagBoot / FlagAfterAlbum — з чим ядро нас запустило
 bool quitRequested();                     // інтерфейс має закритися (Альбом чи hbmenu відкриються після нас)
 }

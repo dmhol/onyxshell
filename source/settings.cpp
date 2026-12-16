@@ -1,5 +1,6 @@
 // Налаштування: розділи, пункти, зміни, малювання.
 #include "app.hpp"
+#include "bridge.hpp"
 
 namespace ui {
 
@@ -174,7 +175,7 @@ void App::buildSettings() {
         s.items.push_back(info("Atmosphère", sys::atmosphere()));
         s.items.push_back(info(T("Регіон"), sys::region()));
         s.items.push_back(info(T("Серійний номер"), sys::serial()));
-        s.items.push_back(info(T("Оболонка"), std::string("onyxshell ") + NXS_VERSION));
+        s.items.push_back({ SVersion, T("Оболонка"), "onyxshell " NXS_VERSION });
         sets.push_back(std::move(s));
     }
     deviceSettings();
@@ -194,6 +195,52 @@ void App::buildSettings() {
         }
         sets.push_back(std::move(s));
     }
+    if (cfg.developer) {
+        SetSection s{ T("Для розробників"), "", {}, icons::Developer };
+        s.items.push_back(toggle(T("Режим розробника"), true, [this](int) {
+            cfg.developer = false;
+            cfg.bridgeEnabled = false;
+            bridge::forget();
+            markDirty();
+            si = sj = 0;
+            setInItems = false;
+            setScroll = 0;
+            notify(T("Режим розробника вимкнено"));
+        }));
+        s.items.push_back(toggle("Onyx Bridge", bridge::active(), [this](int) {
+            if (bridge::active()) {
+                bridge::stop();
+                cfg.bridgeEnabled = false;
+            } else {
+                const bool first = !bridge::paired();
+                if (!bridge::start()) {
+                    notify(T("Не вдалося запустити Onyx Bridge"));
+                    return;
+                }
+                cfg.bridgeEnabled = true;
+                if (first) bridge::beginPair();
+            }
+            markDirty();
+        }));
+        if (bridge::active()) {
+            auto pair = action(T("Сполучити ПК"), "", [](int){ bridge::beginPair(); });
+            pair.kind = SPair;
+            s.items.push_back(std::move(pair));
+            s.items.push_back(info(T("IP-адреса"), sys::ipAddress()));
+        }
+        if (bridge::paired()) {
+            auto forget = action(T("Забути ПК"), "", [this](int) {
+                cfg.bridgeEnabled = false;
+                bridge::forget();
+                markDirty();
+                sj = 1;
+            });
+            forget.kind = SCommand;
+            s.items.push_back(std::move(forget));
+        }
+        s.items.push_back(info(T("Збірка"), NXS_VERSION " · " NXS_BUILT));
+        sets.push_back(std::move(s));
+    }
     si = std::clamp(si, 0, int(sets.size()) - 1);
     sj = std::clamp(sj, 0, std::max(0, int(sets[si].items.size()) - 1));
     setKnob.resize(sets[si].items.size());
@@ -201,6 +248,8 @@ void App::buildSettings() {
 }
 
 void App::openSettings() {
+    settingsSwipe = {};
+    versionTaps = 0;
     // нові файли в папці фонів підхоплюються при кожному відкритті
     std::string cur = bgs.empty() ? cfg.background : bgs[bgIndex].id;
     bgs = bg::scan();
@@ -214,6 +263,21 @@ void App::openSettings() {
 void App::settingsChange(int dir) {
     if (!setInItems || sj >= int(sets[si].items.size())) return;
     SetItem it = sets[si].items[sj];                 // копія: buildSettings перебудує список
+    if (it.kind == SVersion && !dir) {
+        if (cfg.developer) { notify(T("Режим розробника вже ввімкнено")); return; }
+        const float now = nowSec();
+        if (now >= versionDeadline) versionTaps = 0;
+        versionDeadline = now + 3.f;
+        if (++versionTaps == 7) {
+            versionTaps = 0;
+            cfg.developer = true;
+            markDirty();
+            buildSettings();
+            snd::play(snd::Decide);
+            notify(T("Режим розробника ввімкнено"));
+        }
+        return;
+    }
     if (it.kind == SInfo || !it.change) return;
     if (it.kind == SChoice && !dir && !it.opts.empty()) {        // A — список варіантів (як у Switch)
         Modal m{ it.label, "", {} };
@@ -268,6 +332,9 @@ void App::drawSettings(float dt) {
 
     // пункти
     const SetSection& sec = sets[si];
+    if (versionTaps && (zone != ZSet || !setInItems || sec.items.empty() ||
+                        sec.items[sj].kind != SVersion || nowSec() >= versionDeadline))
+        versionTaps = 0;
     const float RX = DX + 26, RW = 1280 - EDGE - RX;
     auto rowH = [&](const SetItem& it) { return it.sub.empty() ? 62.f : 78.f; };
     std::vector<float> ys(sec.items.size());
@@ -275,8 +342,16 @@ void App::drawSettings(float dt) {
     for (int i = 0; i < int(sec.items.size()); i++) { ys[i] = acc; acc += rowH(sec.items[i]) + 2; }
     const float contentH = sec.note.empty() ? std::max(0.f, acc - 2) : acc + 90;
     const float viewH = 720 - TOP - 80, maxScroll = std::max(0.f, contentH - viewH);
-    float target = 0;
-    if (setInItems && !sec.items.empty()) {
+    settingsSwipe.area = { DX, TOP, 1280 - DX - 24, viewH };
+    settingsSwipe.limit = maxScroll;
+    const bool swiping = drag == DSettings && dragMoved && zone == ZSet;
+    float target = setScroll;
+    if (swiping && !sec.items.empty()) {
+        // Keep the nearest fully visible item selected without moving the list back.
+        while (sj+1 < int(ys.size()) && ys[sj] < setScroll) ++sj;
+        while (sj > 0 && ys[sj] + rowH(sec.items[sj]) > setScroll + viewH) --sj;
+        setInItems = true;
+    } else if (setInItems && !sec.items.empty()) {
         const float top = ys[sj], bot = top + rowH(sec.items[sj]);
         target = sj == int(sec.items.size()) - 1 ? maxScroll : std::clamp(setScroll, bot - viewH, top);
     }
@@ -295,7 +370,7 @@ void App::drawSettings(float dt) {
         if (f) { fillRound(RX + dw, y + dh, RW - 2 * dw, h - 2 * dh, R_S, ROWC); if (zone == ZSet) focusRect(RX + dw, y + dh, RW - 2 * dw, h - 2 * dh, R_S); }
         const float lx = RX + 18, rx = RX + RW - 18;
         const float ly = it.sub.empty() ? y + h / 2 : y + h / 2 - 11;
-        const Color lc = it.danger ? DANGER : it.kind == SInfo ? INK2 : INK;
+        const Color lc = it.danger ? DANGER : (it.kind == SInfo || it.kind == SVersion) ? INK2 : INK;
         textMid(it.label, 17, Regular, lx, ly, lc, Left, int(RW * .58f));
         if (!it.sub.empty()) textMid(it.sub, 14, Regular, lx, ly + 23, INK3, Left, int(RW * .62f));
         const float cy = y + h / 2;
@@ -317,21 +392,37 @@ void App::drawSettings(float dt) {
                 textMid(std::to_string(it.pct) + "%", 15, Regular, rx, cy, INK2, Right);
             } else {                                          // значення й шевронка «⌄»: A відкриває список
                 const Color cc = f ? INK : INK3;
-                line(rx - 11, cy - 3, rx - 6, cy + 2, 2.2f, cc); line(rx - 6, cy + 2, rx - 1, cy - 3, 2.2f, cc);
+                icon(icons::ChevronDown, rx - 7, cy, 18, cc);
                 const int vw = std::min(textWidth(it.value, 17, Regular), room - 30);
                 textMid(it.value, 17, Regular, rx - 22, cy, INK2, Right, room - 30);
                 if (it.swatch) fillCircle(rx - 22 - vw - 16, cy, 9, it.swatchC);
             }
             break;
+        case SPair: {
+            const auto code = bridge::pairCode();
+            if (!code.empty()) {
+                textMid(code, 26, Semi, rx, cy, INK, Right);
+                break;
+            }
+            break;
+        }
+        case SCommand: break;
         case SAction:
             if (!it.value.empty()) textMid(it.value, 16, Regular, rx - 22, cy, INK2, Right, room - 22);
-            textMid("›", 20, Medium, rx, cy - 1, f ? INK : INK3, Right);
+            icon(icons::ChevronRight, rx - 7, cy, 18, f ? INK : INK3);
             break;
+        case SVersion:
+            if (versionTaps >= 3) {
+                textMid(i18n::fmt("Режим розробника · %d/7", versionTaps), 17, Medium, rx, cy, INK, Right, room);
+                break;
+            }
+            [[fallthrough]];
         case SInfo:
             textMid(it.value, 17, Medium, rx, cy, INK, Right, room);
             break;
         }
-        hits.push_back({ { RX, y, RW, h }, HSetItem, i, 0 });
+        const float hitTop = std::max(TOP,y), hitEnd = std::min(TOP+viewH,y+h);
+        if (hitEnd > hitTop) hits.push_back({ { RX, hitTop, RW, hitEnd-hitTop }, HSetItem, i, 0 });
     }
     if (!sec.note.empty()) {
         // примітка під пунктами (лише де справді потрібна), з перенесенням по словах

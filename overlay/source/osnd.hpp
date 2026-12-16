@@ -3,6 +3,8 @@
 // Програвач — короткий потік: кожні 10 мс змішує активні звуки (кілька одночасно, як у меню).
 #pragma once
 #include <switch.h>
+#include <atomic>
+#include "../../source/power_fade.hpp"
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -15,7 +17,10 @@ constexpr size_t BUF_BYTES = (FRAMES * 4 + 0xFFF) & ~size_t(0xFFF);
 
 struct Clip { int id = -1; std::vector<s16> lr; };
 inline std::vector<Clip> g_clips;
-inline bool g_ok = false, g_enabled = true, g_run = false;
+inline bool g_ok = false, g_enabled = true, audioUp = false;
+inline std::atomic<bool> g_run{false};
+inline PowerFade fade;
+inline u64 stopAt = 0;
 inline Thread g_thread;
 inline Mutex g_mx;
 struct Voice { const s16* d = nullptr; size_t len = 0, pos = 0; };
@@ -36,6 +41,7 @@ inline void fill(s16* out) {
         v.pos += n * 2;
         if (v.pos >= v.len) v = {};
     }
+    fade.mix(out, FRAMES);
     mutexUnlock(&g_mx);
 }
 
@@ -44,6 +50,7 @@ inline void loop(void*) {
     while (g_run) {
         AudioOutBuffer* done = nullptr; u32 cnt = 0;
         if (R_FAILED(audoutWaitPlayFinish(&done, &cnt, 100'000'000ULL)) || !done) continue;
+        if (!g_run) break;
         fill((s16*)done->buffer);
         audoutAppendAudioOutBuffer(done);
     }
@@ -66,7 +73,7 @@ inline bool init() {
     }
     fclose(f);
     if (g_clips.empty()) return false;
-    static bool audioUp = false;                                  // аудіовихід відкриваємо один раз
+    fade = {};                                  // аудіовихід відкриваємо один раз
     if (!audioUp) {
         if (R_FAILED(audoutInitialize())) return false;
         if (R_FAILED(audoutStartAudioOut())) { audoutExit(); return false; }
@@ -83,6 +90,24 @@ inline bool init() {
     if (R_FAILED(threadCreate(&g_thread, loop, nullptr, nullptr, 0x4000, 0x2B, -2)) || R_FAILED(threadStart(&g_thread))) { g_run = false; return false; }
     g_ok = true;
     return true;
+}
+
+inline void fadeForPower() {
+    if (!g_ok) return;
+    mutexLock(&g_mx); fade.start(130); mutexUnlock(&g_mx);
+    stopAt = armGetSystemTick() + armNsToTicks(250000000);
+}
+
+inline void tickPower() {
+    if (!stopAt || armGetSystemTick() < stopAt) return;
+    stopAt = 0;
+    g_run = false;
+    threadWaitForExit(&g_thread);
+    threadClose(&g_thread);
+    audoutStopAudioOut();
+    audoutExit();
+    audioUp = g_ok = false;
+    for (auto& v : g_voices) v = {};
 }
 
 inline void play(snd::Id id) {

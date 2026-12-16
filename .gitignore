@@ -21,3 +21,4 @@ __pycache__/
 # сирі знімки з консолі; у репозиторій ідуть лише обрані docs/*.png
 /docs/raw/
 overlay/preview/out/
+/.switch-ip

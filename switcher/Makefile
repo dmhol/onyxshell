@@ -32,18 +32,19 @@ export INCLUDE	:=	$(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) $(foreach dir,$(
 export LIBPATHS	:=	$(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 export NROFLAGS	+=	--nacp=$(CURDIR)/$(TARGET).nacp
 export APP_ICON	:=	$(TOPDIR)/../icon.jpg
-export NROFLAGS	+=	--icon=$(APP_ICON)
+export NROFLAGS	+=	--icon=$(APP_ICON) --romfsdir=$(CURDIR)/$(BUILD)/recovery
 .PHONY: $(BUILD) clean all
 all: $(BUILD)
 $(BUILD):
-	@[ -d $@ ] || mkdir -p $@
+	@mkdir -p $@/recovery
+	@cp -p ../core/onyxcore.nsp ../overlay/onyxoverlay.nsp ../loader/onyxloader.nsp ../onyxshell.nro $@/recovery/
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 clean:
 	@rm -fr $(BUILD) $(TARGET).nro $(TARGET).nacp $(TARGET).elf
 else
 DEPENDS	:=	$(OFILES:.o=.d)
 all	:	$(OUTPUT).nro
-$(OUTPUT).nro	:	$(OUTPUT).elf $(OUTPUT).nacp $(APP_ICON)
+$(OUTPUT).nro	:	$(OUTPUT).elf $(OUTPUT).nacp $(APP_ICON) $(wildcard recovery/*) $(TOPDIR)/Makefile
 $(OUTPUT).elf	:	$(OFILES)
 -include $(DEPENDS)
 endif

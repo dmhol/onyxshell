@@ -9,7 +9,7 @@
 namespace icons {
 
 enum Id { Album, Search, Controller, Settings, Homebrew, Power, Wifi, Bluetooth, Plane, Speaker, Sun, Moon, Restart, Kefir,
-          Joycons, Person, Amiibo, HomeScreen, LibGames, LibHomebrew, Clock, Screen, Storage, History, Card, COUNT };
+          Joycons, Person, Amiibo, HomeScreen, LibGames, LibHomebrew, Clock, Screen, Storage, History, Card, Developer, ChevronRight, ChevronDown, COUNT };
 
 constexpr float W = 2.4f;                 // товщина лінії в сітці 24×24
 
@@ -205,6 +205,18 @@ inline void draw(Pen& pen, Id id, float cx, float cy, float size) {
         t.poly({3,14,6,5,18,5,21,14,21,19,3,19,3,14,21,14}); break;
     case History:
         t.arc(12,12,9,-135,164); t.poly({3,3,3,9,9,9}); t.poly({12,7,12,12,16,15}); break;
+    case ChevronDown:
+    case ChevronRight: {
+        // SVG path M9 5 L16 12 L9 19
+        static constexpr float path[] = {0,9,5, 2,16,12, 2,9,19, -1};
+        static constexpr float down[] = {0,5,9, 2,12,16, 2,19,9, -1};
+        float pts[6];
+        const float scale = size / 24.f;
+        pen.poly(pts, svgPath(id == ChevronRight ? path : down,cx-12*scale,cy-12*scale,scale,pts,6), 2.4f*scale,false);
+        break;
+    }
+    case Developer:
+        t.poly({7,7,2,12,7,17}); t.poly({14,4,10,20}); t.poly({17,7,22,12,17,17}); break;
     case Card:
         t.poly({5,3,16,3,20,7,20,21,5,21,5,3});
         for (float x : {9.f, 12.f, 15.f}) t.poly({x,15,x,18});

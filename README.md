@@ -6,7 +6,7 @@ onyxshell replaces the Switch HOME menu with something quieter: true black for O
 
 ## Highlights
 
-- **Your library, front and center.** The game you're playing comes first, then the ones you played last. Use L and R to switch between Home, Games and Homebrew. The library refreshes when you install a game or change game cards. Press X on the running game or app to close it.
+- **Your library, front and center.** The game you're playing comes first, then the ones you played last. Use L and R to move between Home, All games, Homebrew and your collections. Press − in the library to create or edit a collection. Press + on a game or homebrew app to add it. Removing a collection leaves its contents installed. The library refreshes when you install a game or change game cards. Press X on the running game or app to close it.
 - **Control panel over anything.** Hold HOME, press `−` or swipe in from the right edge. It slides in from the right over the menu and over a running game, which keeps running: Wi-Fi, Bluetooth, airplane mode, controllers, volume, brightness with auto-brightness, temperature and free space. Hold the power button for sleep, restart and power off.
 - **Replaces the system overlay.** Volume and brightness indicators, short notifications (screenshot saved, charging, low battery) and the game launch screen are drawn by onyxshell too, in the same style.
 - **Settings in one place.** Pair Bluetooth headphones, check game sizes on internal storage and microSD, set the clock and adjust TV output. Settings also keeps the last 32 notifications on the SD card. You can clear them under Notifications.
@@ -38,6 +38,10 @@ Custom backgrounds go in `sd:/config/onyxshell/backgrounds`: PNG or JPG pictures
 ffmpeg -i input.mp4 -vf "fps=30,scale=1280:-2" -loop 0 -c:v libwebp_anim -quality 80 background.webp
 ```
 
+## Onyx Bridge
+
+Use a Windows PC to inspect the running shell, take screenshots, test navigation, manage SD files, check RAM usage and send a new UI build over the local network. The bridge is off by default. See the [MCP setup and tool reference](docs/mcp.md) for pairing, permissions and recovery.
+
 ## Build
 
 Install Python 3 and [devkitPro](https://devkitpro.org/wiki/Getting_Started) with the Switch toolchain, then:
@@ -48,9 +52,10 @@ make                      # onyxshell.nro
 make -C core              # onyxcore.nsp
 make -C loader            # onyxloader.nsp
 make -C overlay           # onyxoverlay.nsp
+make -C switcher          # recovery NRO, built after the four components above
 ```
 
-Copy the four files to the places in the table above. `tools/home.py install` builds everything and copies it over FTP.
+Copy the four files to the places in the table above. Put `switcher/onyxshell.nro` in `sd:/switch/onyxshell/` for recovery from hbmenu. `tools/home.py install` builds everything and copies it over FTP.
 
 ## License
 

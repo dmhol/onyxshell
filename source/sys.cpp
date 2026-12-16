@@ -760,6 +760,9 @@ static void homeStart() {
         homeipc::Msg m;
         if (readMsg(st, m) && m.kind == homeipc::Init) { g_flags = m.b; game::setInitial(m.a); log("core init: game %016lX, flags %lu", m.a, (unsigned long)m.b); }
     }
+}
+
+void homeReady() {
     homeipc::Msg r; r.kind = homeipc::Ready; ipcSend(r);
 }
 
