@@ -31,7 +31,7 @@ export OFILES	:=	$(CFILES:.c=.o)
 export INCLUDE	:=	$(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) $(foreach dir,$(LIBDIRS),-I$(dir)/include) -I$(CURDIR)/$(BUILD)
 export LIBPATHS	:=	$(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 export NROFLAGS	+=	--nacp=$(CURDIR)/$(TARGET).nacp
-export APP_ICON	:=	$(LIBNX)/default_icon.jpg
+export APP_ICON	:=	$(TOPDIR)/../icon.jpg
 export NROFLAGS	+=	--icon=$(APP_ICON)
 .PHONY: $(BUILD) clean all
 all: $(BUILD)
@@ -43,7 +43,7 @@ clean:
 else
 DEPENDS	:=	$(OFILES:.o=.d)
 all	:	$(OUTPUT).nro
-$(OUTPUT).nro	:	$(OUTPUT).elf $(OUTPUT).nacp
+$(OUTPUT).nro	:	$(OUTPUT).elf $(OUTPUT).nacp $(APP_ICON)
 $(OUTPUT).elf	:	$(OFILES)
 -include $(DEPENDS)
 endif

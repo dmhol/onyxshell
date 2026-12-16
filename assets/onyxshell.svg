@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>Onyx Shell</title>
+  <desc>onyx in JetBrains Mono Bold</desc>
+  <defs>
+    <linearGradient id="stone" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#292a2d"/>
+      <stop offset="1" stop-color="#020203"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="url(#stone)"/>
+  <g fill="#f5f5f6" transform="translate(62.536 141.6) scale(.056 -.056)">
+    <path transform="translate(0 0)" d="M300 -9Q194 -9 132.0 50.5Q70 110 70 211V339Q70 441 132.0 500.0Q194 559 300 559Q406 559 468.0 500.0Q530 441 530 339V211Q530 110 468.0 50.5Q406 -9 300 -9ZM300 100Q350 100 377.5 127.5Q405 155 405 207V343Q405 395 377.5 422.5Q350 450 300 450Q250 450 222.5 422.5Q195 395 195 343V207Q195 155 222.5 127.5Q250 100 300 100Z"/>
+    <path transform="translate(568 0)" d="M77 0V550H199V447Q209 499 248.0 529.5Q287 560 347 560Q428 560 476.5 506.0Q525 452 525 361V0H400V346Q400 397 373.5 424.5Q347 452 302 452Q255 452 228.5 424.0Q202 396 202 344V0Z"/>
+    <path transform="translate(1136 0)" d="M165 -180 243 30 36 550H168L274 269Q283 244 292.0 214.5Q301 185 305 160Q308 185 316.5 214.5Q325 244 334 269L432 550H564L296 -180Z"/>
+    <path transform="translate(1704 0)" d="M36 0 228 284 49 550H190L275 415Q283 403 290.0 388.0Q297 373 300 364Q304 373 310.5 388.0Q317 403 325 415L410 550H552L373 284L564 0H422L327 151Q319 163 311.5 178.5Q304 194 300 203Q296 194 289.0 178.5Q282 163 274 151L178 0Z"/>
+  </g>
+</svg>
