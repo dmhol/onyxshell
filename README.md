@@ -8,6 +8,7 @@ onyxshell replaces the Switch HOME menu with something quieter: true black for O
 
 - **Your library, front and center.** The game you're playing comes first, then the ones you played last. Use L and R to move between Home, All games, Homebrew and your collections. Press − in the library to create or edit a collection. Press + on a game or homebrew app to add it. Removing a collection leaves its contents installed. The library refreshes when you install a game or change game cards. Press X on the running game or app to close it.
 - **Control panel over anything.** Hold HOME, press `−` or swipe in from the right edge. It slides in from the right over the menu and over a running game, which keeps running: Wi-Fi, Bluetooth, airplane mode, controllers, volume, brightness with auto-brightness, temperature and free space. Hold the power button for sleep, restart and power off.
+- **Music during games.** Put MP3 files in `/music` on the SD card or one folder below it. Hold HOME and press R to open Music. Press L to return to the panel or B to close it while playback continues. Select the timeline to seek in 10-second steps, or drag it. The player has its own volume, shuffle and single-track repeat. The playlist holds up to 512 files or 64 KiB of paths. Reopen the tab to refresh it.
 - **Replaces the system overlay.** Volume and brightness indicators, short notifications (screenshot saved, charging, low battery) and the game launch screen are drawn by onyxshell too, in the same style.
 - **Settings in one place.** Pair Bluetooth headphones, check game sizes on internal storage and microSD, set the clock and adjust TV output. Settings also keeps the last 32 notifications on the SD card. You can clear them under Notifications.
 - **Backgrounds.** Black, animated waves, stars or fog, or your own pictures and animated WebP.
@@ -105,7 +106,7 @@ Use a Windows PC to inspect the running shell, take screenshots, test navigation
 Install Python 3 and [devkitPro](https://devkitpro.org/wiki/Getting_Started) with the Switch toolchain, then:
 
 ```sh
-pacman -S switch-dev switch-sdl2 switch-sdl2_image switch-libwebp switch-mesa switch-glad switch-libdrm_nouveau
+pacman -S switch-dev switch-mpg123 switch-sdl2 switch-sdl2_image switch-libwebp switch-mesa switch-glad switch-libdrm_nouveau
 make                      # onyxshell.nro
 make -C core              # onyxcore.nsp
 make -C loader            # onyxloader.nsp
@@ -119,4 +120,4 @@ Copy the four files to the places in the table above. Put `switcher/onyxshell.nr
 
 [GPLv3](LICENSE).
 
-Uses [NanoVG](https://github.com/memononen/nanovg) (zlib), [stb](https://github.com/nothings/stb) (public domain / MIT) and the Onest font (SIL Open Font License). libnx, SDL2, libwebp and Mesa are provided by devkitPro under their own licenses.
+Uses [NanoVG](https://github.com/memononen/nanovg) (zlib), [stb](https://github.com/nothings/stb) (public domain / MIT) and the Onest font (SIL Open Font License). The overlay uses [libmpg123](https://www.mpg123.de/) (LGPL 2.1) to decode MP3 audio. libnx, SDL2, libwebp and Mesa are provided by devkitPro under their own licenses.

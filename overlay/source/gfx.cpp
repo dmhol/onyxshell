@@ -66,6 +66,7 @@ const Glyph& glyph(u32 cp, int size, int f) {
     const u64 key = (u64(cp) << 16) | (u64(size) << 1) | u64(f);
     auto it = g_glyphs.find(key);
     if (it != g_glyphs.end()) return it->second;
+    if (g_glyphs.size()>=1024) g_glyphs.clear();
     Glyph g;
     const float sc = stbtt_ScaleForMappingEmToPixels(&g_font[f], float(size));
     int adv, lsb, x0, y0, x1, y1;
@@ -172,7 +173,10 @@ static void bandToBlockLinear(u8* fbuf, u32 stride, int band, u32 bx0 = 0, u32 b
 
 // Що вже лежить у кожному з буферів шару: стовпці [a, b), де є вміст (поза ними — прозоро). Дає змогу переписувати лише
 // смугу панелі (520 з 1280 px) плюс те місце, де вона була в цьому буфері минулого разу.
-struct BufCols { const u8* p = nullptr; int a = 0, b = FW, ya = 0, yb = FH; int splashBg = -1; u32 splashLogoK = 0; const u8* splashLogo = nullptr; };
+// A partial repaint can reuse a back buffer only after it received the same full frame.
+static u64 generation=1;
+static int dirtyTop=0, dirtyBottom=H;
+struct BufCols { u64 generation=0; const u8* p = nullptr; int a = 0, b = FW, ya = 0, yb = FH; int splashBg = -1; u32 splashLogoK = 0; const u8* splashLogo = nullptr; };
 static BufCols g_cols[3];
 static BufCols& colsOf(const u8* p) {
     for (auto& c : g_cols) if (c.p == p) return c;
@@ -192,7 +196,8 @@ template <class RowFn> static bool emitCols(int xa, int xb, int ya, int yb, int 
     const int ppb = 64 / bpp;                                     // пікселів у блоці
     ua = std::max(0, ua / ppb * ppb); ub = std::min(FW, (ub + ppb - 1) / ppb * ppb);
     const int b0 = std::max(0, va / 8), b1 = std::min(FH / 8, (vb + 7) / 8);
-    for (int band = b0; band < b1; band++) {
+    bool reuse=bc.generation==generation;
+    for (int band = reuse ? std::max(b0,dirtyTop/8) : b0; band < (reuse ? std::min(b1,(dirtyBottom+7)/8) : b1); band++) {
         for (int r = 0; r < 8; r++) {
             const int y = band * 8 + r;
             u8* p = g_band + size_t(r) * stride;
@@ -201,6 +206,7 @@ template <class RowFn> static bool emitCols(int xa, int xb, int ya, int yb, int 
         bandToBlockLinear(out, stride, band, u32(ua / ppb), u32(ub / ppb));
     }
     framebufferEnd(&g_fb);
+    bc.generation=generation;
     bc.a = xa; bc.b = xb; bc.ya = ya; bc.yb = yb; bc.splashBg = -1;
     return true;
 }
@@ -209,7 +215,10 @@ template <class RowFn> static bool emitFrame(RowFn row) {
     u32 stride = 0;
     u8* out = (u8*)framebufferBegin(&g_fb, &stride);
     if (!out) return false;
-    for (int band = 0; band < FH / 8; band++) {
+    auto& state=colsOf(out);
+    bool reuse=state.generation==generation;
+    state.generation=generation;
+    for (int band = reuse ? dirtyTop/8 : 0; band < (reuse ? (dirtyBottom+7)/8 : FH/8); band++) {
         for (int r = 0; r < 8; r++) row(band * 8 + r, g_band + size_t(r) * stride);
         bandToBlockLinear(out, stride, band);
     }
@@ -255,6 +264,7 @@ void splashFrame(float bgAlpha,
                  const u8* logo, int lw, int lh, int lx, int ly, float logoItemAlpha,
                  const u8* movie, int mw, int mh, int mx, int my, float movieItemAlpha) {
     if (!g_ok) return;
+    ++generation; dirtyTop=0; dirtyBottom=H;
     const u32 kl = itemK(logoItemAlpha), km = itemK(movieItemAlpha);
     if (g_fullLayer) {
         const u32 a4 = u32(std::clamp(bgAlpha, 0.f, 1.f) * 15.f + .5f);
@@ -351,8 +361,11 @@ static inline u32 unpremul(u32 px) {
     return (r > 255 ? 255 : r) | (g > 255 ? 255 : g) << 8 | (b > 255 ? 255 : b) << 16 | a << 24;
 }
 
-void end() {
+void end(int first,int last) {
     if (!g_ok) return;
+    if (first==0 && last==H) ++generation;
+    dirtyTop=first;
+    dirtyBottom=last;
     if (g_fullLayer) {                                      // запасний шлях: кадр 1280×720, 16 біт, смуга — на своє місце
         emitFrame([&](int y, u8* p) {
             u16* row = (u16*)p;
@@ -391,6 +404,7 @@ void end() {
 }
 
 void clearShown() {
+    ++generation; dirtyTop=0; dirtyBottom=H;
     if (!g_ok) return;
     park();
     for (int i = 0; i < 2; i++) {
@@ -625,18 +639,27 @@ float textWidth(const std::string& s, int size, Font f) {
 }
 
 void text(const std::string& s, int size, Font f, float x, float cy, Col c, Align al, float maxw) {
-    std::string str = s;
-    if (maxw > 0 && textWidth(str, size, f) > maxw) {               // не влазить — обрізати з «…»
-        while (!str.empty() && textWidth(str + "…", size, f) > maxw) {
-            do str.pop_back(); while (!str.empty() && (u8(str.back()) & 0xC0) == 0x80);
-            if (!str.empty() && u8(str.back()) >= 0xC0) str.pop_back();
+    // One UTF-8 pass. Long music file names should not repeatedly measure their prefixes.
+    float w=0;
+    std::string str;
+    const char* start=s.c_str();
+    const char* cut=start;
+    const float dots=maxw>0 ? textWidth("…",size,f) : 0;
+    float cutWidth=0;
+    for (auto p=start;*p;) {
+        w+=glyph(nextCp(p),size,f).adv;
+        if (maxw>0 && w+dots<=maxw) { cut=p; cutWidth=w; }
+        if (maxw>0 && w>maxw) {
+            str.assign(start,cut);
+            str+="…";
+            w=cutWidth+dots;
+            break;
         }
-        str += "…";
     }
-    const float w = textWidth(str, size, f);
+    const auto& visible=str.empty() ? s:str;
     float px = al == Center ? x - w / 2 : al == Right ? x - w : x;
     const float base = cy + (g_ascent[f] + g_descent[f]) * size / 2;   // базова лінія так, щоб рядок стояв по центру cy
-    for (const char* p = str.c_str(); *p;) {
+    for (const char* p = visible.c_str(); *p;) {
         const Glyph& g = glyph(nextCp(p), size, f);
         const int gx = int(std::round(px)) + g.ox, gy = int(std::round(base)) + g.oy;
         for (int yy = 0; yy < g.h; yy++)

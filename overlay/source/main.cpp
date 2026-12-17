@@ -130,6 +130,10 @@ void loadLang() {
 }
 const char* T(const char* uk) {
     static const char* const EN[][2] = {
+    { "Панель", "Panel" }, { "Музика", "Music" }, { "Плеєр недоступний", "Player unavailable" },
+    { "Додай MP3 до /music", "Add MP3 files to /music" }, { "Пошук…", "Scanning…" },
+    { "Режим", "Mode" }, { "По порядку", "In order" }, { "Випадково", "Shuffle" },
+    { "Повтор треку", "Repeat track" }, { "Не вдалося відтворити MP3", "Could not play MP3 files" },
     { " ГБ", " GB" },
     { "Автояскравість", "Auto-brightness" },
     { "Вимкнено", "Off" },
@@ -553,6 +557,176 @@ void drawCopy(float dt) {
 }
 
 // ---------- панель ----------
+
+struct Player {
+    bool open=false, unavailable=false;
+    int row=1,col=1,first=0;
+    unsigned revision=0;
+    float preview=-1;
+    u64 waveTick=0;
+} player;
+
+void musicTab(bool open) {
+    if (open==player.open) return;
+    player.open=open;
+    player.preview=-1;
+    ui.dragRow=-1;
+    ui.ringInit=false;
+    if (open) player.unavailable=!music::scan();
+}
+
+void drawTabs(float ox) {
+    float x=ox+MX0;
+    for (int i=0;i<2;++i) {
+        auto label=i ? T("Музика") : T("Панель");
+        const float width=textWidth(label,16,Semi)+30;
+        if (i==int(player.open)) round(x,20,width,36,18,CARD2);
+        text(label,16,Semi,x+width/2,38,i==int(player.open) ? INK : INK2,Center);
+        ui.hits.push_back({x,14,width,48,3,i,0});
+        x+=width+4;
+    }
+}
+
+std::string musicClock(u64 frames) {
+    unsigned seconds=unsigned(frames/48000);
+    char time[24];
+    snprintf(time,sizeof time,"%u:%02u",seconds/60,seconds%60);
+    return time;
+}
+
+// A short history of the actual PCM peaks shapes two interlaced waves.
+void drawWave(float x,const music::View& v) {
+    rect(x+12,122,MW-24,105,CARD);
+    float phase=float(v.frame%96000)/96000.f*6.2831853f;
+    float smoothed=0;
+    float prev[2]={154,154};
+    for (int i=0;i<=96;++i) {
+        float t=i/96.f, px=x+22+(MW-44)*t;
+        float sample=v.envelope[std::min(47,i/2)];
+        smoothed+=(sample-smoothed)*.32f;
+        float h=std::sin(3.141593f*t)*std::sqrt(smoothed)*29;
+        float y[]={154+h*std::sin(t*15-phase*2),154+h*.7f*std::sin(t*21+phase*3)};
+        for (int j=1;j>=0;--j) {
+            if (i) line(px-(MW-44)/96,prev[j],px,y[j],j ? 1.7f:2.4f,j ? alpha(ACCENT,.45f):ACCENT);
+            prev[j]=y[j];
+        }
+    }
+    float f=player.preview>=0 ? player.preview : v.length ? std::min(1.f,float(v.frame)/v.length) : 0;
+    round(x+22,190,MW-44,4,2,TRACK);
+    if (f>0) round(x+22,190,std::max(4.f,(MW-44)*f),4,2,ACCENT);
+    circle(x+22+(MW-44)*f,192,5,INK);
+    text(musicClock(player.preview>=0 ? u64(f*v.length) : v.frame),13,Medium,x+22,213,INK2);
+    text(v.length ? musicClock(v.length) : "–:––",13,Medium,x+MW-22,213,INK2,Right);
+}
+
+void musicAction(int row,int col) {
+    player.row=row; player.col=col;
+    if (row==3) { music::cycle(); return; }
+    if (row==2 || row==0) return;
+    if (!osnd::init(true)) { player.unavailable=true; return; }
+    player.unavailable=false;
+    if (row>=4) music::play(row-4);
+    else if (col==1) music::toggle();
+    else music::step(col==0 ? -1 : 1);
+}
+void musicKeys(u64 down) {
+    auto v=music::view();
+    if (!v.count) { if (down&HidNpadButton_A) player.unavailable=!music::scan(); return; }
+    int d=(down&HidNpadButton_AnyLeft) ? -1 : (down&HidNpadButton_AnyRight) ? 1 : 0;
+    if (down&HidNpadButton_AnyUp) player.row=std::max(0,player.row-1);
+    if (down&HidNpadButton_AnyDown) player.row=std::min(3+v.count,player.row+1);
+    if (d && player.row==1) player.col=std::clamp(player.col+d,0,2);
+    if (d && player.row==0 && v.length) music::seek(u64(std::max<s64>(0,s64(v.frame)+d*480000)));
+    if (d && player.row==2) music::volume(v.volume+5*d);
+    if (down&HidNpadButton_A) { haptics::press(); musicAction(player.row,player.col); }
+}
+
+void drawMusic(float dt,const music::View& v,bool partial) {
+    player.waveTick=armGetSystemTick();
+    if (partial) {
+        drawWave(MX0,v);
+        end(120,232);
+        return;
+    }
+    player.revision=v.revision;
+    setActiveRows(gfx::H);
+    begin();
+    ui.hits.clear();
+    float ox=(1-ui.slide.x)*(gfx::W+40), x=ox+MX0;
+    rect(ox,0,gfx::W,gfx::H,PANEL);
+    rect(ox,0,1,gfx::H,LINE);
+    drawStatus(ox+MX1,38);
+    drawTabs(ox);
+    if (!v.count) {
+        ui.ringInit=false;
+        text(player.unavailable ? T("Плеєр недоступний") : v.scanning ? T("Пошук…") : T("Додай MP3 до /music"),
+             17,Medium,x+MW/2,360,INK2,Center);
+        end();
+        return;
+    }
+    player.row=std::clamp(player.row,0,3+v.count);
+    float rt[5]{};
+    auto item=[&](int row,int col,float bx,float by,float w,float h,float radius) {
+        ui.hits.push_back({bx,by,w,h,4,row,col});
+        if (player.row==row && (row!=1 || player.col==col)) {
+            rt[0]=bx-5; rt[1]=by-5; rt[2]=w+10; rt[3]=h+10; rt[4]=radius+5;
+        }
+    };
+    round(x,72,MW,166,R_M,CARD);
+    std::string track=player.unavailable ? T("Плеєр недоступний") : v.error ? T("Не вдалося відтворити MP3") :
+        v.index>=0 ? v.title : music::title(0);
+    text(track,19,Semi,x+22,100,INK,Left,MW-44);
+    drawWave(x,v);
+    item(0,1,x,72,MW,166,R_M);
+    for (int i=0;i<3;++i) {
+        float cx=x+MW/2+82*(i-1),cy=280,r=i==1 ? 30:24;
+        circle(cx,cy,r,i==1 ? INK:CARD);
+        if (i==1) {
+            if (v.playing) {
+                round(cx-9,cy-11,6,22,2,DARK);
+                round(cx+3,cy-11,6,22,2,DARK);
+            } else tri(cx-7,cy-12,cx-7,cy+12,cx+12,cy,DARK);
+        } else {
+            float dir=i-1;
+            tri(cx-8*dir,cy-9,cx-8*dir,cy+9,cx+6*dir,cy,INK);
+            line(cx+8*dir,cy-8,cx+8*dir,cy+8,3,INK);
+        }
+        item(1,i,cx-r,cy-r,r*2,r*2,r);
+    }
+    round(x,324,MW,50,R_S,CARD);
+    iconSpeaker(x+28,349,INK2,.88f);
+    float width=MW-116,f=v.volume*.01f;
+    round(x+56,346,width,6,3,TRACK);
+    if (f>0) round(x+56,346,std::max(6.f,width*f),6,3,INK);
+    circle(x+56+width*f,349,8,INK);
+    text(std::to_string(v.volume)+"%",15,Semi,x+MW-14,349,INK2,Right);
+    item(2,1,x,324,MW,50,R_S);
+    round(x,386,MW,48,R_S,CARD);
+    text(T("Режим"),16,Medium,x+18,410,INK);
+    text(v.mode==music::Ordered ? T("По порядку") : v.mode==music::Shuffle ? T("Випадково") : T("Повтор треку"),
+         16,Medium,x+MW-18,410,INK2,Right);
+    item(3,1,x,386,MW,48,R_S);
+    constexpr int rows=5;
+    int maxFirst=std::max(0,v.count-rows);
+    if (player.row>=4) player.first=std::clamp(player.first,player.row-4-rows+1,player.row-4);
+    player.first=std::clamp(player.first,0,maxFirst);
+    for (int i=0;i<rows && i+player.first<v.count;++i) {
+        int id=i+player.first;
+        float y=453+i*50;
+        bool current=id==v.index;
+        if (current || player.row==id+4) round(x,y,MW,40,R_S,CARD);
+        if (current) circle(x+16,y+20,4,ACCENT);
+        text(music::title(id),16,Medium,x+(current ? 30:16),y+20,current ? ACCENT:INK,Left,MW-50);
+        item(id+4,1,x,y,MW,40,R_S);
+    }
+    if (maxFirst) {
+        float h=std::max(20.f,240.f*rows/v.count);
+        round(x+MW+10,453+(240-h)*player.first/maxFirst,4,h,2,alpha(INK,.45f));
+    }
+    focusRing(rt,rt[2]>0,dt);
+    end();
+}
+
 void draw(float dt) {
     setActiveRows(gfx::H);
     begin();
@@ -568,6 +742,7 @@ void draw(float dt) {
 
     for (auto& sp : ui.press) sp.step(0, dt, 6.f, .45f);
     drawStatus(ox + MX1, 38);
+    drawTabs(ox);
     float y = 72;
     const float X = ox + MX0;
 
@@ -800,8 +975,9 @@ void drawLaunch(float dt) {
 
 bool animating() {
     if (ui.slide.moving(1)) return true;
-    if ((ui.copy || cp.button) && std::fabs(cp.shown - copyFrac()) > .002f) return true;
-    for (auto& s : ui.ring) if (std::fabs(s.v) > .01f) return true;
+    if ((ui.copy || (!player.open && cp.button)) && std::fabs(cp.shown - copyFrac()) > .002f) return true;
+    if (ui.ringInit) for (auto& s : ui.ring) if (std::fabs(s.v) > .01f) return true;
+    if (player.open && !ui.power && !ui.copy) return false;
     for (auto& sp : ui.press) if (sp.moving(0)) return true;
     if (std::fabs(ui.autoFill - (ui.autoB ? 1.f : 0.f)) > .01f || std::fabs(ui.planeFill - (ui.plane ? 1.f : 0.f)) > .01f) return true;
     if (std::fabs(ui.brightShown - ui.bright) > .002f || std::fabs(ui.volShown - ui.vol) > .002f) return true;
@@ -835,7 +1011,7 @@ Act powerAction(int i) {
     return ActHide;
 }
 
-void drawCurrent(float dt) { if (ui.copy) drawCopy(dt); else if (ui.power) drawPower(dt); else draw(dt); }
+void drawCurrent(float dt) { if (ui.copy) drawCopy(dt); else if (ui.power) drawPower(dt); else if (player.open) drawMusic(dt,music::view(),false); else draw(dt); }
 
 Act handleButtons(u64 down) {
     if (ui.copy) {
@@ -849,6 +1025,9 @@ Act handleButtons(u64 down) {
         if (down & HidNpadButton_B) { osnd::play(snd::Back); return ActHide; }
         return ActNone;
     }
+    if (down & HidNpadButton_L) { musicTab(false); return ActNone; }
+    if (down & HidNpadButton_R) { musicTab(true); return ActNone; }
+    if (player.open && !(down&HidNpadButton_B)) { musicKeys(down); return ActNone; }
     buildRows();
     if (down & HidNpadButton_B) { osnd::play(snd::Back); return ActHide; }
     const int n = int(ui.rows.size());
@@ -916,7 +1095,7 @@ int main(int argc, char** argv) {
         ACCENT_HEX = theme::readAccent(0x6b9bff); ACCENT = rgb(ACCENT_HEX);
         buzz = hapticsOn();
         osnd::g_enabled = soundsOn();
-        if (!osnd::g_ok) osnd::init();                            // файл звуків з'являється після першого старту onyxshell
+        if (!osnd::g_ok || osnd::g_clips.empty()) osnd::init();                            // файл звуків з'являється після першого старту onyxshell
     };
     auto show = [&](int mode) {                                   // 0 панель, 1 вікно живлення, 2 вікно передачі
         const bool power = mode == 1, copy = mode == 2;
@@ -931,6 +1110,7 @@ int main(int argc, char** argv) {
         gfx::setLayerX(LX);
         visible = true; ui.slide = { 0, 0 }; ui.ringInit = false; ui.row = 0; ui.col = 0;
         ui.power = power; ui.copy = copy; ui.prow = 0;
+        if (!power && !copy && player.open) player.unavailable=!music::scan();
         cp.shown = copyFrac();
         refresh();
         ui.autoFill = ui.autoB ? 1.f : 0.f; ui.planeFill = ui.plane ? 1.f : 0.f; ui.brightShown = ui.bright; ui.volShown = ui.vol;
@@ -941,6 +1121,7 @@ int main(int argc, char** argv) {
     auto hide = [&] {
         if (!visible) return;
         if (cp.state == 0) cp.dismissed = true;                   // закрили під час передачі — до затишшя саме не відкриваємо
+        player.preview=-1; ui.dragRow=-1;
         visible = false; closing = true;                          // панель плавно від'їжджає (малюється далі), кнопки — одразу грі
         appletEndToWatchShortHomeButtonMessage();                // кнопки — знову грі; ввід собі вмикаємо наново
         hidsysExit(); hidsysInitialize();
@@ -1080,7 +1261,14 @@ int main(int argc, char** argv) {
         // вікно, яке відкрилось саме, після вдалої передачі ховається (наступний файл відкриє його знову)
         if (visible && ui.copy && cp.autoOpened && cp.state == 1 && armTicksToNs(now - cp.endedAt) > 2'000'000'000ULL) { hide(); continue; }
         padUpdate(&pad);
-        const u64 down = padGetButtonsDown(&pad);
+        u64 down = padGetButtonsDown(&pad);
+        static u64 repeatKey=0, repeatAt=0;
+        if (visible && player.open && !ui.copy && !ui.power) {
+            u64 dirs=HidNpadButton_AnyUp|HidNpadButton_AnyDown|HidNpadButton_AnyLeft|HidNpadButton_AnyRight;
+            if (down&dirs) { repeatKey=down&dirs; repeatAt=now+armNsToTicks(360000000); }
+            else if (!(padGetButtons(&pad)&repeatKey)) repeatKey=0;
+            else if (now>=repeatAt) { down|=repeatKey; repeatAt=now+armNsToTicks(105000000); }
+        } else repeatKey=0;
         const float dt = std::min(.05f, float(armTicksToNs(now - lastTick)) / 1e9f);
         lastTick = now;
         const bool homeHit = okHome && R_SUCCEEDED(eventWait(&homeEv, 0));
@@ -1092,18 +1280,41 @@ int main(int argc, char** argv) {
         // дотик: свайп від правого краю відкриває, свайп управо по панелі — ховає, торкання поза панеллю — ховає
         HidTouchScreenState ts{};
         const bool touchNow = hidGetTouchScreenStates(&ts, 1) && ts.count > 0;
+        static int listOrigin=0;
         if (touchNow) {
             tx = ts.touches[0].x; ty = ts.touches[0].y;
             if (!touching) {
                 touching = true; t0x = tx; t0y = ty; touchStart = now; ui.dragRow = -1;
                 edgeSwipe = !visible && t0x > 1280 - 24;
+                if (visible && player.open && !ui.power && !ui.copy && tx>=LX+MX0 && tx<=LX+MX1) {
+                    if (ty>=174 && ty<225) ui.dragRow=20;
+                    if (ty>=324 && ty<=374) ui.dragRow=21;
+                    if (ty>=450) listOrigin=player.first;
+                }
                 if (visible && !ui.power)
                     for (auto& h : ui.hits)
                         if (h.kind == 0 && (h.row == RBright || h.row == RVol) && h.col == 0 && tx - LX >= h.x && tx - LX <= h.x + h.w && ty >= h.y && ty <= h.y + h.h) ui.dragRow = h.row;
             }
             if (edgeSwipe && t0x - tx > 70 && armTicksToNs(now - touchStart) < 800'000'000ULL) { edgeSwipe = false; show(0); continue; }
             if (visible && ui.dragRow < 0 && t0x > LX && tx - t0x > 90 && std::fabs(ty - t0y) < 120) { hide(); touching = false; continue; }
-            if (visible && ui.dragRow >= 0) {
+            if (visible && player.open && !ui.copy && !ui.power && t0x>=LX && t0y>=450 && std::fabs(ty-t0y)>14) {
+                auto v=music::view();
+                if (v.count>5) {
+                    ui.dragRow=22;
+                    player.first=std::clamp(listOrigin+int((t0y-ty)/50),0,v.count-5);
+                    player.row=std::clamp(player.row,4+player.first,8+player.first);
+                    dirty=true;
+                }
+            }
+            if (visible && ui.dragRow==20) {
+                player.row=0;
+                player.preview=std::clamp((tx-LX-MX0-22)/(MW-44),0.f,1.f);
+                dirty=true;
+            } else if (visible && ui.dragRow==21) {
+                player.row=2;
+                music::volume(int((tx-LX-MX0-56)*100/(MW-116)+.5f));
+                dirty=true;
+            } else if (visible && ui.dragRow >= 0 && ui.dragRow<20) {
                 for (auto& h : ui.hits)
                     if (h.kind == 0 && h.row == ui.dragRow && h.col == 0) {
                         const float v = std::clamp((tx - LX - h.x - 24) / std::max(1.f, h.w - 48), 0.f, 1.f);
@@ -1155,6 +1366,10 @@ int main(int argc, char** argv) {
         if (down) { act = handleButtons(down); dirty = true; }
         if (!touchNow && touching) {
             touching = false;
+            if (ui.dragRow==20 && player.preview>=0) {
+                music::seek(u64(music::view().length*player.preview));
+                player.preview=-1;
+            }
             if (ui.dragRow < 0 && std::fabs(tx - t0x) < 14 && std::fabs(ty - t0y) < 14) {
                 if (tx < LX) act = ActHide;                            // торкання поза панеллю
                 else for (int i = int(ui.hits.size()) - 1; i >= 0; i--) {
@@ -1162,7 +1377,9 @@ int main(int argc, char** argv) {
                     const float lx = tx - LX;
                     if (lx < h.x || ty < h.y || lx > h.x + h.w || ty > h.y + h.h) continue;
                     haptics::press();
-                    if (h.kind == 2) { ui.prow = h.row; act = powerAction(h.row); }
+                    if (h.kind==3) musicTab(h.row!=0);
+                    else if (h.kind==4) musicAction(h.row,h.col);
+                    else if (h.kind == 2) { ui.prow = h.row; act = powerAction(h.row); }
                     else {
                         buildRows();
                         for (int r = 0; r < int(ui.rows.size()); r++) if (ui.rows[r] == h.row) ui.row = r;
@@ -1179,6 +1396,7 @@ int main(int argc, char** argv) {
 
         // вібрація на кожен рух вибору — як у меню
         char sig[64]; snprintf(sig, sizeof sig, "%d:%d:%d:%d:%d", int(ui.power), int(ui.copy), ui.prow, ui.row, ui.col);
+        if (player.open && !ui.power && !ui.copy) snprintf(sig,sizeof sig,"music:%d:%d",player.row,player.col);
         if (lastSig != sig) {
             static int lastPow = -1;
             if (!lastSig.empty()) { if (buzz) haptics::tick(); if (int(ui.power) == lastPow) osnd::play(snd::Focus); }
@@ -1188,7 +1406,12 @@ int main(int argc, char** argv) {
         if (armTicksToNs(now - refreshTick) > 1'000'000'000ULL) { refreshTick = now; refresh(); dirty = true; }
         ui.slide.step(1, dt, 3.8f, .9f);
         if (dirty || animating()) { drawCurrent(dt); dirty = false; }
-        else svcSleepThread(16'000'000);
+        else if (player.open && !ui.power && !ui.copy && armTicksToNs(now-player.waveTick)>=50'000'000ULL) {
+            auto v=music::view();
+            if (v.revision!=player.revision) drawMusic(dt,v,false);
+            else if (v.playing) drawMusic(dt,v,true);
+            else { player.waveTick=now; svcSleepThread(16'000'000); }
+        } else svcSleepThread(16'000'000);
     }
     return 0;
 }

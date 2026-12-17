@@ -4,6 +4,7 @@
 #pragma once
 #include <switch.h>
 #include <atomic>
+#include "music.hpp"
 #include "../../source/power_fade.hpp"
 #include <cstdio>
 #include <cstring>
@@ -41,6 +42,7 @@ inline void fill(s16* out) {
         v.pos += n * 2;
         if (v.pos >= v.len) v = {};
     }
+    music::mix(out, FRAMES);
     fade.mix(out, FRAMES);
     mutexUnlock(&g_mx);
 }
@@ -57,13 +59,11 @@ inline void loop(void*) {
 }
 
 // Можна викликати повторно: оверлей стартує раніше за onyxshell, і файлу звуків на першому старті ще немає.
-inline bool init() {
-    if (g_ok) return true;
-    g_clips.clear();
+inline void loadClips() {
     FILE* f = fopen("sdmc:/config/onyxshell/cache/ovl_sounds.bin", "rb");
-    if (!f) return false;
+    if (!f) return;
     char magic[4]; u32 n = 0;
-    if (fread(magic, 1, 4, f) != 4 || memcmp(magic, "OSND", 4) || fread(&n, 4, 1, f) != 1 || n > 32) { fclose(f); return false; }
+    if (fread(magic, 1, 4, f) != 4 || memcmp(magic, "OSND", 4) || fread(&n, 4, 1, f) != 1 || n > 32) { fclose(f); return; }
     for (u32 i = 0; i < n; i++) {
         u32 id = 0, frames = 0;
         if (fread(&id, 4, 1, f) != 1 || fread(&frames, 4, 1, f) != 1 || frames > 48000 * 3) break;
@@ -72,7 +72,12 @@ inline bool init() {
         g_clips.push_back(std::move(c));
     }
     fclose(f);
-    if (g_clips.empty()) return false;
+}
+
+inline bool init(bool forMusic=false) {
+    if (g_ok) { if (g_clips.empty()) loadClips(); return true; }
+    if (g_clips.empty()) loadClips();
+    if (g_clips.empty() && !forMusic) return false;
     fade = {};                                  // аудіовихід відкриваємо один раз
     if (!audioUp) {
         if (R_FAILED(audoutInitialize())) return false;
@@ -101,6 +106,7 @@ inline void fadeForPower() {
 inline void tickPower() {
     if (!stopAt || armGetSystemTick() < stopAt) return;
     stopAt = 0;
+    music::pause();
     g_run = false;
     threadWaitForExit(&g_thread);
     threadClose(&g_thread);

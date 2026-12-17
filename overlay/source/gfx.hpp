@@ -25,7 +25,7 @@ extern const char* g_why; extern Result g_whyRc;    // на якому кроц�
 extern bool g_fullLayer;                            // запасний шлях: власний шар системного вікна на весь екран
 void exit();
 void begin();           // очистити до прозорого
-void end();             // перегнати в шар і показати
+void end(int first=0,int last=H);             // перегнати в шар і показати
 void clearShown();      // показати порожній (прозорий) кадр — оверлей сховано
 
 void rect(float x, float y, float w, float h, Col c);
