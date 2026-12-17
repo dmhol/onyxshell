@@ -400,6 +400,7 @@ void App::powerScreen(bool off) {
 // Система сама закриває програми, звук і живлення (як у стандартного меню). Поки вона це робить, тримаємо чорний кадр
 // і відповідаємо на прохання закритися; якщо послідовність застрягла — пряме bpc.
 void App::powerDown(bool off) {
+    if (contentWorker.joinable()) { notify(T("Не вимикай консоль і не виймай SD-карту.")); return; }
     cfg.save();
     powerScreen(off);
     if (!sys::powerSequence(off)) return;
@@ -487,7 +488,7 @@ void App::libraryOptions() {
     const Tile* t = hb ? nullptr : &tiles[view[lv(li)]];
     const std::string path = hb ? nros[hi].path : "";
     const u64 id = hb ? 0 : t->g.id;
-    Modal m = gameModal(t, hb ? nros[hi].name : t->g.name);
+    Modal m = hb ? gameModal(nullptr,nros[hi].name) : Modal{};
     if (hb) m.icon = nroIcon[hi];
     const bool pinned = hb ? std::any_of(cfg.pins.begin(), cfg.pins.end(),
         [&](const auto& p) { return p.second == path; }) : onHome(*t);
@@ -519,7 +520,8 @@ void App::libraryOptions() {
     } else if (!hb && !t->g.onCard && !isKefirForwarder(t->g) && id != sys::kAppSlotId) {
         m.opts.push_back({ T("Видалити гру"), "", true, [this, select] { if (select()) confirmDelete(lv(li)); } });
     }
-    openModal(std::move(m));
+    if (hb) openModal(std::move(m));
+    else showGamePanel(*t,std::move(m));
 }
 
 void Modal::addLines(const std::string& path) {
@@ -651,6 +653,8 @@ void App::press(u64 k) {
     const int n = rowN;                                      // головний ряд — без форвардера Kefir
     if (k & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight)) freeRow = false;   // кнопки — ряд знову йде за вибором
     if (zone == ZModal) {
+        if (modal.gamePanel) { gamePanelPress(k); return; }
+        if (modal.partConfirm && (k & HidNpadButton_B)) { cancelPart(); return; }
         if (k & HidNpadButton_B) { snd::play(snd::Back); launchUser = -1; closeModal(); return; }
         const int n = int(modal.opts.size());
         const bool row = modal.pair || modal.people;
@@ -826,6 +830,7 @@ void App::input(float dt) {
         else if (lt.count == 0) touching = false;
         return;
     }
+    if (contentWorker.joinable()) return;
     if (down && !pending) press(down);
 
 
@@ -919,8 +924,10 @@ void App::handleTap(float x, float y) {
             return;
         }
         case HAvatar: zone = ZTop; pressFx("top"); later([this] { openProfiles(); }); return;
-        case HOpt: if (zone != ZModal || pending || h.idx >= int(modal.opts.size())) return; mi = h.idx; pressFx("opt" + std::to_string(mi)); if (modal.opts[mi].fn) later(modal.opts[mi].fn, .1f); return;
-        case HShade: closeModal(); return;
+        case HGameSection: if (!pending && modal.gamePanel && zone==ZModal) { panel.right=false; gameSection(h.idx); } return;
+        case HGameCycle: if (!pending && modal.gamePanel && zone==ZModal) gamePanelPress(h.idx<0 ? HidNpadButton_L : HidNpadButton_R); return;
+        case HOpt: if (zone != ZModal || pending || h.idx >= int(modal.opts.size())) return; if (modal.gamePanel) panel.right=true; mi = h.idx; pressFx("opt" + std::to_string(mi)); if (modal.opts[mi].fn) later(modal.opts[mi].fn, .1f); return;
+        case HShade: if (!pending) { if (modal.partConfirm) cancelPart(); else closeModal(); } return;
         case HBlock: return;                 // торкання поверхні (вікно, бібліотека) — нічого не робить
         case HTopIcon: {
             int k = h.idx;
@@ -973,6 +980,7 @@ void App::onMessage(u32 msg) {
             onMessage(26);
             break;
         }
+        if (contentWorker.joinable()) break;
         if (nowSec() - homeAt < .4f) break;                 // уже оброблено іншим каналом (реальний час: поки йде гра, time стоїть)
         homeAt = nowSec();
         if (zone == ZLock) { lockPress(1ULL << 62); break; }
@@ -992,7 +1000,7 @@ void App::onMessage(u32 msg) {
         if (!(front && zone == ZLock) && sys::showOverlay()) break;   // одна панель — onyxoverlay, поверх того, що на екрані
         if (!front && sys::game::active() && sys::showOverlay()) break;
         if (!front) sys::menuToForeground();
-        if (zone != ZLock) openQS();
+        if (zone != ZLock && !contentWorker.joinable()) openQS();
         break;
     case 22: goSleep(); break;                               // коротке натискання живлення — сон
     case 23: case 24: break;                                 // утримання живлення — вікно живлення малює onyxoverlay сам
@@ -1082,7 +1090,7 @@ int App::run() {
             sys::log("event %u", ev);
             if (ev == 1005) powerDown(true);
             else if (ev == 1006) powerDown(false);
-            else if (ev == 1010) { inFront = true; if (zone == ZModal) closeModal(); openSettings(); }   // з панелі керування
+            else if (ev == 1010 && !contentWorker.joinable()) { inFront = true; if (zone == ZModal) closeModal(); openSettings(); }   // з панелі керування
             else if (ev == 1012) { inFront = true; sys::showControllers(); }
             else onMessage(ev);
         }
@@ -1154,7 +1162,8 @@ int App::run() {
             hits.clear(); hintHits.clear();
             rebuildPinned();
         }
-        updateLibrary(dt);
+        if (contentReady) finishContent();
+        if (!contentWorker.joinable()) updateLibrary(dt);
         statusTimer -= dt;
         if (statusTimer <= 0) { updateStatus(); statusTimer = 1.f; }
         if (dirty && (dirtyTimer -= dt) <= 0) { cfg.save(); dirty = false; }
@@ -1164,7 +1173,7 @@ int App::run() {
             notify(rc > 0 ? T("Збереження оброблено") : T("Помилка збереження"));
         }
         if (!bridge::saveBusy()) input(dt);
-        if (bridge::active() && running && !asleep && onScreen() && zone != ZLock) bridgeInput(dt);
+        if (bridge::active() && running && !asleep && onScreen() && zone != ZLock && !contentWorker.joinable()) bridgeInput(dt);
         sys::vibrateUpdate();
         if (nowSec() >= updateCheckAt && zone != ZLock) {      // нова версія на GitHub — одне сповіщення на версію
             updateCheckAt = nowSec() + 5;
@@ -1189,6 +1198,7 @@ int App::run() {
     bridge::stop();
     stopAudioScan();
     stopSizes = true;
+    if (contentWorker.joinable()) contentWorker.join();
     if (sizeThread.joinable()) sizeThread.join();
     if (dirty) cfg.save();
     for (auto& t : tiles) freeImage(t.icon);

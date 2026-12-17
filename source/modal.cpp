@@ -165,6 +165,7 @@ bool App::drawButtonBar(float x, float by, float W, float BAR, float a, float* r
 void App::drawModal() {
     if (modalA < .01f) return;
     const float a = modalA;
+    if (modal.gamePanel) { drawGamePanel(a); return; }
     if (modal.people) { drawPeople(a); return; }
     if (modal.pair && modal.icon && !modal.cover2) { drawGameCard(a); return; }
     // Як вікна Switch у темній темі: сіре вікно, кнопки на всю ширину знизу через тонку лінію, головна дія — кольоровим текстом
@@ -201,7 +202,7 @@ void App::drawModal() {
     // довгий список (мова системи тощо): вікно не вище за екран, список прокручується за фокусом
     const float listFull = list ? n * (ROW + RGAP) - RGAP : 0;
     const float listH = list ? std::min(listFull, std::max(ROW, 720 - 2 * 40 - (H + 22 + 18 + 20 + PAD))) : 0;
-    H += list ? 22 + listH + 18 + 20 + PAD : 28 + BAR;   // кнопки — смугою по низу вікна
+    H += list ? 22 + listH + 18 + 20 + PAD : 28 + (n ? BAR : 0);   // кнопки — смугою по низу вікна
 
     const float x = 640 - W / 2, y = 360 - H / 2 + (1 - a) * 12;
     const float sc = .965f + .035f * a;                                       // поява: легке збільшення
@@ -302,7 +303,7 @@ void App::drawModal() {
         keyGlyph("B", gx, cy - 3, false, gw);
         nvgGlobalAlpha(vg, 1);
         textMid(back, 13, Regular, gx + 8, cy + 10, withA(INK3, a));
-    } else ring = drawButtonBar(x, y + H - BAR, W, BAR, a, rt);
+    } else if (n) ring = drawButtonBar(x, y + H - BAR, W, BAR, a, rt);
     if (ring) shimmerStroke(a, rt[0], rt[1], rt[2], rt[3], [&] { nvgRoundedRect(vg, rt[0] + FOCUS_W / 2, rt[1] + FOCUS_W / 2, rt[2] - FOCUS_W, rt[3] - FOCUS_W, rt[4] - FOCUS_W / 2); });   // перелив, як скрізь
     nvgRestore(vg);
 }

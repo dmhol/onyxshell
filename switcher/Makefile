@@ -10,7 +10,7 @@ TARGET		:=	onyxshell
 BUILD		:=	build
 SOURCES		:=	source
 INCLUDES	:=	../source
-APP_TITLE	:=	onyxshell
+APP_TITLE	:=	Onyx Shell
 APP_AUTHOR	:=	onyxshell
 APP_VERSION	:=	1.0
 

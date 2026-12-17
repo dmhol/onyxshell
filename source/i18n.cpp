@@ -10,6 +10,22 @@ static int cur = Uk;
 
 // { український рядок, англійський }. Ключі мають збігатися з текстом у коді літера в літеру.
 static const char* const EN[][2] = {
+    { "Склад", "Contents" }, { "Дії", "Actions" }, { "Консоль", "Console" },
+    { "Базова гра", "Base game" }, { "Оновлення", "Update" }, { "Дані гри", "Game data" },
+    { "Не вдалося прочитати склад гри", "Could not read game contents" },
+    { "Зараз тут", "Current location" }, { "Вільно %s", "%s free" },
+    { "Перенести гру?", "Move game?" }, { "Перенести", "Move" },
+    { "Місце призначення — %s. Не виймай SD-карту.", "Moving to %s. Keep the SD card inserted." },
+    { "Перенесення гри…", "Moving game…" }, { "Видалення…", "Deleting…" },
+    { "Гру перенесено", "Game moved" }, { "Недостатньо вільного місця", "Not enough free space" },
+    { "Не вимикай консоль і не виймай SD-карту.", "Keep the console on and the SD card inserted." },
+    { "Базова гра й збереження залишаться.", "The base game and save data will be kept." },
+    { "Компонент видалено", "Component deleted" },
+    { "Компонент видалено, але частина файлів залишилась", "Component removed. Some files could not be deleted." },
+    { "Склад гри змінився. Спробуй ще раз.", "Game contents changed. Try again." },
+    { "Спочатку закрий гру", "Close the game first" }, { "Не вдалося виконати операцію", "Operation failed" },
+    { "Системна", "System default" }, { "Не вдалося зберегти мову", "Could not save language" },
+    { "Мова зміниться під час наступного запуску", "Language will change on next launch" },
     { "Всі ігри", "All games" },
     { "Колекції", "Collections" },
     { "Створити колекцію", "Create collection" },

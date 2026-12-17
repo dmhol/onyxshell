@@ -21,6 +21,7 @@ struct Game {
     u64 recordTime = 0;          // LastUpdated запису програми в ns — за ним порядок плиток (як у стоковому меню)
     u64 playMinutes = 0;
     u32 launches = 0;
+    u32 languages = 0;
     u8 startupUser = 0;          // NACP StartupUserAccount: 0 — профіль не потрібен
 };
 

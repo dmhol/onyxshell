@@ -183,6 +183,7 @@ void startLoadingGames(AccountUid user, std::vector<GameStamp> known) {
                     // A failed verification must not expose the internal title as a game.
                     if (id == kAppSlotId && g.name == "Onyx Box") return;
                     g.version=data->nacp.display_version;
+                    g.languages=data->nacp.supported_language_flag;
                     g.startupUser=data->nacp.startup_user_account;
                     size_t iconSize=size-sizeof(NacpStruct);
                     g.iconJpg.assign(data->icon,data->icon+std::min<size_t>(iconSize,sizeof data->icon));
@@ -835,6 +836,7 @@ static bool readNro(const char* path, Nro& out) {
         const char* b = strrchr(path, '/'); out.name = b ? b + 1 : path;
         if (out.name.size() > 4) out.name.resize(out.name.size() - 4);
     }
+    if (ok && !strcasecmp(out.name.c_str(),"onyxshell")) out.name="Onyx Shell";
     return ok;
 }
 

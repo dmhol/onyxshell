@@ -2,6 +2,7 @@
 // Інтерфейс onyxshell: спільні типи, константи й клас App. Реалізація — app.cpp, home.cpp, modal.cpp, settings.cpp.
 #include "gfx.hpp"
 #include "sys.hpp"
+#include "game_content.hpp"
 #include "style.hpp"
 #include "icons.hpp"
 #include "theme.hpp"
@@ -26,6 +27,7 @@ using namespace style;
 using namespace gfx;
 
 namespace ui {
+std::string spaceLabel(u64 size);
 
 
 // ---------- палітра й розміри (як у макеті) ----------
@@ -103,9 +105,10 @@ struct Modal {
     bool people = false;                                      // вибір профілю: аватари в ряд (opts — профілі, img — аватари)
     int focus = -1;                                           // кнопка у фокусі на старті (-1 — головна)
     uint64_t promptId = 0;
+    bool gamePanel = false, partConfirm = false;
 };
 enum Zone { ZRow, ZDock, ZTop, ZModal, ZLock, ZSet, ZLib };
-enum HitKind { HTile, HDock, HAvatar, HOpt, HShade, HBlock, HSetSec, HSetItem, HTopIcon, HLib, HLibTab };
+enum HitKind { HTile, HDock, HAvatar, HOpt, HShade, HBlock, HSetSec, HSetItem, HTopIcon, HLib, HLibTab, HGameSection, HGameCycle };
 
 // Налаштування: розділи ліворуч, пункти праворуч.
 enum SetKind { SToggle, SChoice, SAction, SInfo, SVersion, SPair, SCommand };
@@ -156,6 +159,25 @@ private:
     void rebuildPinned();                // плитки .nro на головній — з cfg.pins і знайдених .nro
     void toggleHome();
     void libraryOptions();
+    struct GamePanel {
+        u64 id=0;
+        int section=0, index=0, count=0;
+        bool right=false, protectedTitle=false;
+        std::string version, location, size, language;
+        u32 languages=0;
+        sys::content::Details details;
+        std::vector<Opt> actions;
+    } panel;
+    std::thread contentWorker;
+    std::atomic<bool> contentReady{false};
+    sys::content::Status contentResult{};
+    void showGamePanel(const Tile& tile,Modal m);
+    void gameSection(int section);
+    void gamePanelPress(u64 k);
+    void drawGamePanel(float alpha);
+    void confirmPart(const std::string& title,const std::string& sub,NcmStorageId target,sys::content::Part part={});
+    void finishContent();
+    void cancelPart();
     void finishNro();
     bool activeNro(const std::string& path) const {
         return !path.empty() && sys::game::id() == sys::kAppSlotId && path == runningNro;

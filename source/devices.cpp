@@ -233,7 +233,7 @@ void App::tvItems(SetSection& s) {
     }
 }
 
-static std::string spaceLabel(u64 size) {
+std::string spaceLabel(u64 size) {
     char buf[48];
     if (size >= (1ULL<<30)) snprintf(buf,sizeof buf,"%.2f GB",double(size)/(1ULL<<30));
     else snprintf(buf,sizeof buf,"%.1f MB",double(size)/(1ULL<<20));
