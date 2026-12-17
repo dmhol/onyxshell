@@ -763,6 +763,7 @@ void App::press(u64 k) {
     auto toTop = [&] { zone = ZTop; snd::play(snd::AccFocus); };
     if (zone == ZTop) {
         if ((k & HidNpadButton_AnyDown) && dockUp) toDock();
+        else if ((k & HidNpadButton_AnyRight) && dockUp) { di = 0; toDock(); }   // док угорі — у тому ж рядку, праворуч від профілю
         else if (k & (HidNpadButton_AnyDown | HidNpadButton_B)) zone = ZRow;
         else if (k & HidNpadButton_A) { pressFx("top"); later([this] { openProfiles(); }); }
     } else if (zone == ZRow) {
@@ -784,7 +785,7 @@ void App::press(u64 k) {
         if ((k & HidNpadButton_B) && !query.empty()) { snd::play(snd::Back); query.clear(); rebuildView(); }
     } else if (zone == ZDock) {
         if (k & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight)) {
-            if ((k & HidNpadButton_AnyLeft) && di == 0) snd::play(snd::Limit);
+            if ((k & HidNpadButton_AnyLeft) && di == 0) { if (dockUp) toTop(); else snd::play(snd::Limit); }   // зліва від доку вгорі — профіль
             else if (k & HidNpadButton_AnyLeft) di = di - 1;
             if ((k & HidNpadButton_AnyRight) && di >= dockN() - 1) snd::play(snd::Limit);
             else if (k & HidNpadButton_AnyRight) di = std::min(dockN() - 1, di + 1);
