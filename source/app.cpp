@@ -1,6 +1,7 @@
 // Інтерфейс onyxshell: головний цикл, повідомлення ядра, кнопки й дотики, ігри та вікна-дії.
 #include "app.hpp"
 #include "bridge.hpp"
+#include "update.hpp"
 #include "bridge_saves.hpp"
 
 namespace ui {
@@ -995,8 +996,9 @@ void App::onMessage(u32 msg) {
         break;
     case 22: goSleep(); break;                               // коротке натискання живлення — сон
     case 23: case 24: break;                                 // утримання живлення — вікно живлення малює onyxoverlay сам
-    case 26:   // прокинулись — екран блокування
+    case 26:   // прокинулись — екран блокування (вимкнено — лишається те, що було на екрані)
         asleep = false;
+        if (!cfg.lockScreen) break;
         resumeAfterUnlock = !front && sys::game::active();
         if (!front) sys::menuToForeground();
         zone = ZLock; lockN = 0; lockKey = 0; for (auto& s : lockSp) s = {}; snd::play(snd::LockIn);
@@ -1043,7 +1045,8 @@ int App::run() {
     updateStatus();
 
     u64 prev = armGetSystemTick();
-    if (sys::homeFlags() & homeipc::FlagBoot) { zone = ZLock; for (auto& s : lockSp) s = {}; snd::play(snd::LockIn); }   // екран блокування — лише після ввімкнення
+    update::start();
+    if ((sys::homeFlags() & homeipc::FlagBoot) && cfg.lockScreen) { zone = ZLock; for (auto& s : lockSp) s = {}; snd::play(snd::LockIn); }   // екран блокування — лише після ввімкнення
     if (sys::homeFlags() & homeipc::FlagAfterNetwork) {
         openSettingsAt(1);
         setInItems = true;
@@ -1163,6 +1166,15 @@ int App::run() {
         if (!bridge::saveBusy()) input(dt);
         if (bridge::active() && running && !asleep && onScreen() && zone != ZLock) bridgeInput(dt);
         sys::vibrateUpdate();
+        if (nowSec() >= updateCheckAt && zone != ZLock) {      // нова версія на GitHub — одне сповіщення на версію
+            updateCheckAt = nowSec() + 5;
+            const std::string v = update::available();
+            if (!v.empty() && v != updateShown) {
+                updateShown = v;
+                notify(i18n::fmt("Доступне оновлення onyxshell %s", v.c_str()));
+                if (zone == ZSet) buildSettings();
+            }
+        }
 
         if (!running) break;                                  // система закриває інтерфейс (вимкнення) — без зайвого кадру
         beginFrame();
@@ -1172,6 +1184,7 @@ int App::run() {
         captureFrame = false;
     }
 
+    update::stop();
     bridge::finishSave(true);
     bridge::stop();
     stopAudioScan();

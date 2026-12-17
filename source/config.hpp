@@ -16,6 +16,7 @@ struct Config {
     int sort = 0;          // бібліотека (Y): 0 — за назвою, 1 — остання гра, 2 — час у грі
     bool haptics = true;
     bool sounds = true;
+    bool lockScreen = true;     // екран блокування після ввімкнення і сну (як «Блокування HOME-меню» у стоку)
     bool developer = false;
     bool bridgeEnabled = false;
     int lang = 0;          // мова оболонки: 0 — українська, 1 — English
@@ -45,6 +46,7 @@ struct Config {
             else if (k == "sort") sort = atoi(v.c_str());
             else if (k == "haptics") haptics = v == "1";
             else if (k == "sounds") sounds = v == "1";
+            else if (k == "lock") lockScreen = v == "1";
             else if (k == "developer") developer = v == "1";
             else if (k == "bridge") bridgeEnabled = v == "1";
             else if (k == "lang") lang = atoi(v.c_str());
@@ -64,7 +66,7 @@ struct Config {
         mkdir("sdmc:/config/onyxshell/backgrounds", 0777);
         FILE* f = fopen(kPath, "w");
         if (!f) return;
-        fprintf(f, "accent=%d\nbackground=%s\ndim=%d\nsort=%d\nhaptics=%d\nsounds=%d\nlang=%d\n", accent, background.c_str(), dim, sort, haptics ? 1 : 0, sounds ? 1 : 0, lang);
+        fprintf(f, "accent=%d\nbackground=%s\ndim=%d\nsort=%d\nhaptics=%d\nsounds=%d\nlock=%d\nlang=%d\n", accent, background.c_str(), dim, sort, haptics ? 1 : 0, sounds ? 1 : 0, lockScreen ? 1 : 0, lang);
         if (developer) fprintf(f, "developer=1\n");
         if (developer && bridgeEnabled) fprintf(f, "bridge=1\n");
         for (auto id : hidden) fprintf(f, "hide=%016llX\n", id);

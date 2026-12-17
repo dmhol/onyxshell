@@ -1,6 +1,7 @@
 #include "bridge.hpp"
 #include "bridge_files.hpp"
 #include "bridge_progress.hpp"
+#include "net.hpp"
 #include <switch.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
@@ -388,7 +389,7 @@ bool start() {
     FILE* f=fopen(keyPath,"rb");
     hasSecret=f && fread(secret,1,sizeof(secret),f)==sizeof(secret);
     if (f) fclose(f);
-    if (R_FAILED(socketInitializeDefault())) return false;
+    if (!net::up()) return false;
     quit=false;
     available=false;
     listener=socket(AF_INET,SOCK_STREAM,0);
@@ -404,7 +405,7 @@ bool start() {
     }
     if (listener>=0) close(listener);
     listener=-1;
-    socketExit();
+    net::down();
     return false;
 }
 void stop() {
@@ -420,7 +421,7 @@ void stop() {
     threadClose(&worker);
     close(listener);
     listener=-1;
-    socketExit();
+    net::down();
     memset(secret,0,sizeof(secret));
     command.clear();
     Bytes{}.swap(response);

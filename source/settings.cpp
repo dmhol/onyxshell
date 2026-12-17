@@ -1,6 +1,7 @@
 // Налаштування: розділи, пункти, зміни, малювання.
 #include "app.hpp"
 #include "bridge.hpp"
+#include "update.hpp"
 
 namespace ui {
 
@@ -68,6 +69,8 @@ void App::buildSettings() {
         dim.pct = cfg.dim;
         s.items.push_back(dim);
         s.items.push_back(toggle(T("Вібрація при навігації"), cfg.haptics, [this](int) { cfg.haptics = !cfg.haptics; markDirty(); }));
+        s.items.push_back(toggle(T("Екран блокування"), cfg.lockScreen, [this](int) { cfg.lockScreen = !cfg.lockScreen; markDirty(); }));
+        s.items.back().sub = T("Після ввімкнення і сну");
         if (soundsOk) s.items.push_back(toggle(T("Звуки інтерфейсу"), cfg.sounds, [this](int) { cfg.sounds = !cfg.sounds; snd::setEnabled(cfg.sounds); markDirty(); }));
         sets.push_back(std::move(s));
     }
@@ -166,6 +169,13 @@ void App::buildSettings() {
         s.items.push_back(toggle("NFC", nfc, [nfc](int) { sys::setNfc(!nfc); }));
         s.items.push_back(toggle(T("USB 3.0 у доку"), usb, [usb](int) { sys::setUsb3(!usb); }));
         s.items.back().sub = T("Може заважати бездротовим контролерам");
+        bool hpMute = false;
+        if (R_SUCCEEDED(setsysGetSpeakerAutoMuteFlag(&hpMute))) {   // set:sys 45/46, раніше ForceMuteOnHeadphoneRemoved
+            s.items.push_back(toggle(T("Вимикати звук без навушників"), hpMute, [this, hpMute](int) {
+                if (R_FAILED(setsysSetSpeakerAutoMuteFlag(!hpMute))) notify(T("Не вдалося змінити налаштування"));
+            }));
+            s.items.back().sub = T("Коли їх від'єднано, динамік не вмикається сам");
+        }
         s.items.push_back(toggle(T("Автооновлення ігор"), au, [au](int) { sys::setAutoUpdate(!au); }));
         s.items.push_back(toggle(T("Автозавантаження куплених ігор"), ad, [ad](int) { sys::setAutoDownload(!ad); }));
         s.items.push_back(toggle(T("Надсилати дані про консоль"), up, [up](int) { sys::setInfoUpload(!up); }));
@@ -174,6 +184,10 @@ void App::buildSettings() {
         s.items.push_back(info(T("Регіон"), sys::region()));
         s.items.push_back(info(T("Серійний номер"), sys::serial()));
         s.items.push_back({ SVersion, T("Оболонка"), "onyxshell " NXS_VERSION });
+        if (auto v = update::available(); !v.empty()) {
+            s.items.push_back(info(T("Доступне оновлення"), v));
+            s.items.back().sub = T("github.com/dmhol/onyxshell, розділ Releases");
+        }
         sets.push_back(std::move(s));
     }
     deviceSettings();

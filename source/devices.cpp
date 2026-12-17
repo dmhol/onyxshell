@@ -195,16 +195,29 @@ void App::tvItems(SetSection& s) {
     SetSysTvSettings tv{};
     auto fail = [this]{ notify(T("Не вдалося змінити налаштування телевізора")); };
     if (R_SUCCEEDED(setsysGetTvSettings(&tv))) {
-        auto set = [fail](bool resolution, int value) {
+        auto edit = [fail](auto fn) {                // прочитати свіже, змінити одне поле, записати
             SetSysTvSettings v{};
             if (R_FAILED(setsysGetTvSettings(&v))) { fail(); return; }
-            (resolution ? v.tv_resolution : v.rgb_range) = value;
+            fn(v);
             if (R_FAILED(setsysSetTvSettings(&v))) fail();
         };
         s.items.push_back(option(T("Роздільна здатність"),{T("Авто"),"1080p","720p","480p"},tv.tv_resolution,
-            [set](int i){ set(true,i); }));
+            [edit](int i){ edit([i](SetSysTvSettings& v){ v.tv_resolution = i; }); }));
         s.items.push_back(option(T("Діапазон RGB"),{T("Авто"),T("Повний"),T("Обмежений")},tv.rgb_range,
-            [set](int i){ set(false,i); }));
+            [edit](int i){ edit([i](SetSysTvSettings& v){ v.rgb_range = i; }); }));
+        // Розмір екрана: underscan — на скільки відсоткових пунктів менше за 100% (у стоку 95–100%)
+        std::vector<std::string> sizes; for (int p = 100; p >= 95; p--) sizes.push_back(std::to_string(p) + "%");
+        auto size = option(T("Розмір екрана"), sizes, std::clamp(int(tv.underscan), 0, 5),
+            [edit](int i){ edit([i](SetSysTvSettings& v){ v.underscan = u32(i); }); });
+        size.sub = T("Зменште, якщо краї зображення обрізано");
+        s.items.push_back(std::move(size));
+        // HDMI-CEC (TvFlag біт 2, AllowsCec): телевізор вмикається й перемикає вхід разом із консоллю
+        constexpr u32 kCec = 1u << 2;
+        SetItem cec{SToggle, T("Узгоджувати живлення з ТВ"), ""};
+        cec.on = tv.flags & kCec;
+        cec.sub = T("Телевізор вмикається разом із консоллю");
+        cec.change = [edit](int){ edit([](SetSysTvSettings& v){ v.flags ^= kCec; }); };
+        s.items.push_back(std::move(cec));
     }
     if (R_SUCCEEDED(audctlInitialize())) {
         AudioOutputMode mode{};

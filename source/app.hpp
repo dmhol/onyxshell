@@ -371,6 +371,8 @@ private:
     uint64_t bridgePrompt = 0;
     bool bridgeTools(const std::string& op);
     std::string bridgeResult = "idle";
+    std::string updateShown;                            // про яку нову версію вже сповістили
+    float updateCheckAt = 0;
     bool captureFrame = false;
     float frameWindow = 0, bridgeFps = 0;
     int frameCount = 0;
