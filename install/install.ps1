@@ -27,13 +27,19 @@ $Missing = $Parts | Where-Object { -not (Test-Path (Join-Path $Here $_.File)) }
 if ($Missing) {
     Write-Host "Downloading the latest release from GitHub..."
     $Release = Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "onyxshell-installer" }
-    $Dir = Join-Path $env:TEMP "onyxshell-$($Release.tag_name)"
-    New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+    $Dir = Join-Path $env:TEMP ("onyxshell-" + [Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $Dir | Out-Null
+    $Name = "onyxshell-" + $Release.tag_name.TrimStart("v") + ".zip"
+    $Asset = $Release.assets | Where-Object { $_.name -eq $Name }
+    if (-not $Asset) { throw "Missing release archive: $Name" }
+    $Zip = Join-Path $Dir $Name
+    Invoke-WebRequest $Asset.browser_download_url -OutFile $Zip -UseBasicParsing
+    if ($Asset.digest -like "sha256:*" -and ("sha256:" + (Get-FileHash $Zip -Algorithm SHA256).Hash) -ne $Asset.digest) {
+        throw "Archive checksum mismatch."
+    }
+    Expand-Archive -LiteralPath $Zip -DestinationPath $Dir
     foreach ($p in $Parts) {
-        $Asset = $Release.assets | Where-Object { $_.name -eq $p.File }
-        if (-not $Asset) { throw "The release $($Release.tag_name) has no $($p.File)." }
-        Invoke-WebRequest $Asset.browser_download_url -OutFile (Join-Path $Dir $p.File) -UseBasicParsing
-        Step "$($p.File)"
+        if (-not (Test-Path -LiteralPath (Join-Path $Dir $p.File) -PathType Leaf)) { throw "Missing $($p.File)" }
     }
     $Source = $Dir
     Write-Host "Got onyxshell $($Release.tag_name)."

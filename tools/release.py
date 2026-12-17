@@ -7,7 +7,8 @@ binaries attached. The tag must not exist yet. Needs the GitHub CLI (gh), signed
 """
 import os
 import re
-import shutil
+import zipfile
+from pathlib import Path
 import subprocess
 import sys
 
@@ -32,6 +33,8 @@ def version():
 
 def main():
     dry = "--dry-run" in sys.argv
+    if Path(ROOT, "build/hbl32/main").exists() or Path(ROOT, "build/hbl32/main.npdm").exists():
+        sys.exit("Build public releases in a clean checkout without local hbl32 binaries.")
     import home
     home.build()                                  # every part from the current sources (no version bump)
     v = version()
@@ -40,25 +43,24 @@ def main():
         sys.exit(f"{tag} already exists. Build a new version first (tools/deploy.py).")
     stage = os.path.join(ROOT, "build", "release")   # asset names come from file names: copy under the release names
     os.makedirs(stage, exist_ok=True)
-    files = []
-    for src, name, _ in ASSETS:
-        path = os.path.join(ROOT, src)
-        if not os.path.exists(path):
-            sys.exit(f"missing {src}")
-        shutil.copyfile(path, os.path.join(stage, name))
-        files.append(os.path.join(stage, name))
-    for name in ("install.bat", "install.ps1"):          # one-click FTP installer travels with the files
-        shutil.copyfile(os.path.join(ROOT, "install", name), os.path.join(stage, name))
-        files.append(os.path.join(stage, name))
-    notes = ("**Install:** download every file into one folder, open the FTP server on the Switch and run `install.bat`. "
-             "Restart the Switch when it's done. Details and manual steps: "
-             f"[Installation](https://github.com/{REPO}#installation).\n\n"
-             "Manual install, file by file:\n\n" + "\n".join(
-                 f"- `{name}` -> `sd:/{dest}`" for _, name, dest in ASSETS))
-    cmd = ["gh", "release", "create", tag, "--repo", REPO, "--title", f"onyxshell {v}", "--notes", notes,
-           "--target", "main", *files]
+    archive = Path(stage, f"onyxshell-{v}.zip")
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for src, name, _ in ASSETS:
+            z.write(Path(ROOT, src), name)
+        for name in ("install.bat", "install.ps1"):
+            z.write(Path(ROOT, "install", name), name)
+        for name in ("README.md", "LICENSE", "docs/home.png", "docs/library.png"):
+            z.write(Path(ROOT, name), name)
+    with zipfile.ZipFile(archive) as z:
+        if z.testzip():
+            sys.exit("Archive verification failed")
+    notes = Path(ROOT, "docs", f"{tag}.md")
+    cmd = ["gh", "release", "create", tag, "--repo", REPO, "--title", f"Onyx Shell {v}",
+           "--target", subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+           str(archive)]
+    cmd += ["--notes-file", str(notes)] if notes.exists() else ["--generate-notes"]
     if dry:
-        print(" ".join(cmd))
+        print(archive)
         return
     subprocess.run(cmd, check=True)
     print(f"published {tag}")

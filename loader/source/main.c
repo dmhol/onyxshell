@@ -236,7 +236,7 @@ static bool readNro(const char* path) {
     int fd = open(path, O_RDONLY);
     if (fd >= 0) {
         if (read(fd, buf, sizeof(NroStart) + sizeof(NroHeader)) == (ssize_t)(sizeof(NroStart) + sizeof(NroHeader)) &&
-            h->magic == NROHEADER_MAGIC && h->size > sizeof(NroStart) + sizeof(NroHeader) &&
+            buf[3] != 0xea && h->magic == NROHEADER_MAGIC && h->size > sizeof(NroStart) + sizeof(NroHeader) &&
             (u64)h->size + h->bss_size + 0x200000 < g_heapSize) {
             size_t rest = h->size - (sizeof(NroStart) + sizeof(NroHeader));
             ok = read(fd, buf + sizeof(NroStart) + sizeof(NroHeader), rest) == (ssize_t)rest;

@@ -30,7 +30,8 @@ namespace gfx {
     void suspend();   // зняти вікно, контекст GPU, шрифти й картинки (перед Альбомом)
     bool resume();    // підняти знову; усі старі Image недійсні
     bool ready();     // графіка зараз є
-    void beginFrame();
+    void setDocked(bool docked);
+void beginFrame();
     void setUnderlay(std::function<void()> f);   // малювати до NanoVG (шейдерний фон)
     void drawTopo(float t);                       // фон «Топографія» шейдером
     bool topoAvailable();

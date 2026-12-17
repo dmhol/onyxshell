@@ -1,6 +1,7 @@
 # проміжні файли збірки
 /build/
 /romfs/onyxforward.bin
+/romfs/onyx32.bin
 /core/build/
 /loader/build/
 /overlay/build/

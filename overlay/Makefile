@@ -11,6 +11,7 @@ TOPDIR ?= $(CURDIR)
 include $(DEVKITPRO)/libnx/switch_rules
 
 TARGET		:=	onyxoverlay
+FWD_PYTHON ?= python3
 CONFIG_JSON	:=	onyxoverlay.json
 BUILD		:=	build
 SOURCES		:=	source
@@ -49,6 +50,7 @@ export APP_JSON	:=	$(TOPDIR)/$(CONFIG_JSON)
 all: $(BUILD)
 $(BUILD):
 	@[ -d $@ ] || mkdir -p $@
+	@"$(FWD_PYTHON)" player_svg.py
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 clean:
 	@rm -fr $(BUILD) $(TARGET).nsp $(TARGET).nso $(TARGET).npdm $(TARGET).elf

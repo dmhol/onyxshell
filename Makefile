@@ -41,7 +41,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 TARGET		:=	onyxshell
 APP_TITLE	:=	onyxshell
 APP_AUTHOR	:=	onyxshell
-APP_VERSION	:=	1.0.212
+APP_VERSION	:=	1.0.216
 BUILD		:=	build
 SOURCES		:=	source source/nanovg
 DATA		:=	data
@@ -64,7 +64,7 @@ CXXFLAGS	:= $(CFLAGS) -std=gnu++20 -fno-rtti -fno-exceptions
 ASFLAGS	:=	-g $(ARCH)
 LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) -Wl,--gc-sections -Wl,--wrap=appletHolderJoin -Wl,--wrap=appletHolderCheckFinished -Wl,--wrap=appletCreateLibraryApplet
 
-LIBS	:= -lSDL2_image -lpng16 -ljpeg -lturbojpeg -lwebpdemux -lwebp -lSDL2 -lglad -lEGL -lglapi -ldrm_nouveau -lz -lstdc++ -lnx -lm
+LIBS	:= -lSDL2_image -lpng16 -ljpeg -lturbojpeg -lwebpdemux -lwebp -lSDL2 -lglad -lEGL -lglapi -ldrm_nouveau -lminizip -lz -lstdc++ -lnx -lm
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level containing
@@ -168,6 +168,7 @@ all: $(BUILD)
 $(BUILD):
 	@$(MAKE) --no-print-directory -C loader
 	@"$(FWD_PYTHON)" tools/forwarder.py
+	@"$(FWD_PYTHON)" tools/hbl32.py
 	@[ -d $@ ] || mkdir -p $@
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
@@ -195,7 +196,7 @@ ifeq ($(strip $(APP_JSON)),)
 all	:	$(OUTPUT).nro
 
 ifeq ($(strip $(NO_NACP)),)
-$(OUTPUT).nro	:	$(OUTPUT).elf $(OUTPUT).nacp $(TOPDIR)/romfs/onyxforward.bin $(APP_ICON)
+$(OUTPUT).nro	:	$(OUTPUT).elf $(OUTPUT).nacp $(TOPDIR)/romfs/onyxforward.bin $(wildcard $(TOPDIR)/romfs/onyx32.bin) $(APP_ICON)
 else
 $(OUTPUT).nro	:	$(OUTPUT).elf
 endif

@@ -118,7 +118,10 @@ void App::buildSettings() {
     // Контролери
     {
         SetSection s{ T("Контролери"), "", {}, icons::Controller };
-        s.items.push_back(action(T("Під'єднати або змінити порядок"), "", [](int) { sys::showControllers(); }));
+        s.items.push_back(action(T("Підключити геймпад"), "", [this](int) {
+            Result rc=sys::showControllers();
+            if (R_FAILED(rc)) notify(sys::operationError("Помилка сполучення",rc));
+        }));
         s.items.push_back(action(T("Оновити контролери"), "", [](int) { sys::updateControllers(); }));
         sets.push_back(std::move(s));
     }

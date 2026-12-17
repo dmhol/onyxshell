@@ -3,6 +3,7 @@
 #include "gfx.hpp"
 #include "sys.hpp"
 #include "game_content.hpp"
+#include "save_zip.hpp"
 #include "style.hpp"
 #include "icons.hpp"
 #include "theme.hpp"
@@ -170,6 +171,7 @@ private:
     } panel;
     std::thread contentWorker;
     std::atomic<bool> contentReady{false};
+    Result contentError=0;
     sys::content::Status contentResult{};
     void showGamePanel(const Tile& tile,Modal m);
     void gameSection(int section);
@@ -177,6 +179,13 @@ private:
     void drawGamePanel(float alpha);
     void confirmPart(const std::string& title,const std::string& sub,NcmStorageId target,sys::content::Part part={});
     void finishContent();
+    enum class SaveAction { None, List, Backup, Restore };
+    SaveAction saveAction=SaveAction::None;
+    saves::Profile saveProfile{};
+    std::vector<saves::Copy> saveCopies;
+    void chooseSaves();
+    void saveJob(SaveAction action,std::string path={});
+    void saveList();
     void cancelPart();
     void finishNro();
     bool activeNro(const std::string& path) const {

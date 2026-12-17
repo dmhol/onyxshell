@@ -17,7 +17,8 @@ struct Details {
 };
 Details inspect(u64 id);
 bool setLanguage(u64 id,const std::string& code);
-enum class Status { Done, Failed, Space, Changed, Cleanup };
+enum class Status { Done, Failed, Space, Changed, Cleanup, Unverified, Recovery };
+Result lastError();
 Status remove(u64 id,const Part& part);
 Status move(u64 id,NcmStorageId target,const std::vector<Part>& expected);
 }

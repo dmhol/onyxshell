@@ -569,11 +569,37 @@ bool useShellHome() {
     return ok;
 }
 
-bool deleteGame(u64 id) {
-    if (!okNs) return false;
-    Result rc = nsDeleteApplicationCompletely(id);
-    log("delete %016lX: 0x%X", id, rc);
-    return R_SUCCEEDED(rc);
+std::string operationError(const char* stage, Result rc) {
+    if (!rc) return T(stage);
+    if (R_MODULE(rc)==Module_Kernel) {
+        switch (R_DESCRIPTION(rc)) {
+            case KernelError_OutOfMemory: stage="Недостатньо оперативної пам’яті"; break;
+            case KernelError_OutOfResource:
+            case KernelError_OutOfHandles:
+            case KernelError_OutOfSessions: stage="Вичерпано системні ресурси"; break;
+        }
+    }
+    return i18n::fmt("%s · %04u-%04u",T(stage),2000u+R_MODULE(rc),R_DESCRIPTION(rc));
+}
+
+std::string deleteGame(u64 id) {
+    if (!okNs) return T("Служба керування іграми недоступна");
+    Result rc=nsDeleteApplicationCompletely(id);
+    log("delete %016lX: 0x%X",id,rc);
+    NsApplicationRecord page[64];
+    for (int attempt=0;attempt<3;++attempt) {
+        if (attempt) svcSleepThread(60000000);
+        for (s32 offset=0;;) {
+            s32 count=0;
+            Result check=nsListApplicationRecord(page,64,offset,&count);
+            if (R_FAILED(check) || count<0 || count>64)
+                return operationError("Не вдалося перевірити видалення",check);
+            if (!count) return {};
+            if (std::any_of(page,page+count,[id](auto& r){return r.application_id==id;})) break;
+            offset+=count;
+        }
+    }
+    return operationError("Гра залишилась у бібліотеці",rc);
 }
 
 void reboot() { if (okBpc) bpcRebootSystem(); }
@@ -594,12 +620,13 @@ bool keyboard(std::string& inout, const char* guide) {
 }
 
 // Системні вікна: у HOME-меню — їхні варіанти «для системи», звичайні (як для гри) там зависають або не працюють
-void showControllers() {
+Result showControllers() {
     HidLaControllerSupportArg arg;
     hidLaCreateControllerSupportArg(&arg);
     HidLaControllerSupportResultInfo res;
     Result rc = hidLaShowControllerSupportForSystem(&res, &arg, true);   // як у uLaunch; «ігровий» варіант закривається сам (0x5D59)
     log("controllers: 0x%X", rc);
+    return rc;
 }
 
 void showAlbum() {
@@ -689,7 +716,7 @@ int start(u64 appId, u8 startupUser, AccountUid uid) {
     homeipc::Msg m; m.kind = homeipc::StartGame; m.a = appId; m.b = uid.uid[0]; m.c = uid.uid[1];
     ipcSend(m);
     u64 r = 0;
-    if (!waitReply(r, 15000)) { log("start: no reply from core"); return -1; }
+    if (!waitReply(r, 15000)) { log("start: no reply from core"); return -2; }
     const int res = int(s64(r));
     if (res > 0) { curId = appId; exitPending = false; }
     return res;
@@ -832,6 +859,7 @@ static bool readNro(const char* path, Nro& out) {
         ok = true;
     }
     fclose(f);
+    if (!ok && size>=0x80 && out.size>=size) ok=arm32(path);
     if (ok && out.name.empty()) {                     // без NACP — ім'я файла без .nro
         const char* b = strrchr(path, '/'); out.name = b ? b + 1 : path;
         if (out.name.size() > 4) out.name.resize(out.name.size() - 4);
@@ -923,9 +951,9 @@ std::vector<Nro> takeNros() {
     return std::move(nroList);
 }
 
-bool setAppRequest(const std::string& path) {
+bool setAppRequest(const std::string& path, bool* slotConflict) {
     static const char* req = "sdmc:/config/onyxshell/launch_app.txt";
-    if (path.empty()) { remove(req); return true; }
+    if (path.empty()) { remove(req); return prepareBox(""); }
     if (!path.starts_with("sdmc:/switch/") || path.size()>=512 ||
         path.find_first_of("\r\n\"")!=std::string::npos) return false;
     constexpr auto temp = "sdmc:/config/onyxshell/launch_app.tmp";
@@ -935,6 +963,7 @@ bool setAppRequest(const std::string& path) {
     if (fclose(f) || !ok) { remove(temp); return false; }
     remove(req);
     if (rename(temp,req)) { remove(temp); return false; }
+    if (!prepareBox(path)) { if (slotConflict) *slotConflict=true; remove(req); return false; }
     log("app request %s", path.c_str());
     return true;
 }

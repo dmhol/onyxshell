@@ -8,6 +8,8 @@
 #include <cstring>
 
 namespace sys::content {
+static thread_local Result errorCode=0;
+Result lastError() { return errorCode; }
 namespace {
 struct Record {
     NcmContentMetaKey key;
@@ -17,6 +19,7 @@ static_assert(sizeof(Record)==24);
 using Records=std::vector<Record>;
 
 bool ok(Result rc,const char* op) {
+    if (R_FAILED(rc) && !errorCode) errorCode=rc;
     if (R_FAILED(rc)) log("content %s: 0x%X",op,rc);
     return R_SUCCEEDED(rc);
 }
@@ -157,10 +160,12 @@ Details inspect(u64 id) {
 }
 
 Status move(u64 id,NcmStorageId target,const std::vector<Part>& expected) {
+    errorCode=0;
     if (!allowed(id) || !writable(target) || !hosversionAtLeast(10,0,0)) return Status::Failed;
     Session s;
     Records records;
-    if (!s.list(id,records) || !matches(records,expected)) return Status::Changed;
+    if (!s.list(id,records)) return Status::Failed;
+    if (!matches(records,expected)) return Status::Changed;
     u8 source=target==NcmStorageId_SdCard ? NcmStorageId_BuiltInUser : NcmStorageId_SdCard;
     if (std::none_of(records.begin(),records.end(),[&](auto& r){return r.storage==source;})) return Status::Changed;
     s64 total=0,need=0, available=0;
@@ -185,10 +190,28 @@ Status move(u64 id,NcmStorageId target,const std::vector<Part>& expected) {
         nsProgressAsyncResultClose(&result);
     }
     tmemClose(&mem);
-    return ok(rc,"move") ? Status::Done : Status::Failed;
+    ok(rc,"move");
+    for (auto& r:records) if (r.storage==source) r.storage=u8(target);
+    for (int attempt=0;attempt<3;++attempt) {
+        if (attempt) svcSleepThread(80000000);
+        Records after;
+        if (!s.list(id,after) || !matches(after,records)) continue;
+        Database db;
+        if (!s.ncm || !db.open(target)) continue;
+        bool verified=true;
+        for (const auto& r:after) if (r.storage==target) {
+            bool found=false;
+            if (!ok(ncmContentMetaDatabaseHas(&db.db,&found,&r.key),"verify move") || !found) {
+                verified=false; break;
+            }
+        }
+        if (verified) return Status::Done;
+    }
+    return R_FAILED(rc) ? Status::Failed : Status::Unverified;
 }
 
 Status remove(u64 id,const Part& part) {
+    errorCode=0;
     const auto& key=part.key;
     if (!allowed(id) || !writable(part.storage) || !part.known ||
         key.install_type!=NcmContentInstallType_Full ||
@@ -221,20 +244,27 @@ Status remove(u64 id,const Part& part) {
     Records check;
     if (!s.list(id,check) || !matches(check,before)) return Status::Changed;
     if (!ok(ncmContentMetaDatabaseRemove(&db.db,&key),"remove metadata")) return Status::Failed;
-    if (!ok(ncmContentMetaDatabaseCommit(&db.db),"commit") || !s.push(id,keep) ||
-        !s.list(id,check) || !matches(check,keep)) {
+    bool present=true;
+    bool committed=ok(ncmContentMetaDatabaseCommit(&db.db),"commit");
+    if (committed) s.push(id,keep);
+    if (!committed || !s.list(id,check) || !matches(check,keep) ||
+        !ok(ncmContentMetaDatabaseHas(&db.db,&present,&key),"verify removal") || present) {
         bool restored=ok(ncmContentMetaDatabaseSet(&db.db,&key,backup.data(),length),"restore") &&
             ok(ncmContentMetaDatabaseCommit(&db.db),"restore commit") && s.push(id,before) &&
             s.list(id,check) && matches(check,before);
         if (!restored) log("content: record recovery required for %016lX",id);
-        return Status::Failed;
+        return restored ? Status::Failed : Status::Recovery;
     }
     ok(serviceDispatchIn(&s.ns,404,id),"invalidate control");
     bool clean=true;
     for (auto& cid:ids) {
         bool orphan=false;
         if (!ok(ncmContentMetaDatabaseLookupOrphanContent(&db.db,&orphan,&cid,1),"references")) clean=false;
-        else if (orphan && !ok(ncmContentStorageDelete(&db.store,&cid),"delete orphan")) clean=false;
+        else if (orphan) {
+            ok(ncmContentStorageDelete(&db.store,&cid),"delete orphan");
+            bool exists=true;
+            if (!ok(ncmContentStorageHas(&db.store,&exists,&cid),"verify cleanup") || exists) clean=false;
+        }
     }
     return clean ? Status::Done : Status::Cleanup;
 }

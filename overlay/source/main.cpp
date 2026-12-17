@@ -415,6 +415,7 @@ struct OvPen : icons::Pen {
         line(x0 + dx * e, y0 + dy * e, x1 - dx * e, y1 - dy * e, w, c);
     }
 };
+#include "player_svg.hpp"
 void ico(icons::Id id, float cx, float cy, Col c, float k = 1) { OvPen p(c); icons::draw(p, id, cx, cy, 25 * k); }
 void iconPlane(float cx, float cy, Col c, float k = 1) { ico(icons::Plane, cx, cy, c, k); }
 void iconPad(float cx, float cy, Col c, float k = 1) { ico(icons::Controller, cx, cy, c, k); }
@@ -559,7 +560,7 @@ void drawCopy(float dt) {
 // ---------- панель ----------
 
 struct Player {
-    bool open=false, unavailable=false;
+    bool open=false, unavailable=false, tick=false;
     int row=1,col=1,first=0;
     unsigned revision=0;
     float preview=-1;
@@ -597,19 +598,20 @@ std::string musicClock(u64 frames) {
 // A short history of the actual PCM peaks shapes two interlaced waves.
 void drawWave(float x,const music::View& v) {
     rect(x+12,122,MW-24,105,CARD);
-    float phase=float(v.frame%96000)/96000.f*6.2831853f;
-    float smoothed=0;
-    float prev[2]={154,154};
-    for (int i=0;i<=96;++i) {
-        float t=i/96.f, px=x+22+(MW-44)*t;
-        float sample=v.envelope[std::min(47,i/2)];
-        smoothed+=(sample-smoothed)*.32f;
-        float h=std::sin(3.141593f*t)*std::sqrt(smoothed)*29;
-        float y[]={154+h*std::sin(t*15-phase*2),154+h*.7f*std::sin(t*21+phase*3)};
-        for (int j=1;j>=0;--j) {
-            if (i) line(px-(MW-44)/96,prev[j],px,y[j],j ? 1.7f:2.4f,j ? alpha(ACCENT,.45f):ACCENT);
-            prev[j]=y[j];
+    const auto& path=playerSvg::wave;
+    float level=0,prevX=x+22,prevY=154,prevEcho=154;
+    auto echo=alpha(ACCENT,.38f);
+    for (size_t i=0;i<std::size(path);i+=2) {
+        float t=(path[i]+12)/24;
+        float px=x+22+(MW-44)*t;
+        level+=(v.envelope[std::min(47,int(48*t))]-level)*.38f;
+        float y=154+path[i+1]*4.1f*std::sqrt(level);
+        float reflected=154-(y-154)*.65f;
+        if (i) {
+            line(prevX,prevEcho,px,reflected,1.6f,echo);
+            line(prevX,prevY,px,y,2.6f,ACCENT);
         }
+        prevX=px; prevY=y; prevEcho=reflected;
     }
     float f=player.preview>=0 ? player.preview : v.length ? std::min(1.f,float(v.frame)/v.length) : 0;
     round(x+22,190,MW-44,4,2,TRACK);
@@ -621,11 +623,11 @@ void drawWave(float x,const music::View& v) {
 
 void musicAction(int row,int col) {
     player.row=row; player.col=col;
-    if (row==3) { music::cycle(); return; }
+    if (row==1 && col==3) { music::cycle(); return; }
     if (row==2 || row==0) return;
     if (!osnd::init(true)) { player.unavailable=true; return; }
     player.unavailable=false;
-    if (row>=4) music::play(row-4);
+    if (row>=3) music::play(row-3);
     else if (col==1) music::toggle();
     else music::step(col==0 ? -1 : 1);
 }
@@ -634,11 +636,12 @@ void musicKeys(u64 down) {
     if (!v.count) { if (down&HidNpadButton_A) player.unavailable=!music::scan(); return; }
     int d=(down&HidNpadButton_AnyLeft) ? -1 : (down&HidNpadButton_AnyRight) ? 1 : 0;
     if (down&HidNpadButton_AnyUp) player.row=std::max(0,player.row-1);
-    if (down&HidNpadButton_AnyDown) player.row=std::min(3+v.count,player.row+1);
-    if (d && player.row==1) player.col=std::clamp(player.col+d,0,2);
+    if (down&HidNpadButton_AnyDown) player.row=std::min(2+v.count,player.row+1);
+    if (d && player.row==1) player.col=std::clamp(player.col+d,0,3);
     if (d && player.row==0 && v.length) music::seek(u64(std::max<s64>(0,s64(v.frame)+d*480000)));
+    if (d && (player.row==0 || player.row==2)) player.tick=true;
     if (d && player.row==2) music::volume(v.volume+5*d);
-    if (down&HidNpadButton_A) { haptics::press(); musicAction(player.row,player.col); }
+    if (down&HidNpadButton_A) { player.tick=true; musicAction(player.row,player.col); }
 }
 
 void drawMusic(float dt,const music::View& v,bool partial) {
@@ -664,7 +667,7 @@ void drawMusic(float dt,const music::View& v,bool partial) {
         end();
         return;
     }
-    player.row=std::clamp(player.row,0,3+v.count);
+    player.row=std::clamp(player.row,0,2+v.count);
     float rt[5]{};
     auto item=[&](int row,int col,float bx,float by,float w,float h,float radius) {
         ui.hits.push_back({bx,by,w,h,4,row,col});
@@ -678,19 +681,19 @@ void drawMusic(float dt,const music::View& v,bool partial) {
     text(track,19,Semi,x+22,100,INK,Left,MW-44);
     drawWave(x,v);
     item(0,1,x,72,MW,166,R_M);
-    for (int i=0;i<3;++i) {
-        float cx=x+MW/2+82*(i-1),cy=280,r=i==1 ? 30:24;
-        circle(cx,cy,r,i==1 ? INK:CARD);
+    const float cy=280;
+    for (int i=0;i<4;++i) {
+        float cx=x+MW/2+82*(i-1),r=i==1 ? 30:24;
+        OvPen pen(i==1 ? DARK : i==3 && v.mode!=music::Ordered ? ACCENT : INK);
         if (i==1) {
-            if (v.playing) {
-                round(cx-9,cy-11,6,22,2,DARK);
-                round(cx+3,cy-11,6,22,2,DARK);
-            } else tri(cx-7,cy-12,cx-7,cy+12,cx+12,cy,DARK);
-        } else {
-            float dir=i-1;
-            tri(cx-8*dir,cy-9,cx-8*dir,cy+9,cx+6*dir,cy,INK);
-            line(cx+8*dir,cy-8,cx+8*dir,cy+8,3,INK);
-        }
+            circle(cx,cy,r,INK);
+            if (v.playing) playerSvg::pause(pen,cx,cy,29);
+            else playerSvg::play(pen,cx,cy,29);
+        } else if (i==3) {
+            if (v.mode==music::Ordered) playerSvg::ordered(pen,cx,cy,26);
+            else if (v.mode==music::Shuffle) playerSvg::shuffle(pen,cx,cy,26);
+            else playerSvg::repeatOne(pen,cx,cy,26);
+        } else playerSvg::skip(pen,cx,cy,29,i==0 ? -1:1);
         item(1,i,cx-r,cy-r,r*2,r*2,r);
     }
     round(x,324,MW,50,R_S,CARD);
@@ -701,27 +704,22 @@ void drawMusic(float dt,const music::View& v,bool partial) {
     circle(x+56+width*f,349,8,INK);
     text(std::to_string(v.volume)+"%",15,Semi,x+MW-14,349,INK2,Right);
     item(2,1,x,324,MW,50,R_S);
-    round(x,386,MW,48,R_S,CARD);
-    text(T("Режим"),16,Medium,x+18,410,INK);
-    text(v.mode==music::Ordered ? T("По порядку") : v.mode==music::Shuffle ? T("Випадково") : T("Повтор треку"),
-         16,Medium,x+MW-18,410,INK2,Right);
-    item(3,1,x,386,MW,48,R_S);
-    constexpr int rows=5;
+    constexpr int rows=6;
     int maxFirst=std::max(0,v.count-rows);
-    if (player.row>=4) player.first=std::clamp(player.first,player.row-4-rows+1,player.row-4);
+    if (player.row>=3) player.first=std::clamp(player.first,player.row-3-rows+1,player.row-3);
     player.first=std::clamp(player.first,0,maxFirst);
     for (int i=0;i<rows && i+player.first<v.count;++i) {
         int id=i+player.first;
-        float y=453+i*50;
+        float y=399+i*50;
         bool current=id==v.index;
-        if (current || player.row==id+4) round(x,y,MW,40,R_S,CARD);
+        if (current || player.row==id+3) round(x,y,MW,40,R_S,CARD);
         if (current) circle(x+16,y+20,4,ACCENT);
         text(music::title(id),16,Medium,x+(current ? 30:16),y+20,current ? ACCENT:INK,Left,MW-50);
-        item(id+4,1,x,y,MW,40,R_S);
+        item(id+3,1,x,y,MW,40,R_S);
     }
     if (maxFirst) {
-        float h=std::max(20.f,240.f*rows/v.count);
-        round(x+MW+10,453+(240-h)*player.first/maxFirst,4,h,2,alpha(INK,.45f));
+        float h=std::max(20.f,290.f*rows/v.count);
+        round(x+MW+10,399+(290-h)*player.first/maxFirst,4,h,2,alpha(INK,.45f));
     }
     focusRing(rt,rt[2]>0,dt);
     end();
@@ -1027,7 +1025,7 @@ Act handleButtons(u64 down) {
     }
     if (down & HidNpadButton_L) { musicTab(false); return ActNone; }
     if (down & HidNpadButton_R) { musicTab(true); return ActNone; }
-    if (player.open && !(down&HidNpadButton_B)) { musicKeys(down); return ActNone; }
+    if (player.open) { if (down&HidNpadButton_B) return ActHide; musicKeys(down); return ActNone; }
     buildRows();
     if (down & HidNpadButton_B) { osnd::play(snd::Back); return ActHide; }
     const int n = int(ui.rows.size());
@@ -1106,7 +1104,7 @@ int main(int argc, char** argv) {
         prepare();
         vui.on = false; closing = false;
         if (lui.on) { lui.on = false; launchHide(); }
-        osnd::play(snd::DialogOpen);
+        if (!player.open || power || copy) osnd::play(snd::DialogOpen);
         gfx::setLayerX(LX);
         visible = true; ui.slide = { 0, 0 }; ui.ringInit = false; ui.row = 0; ui.col = 0;
         ui.power = power; ui.copy = copy; ui.prow = 0;
@@ -1289,7 +1287,7 @@ int main(int argc, char** argv) {
                 if (visible && player.open && !ui.power && !ui.copy && tx>=LX+MX0 && tx<=LX+MX1) {
                     if (ty>=174 && ty<225) ui.dragRow=20;
                     if (ty>=324 && ty<=374) ui.dragRow=21;
-                    if (ty>=450) listOrigin=player.first;
+                    if (ty>=396) listOrigin=player.first;
                 }
                 if (visible && !ui.power)
                     for (auto& h : ui.hits)
@@ -1297,12 +1295,12 @@ int main(int argc, char** argv) {
             }
             if (edgeSwipe && t0x - tx > 70 && armTicksToNs(now - touchStart) < 800'000'000ULL) { edgeSwipe = false; show(0); continue; }
             if (visible && ui.dragRow < 0 && t0x > LX && tx - t0x > 90 && std::fabs(ty - t0y) < 120) { hide(); touching = false; continue; }
-            if (visible && player.open && !ui.copy && !ui.power && t0x>=LX && t0y>=450 && std::fabs(ty-t0y)>14) {
+            if (visible && player.open && !ui.copy && !ui.power && t0x>=LX && t0y>=396 && std::fabs(ty-t0y)>14) {
                 auto v=music::view();
-                if (v.count>5) {
+                if (v.count>6) {
                     ui.dragRow=22;
-                    player.first=std::clamp(listOrigin+int((t0y-ty)/50),0,v.count-5);
-                    player.row=std::clamp(player.row,4+player.first,8+player.first);
+                    player.first=std::clamp(listOrigin+int((t0y-ty)/50),0,v.count-6);
+                    player.row=std::clamp(player.row,3+player.first,8+player.first);
                     dirty=true;
                 }
             }
@@ -1376,7 +1374,7 @@ int main(int argc, char** argv) {
                     const Hit& h = ui.hits[i];
                     const float lx = tx - LX;
                     if (lx < h.x || ty < h.y || lx > h.x + h.w || ty > h.y + h.h) continue;
-                    haptics::press();
+                    if (h.kind==3 || h.kind==4) player.tick=true; else haptics::press();
                     if (h.kind==3) musicTab(h.row!=0);
                     else if (h.kind==4) musicAction(h.row,h.col);
                     else if (h.kind == 2) { ui.prow = h.row; act = powerAction(h.row); }
@@ -1397,9 +1395,12 @@ int main(int argc, char** argv) {
         // вібрація на кожен рух вибору — як у меню
         char sig[64]; snprintf(sig, sizeof sig, "%d:%d:%d:%d:%d", int(ui.power), int(ui.copy), ui.prow, ui.row, ui.col);
         if (player.open && !ui.power && !ui.copy) snprintf(sig,sizeof sig,"music:%d:%d",player.row,player.col);
+        const bool quiet=(player.open && !ui.power && !ui.copy) || lastSig.starts_with("music:");
+        if (buzz && player.tick && lastSig==sig) haptics::tick();
+        player.tick=false;
         if (lastSig != sig) {
             static int lastPow = -1;
-            if (!lastSig.empty()) { if (buzz) haptics::tick(); if (int(ui.power) == lastPow) osnd::play(snd::Focus); }
+            if (!lastSig.empty()) { if (buzz) haptics::tick(); if (!quiet && int(ui.power) == lastPow) osnd::play(snd::Focus); }
             lastSig = sig; lastPow = int(ui.power);
         }
 

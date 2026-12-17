@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <SDL_image.h>
 #include <glad/glad.h>
+#include <EGL/egl.h>
+#include "sys.hpp"
 #define NANOVG_GL3_IMPLEMENTATION
 #include "nanovg/nanovg_gl.h"
 #include <cmath>
@@ -22,6 +24,23 @@ namespace gfx {
 NVGcontext* vg = nullptr;
 static SDL_Window* window = nullptr;
 static SDL_GLContext glctx = nullptr;
+static bool docked = false, resizePending = true;
+static int pixelW = W, pixelH = H;
+void setDocked(bool value) {
+    if (value != docked) { docked = value; resizePending = true; }
+}
+static bool resizeSurface(int w, int h) {
+    SDL_SetWindowSize(window, w, h);
+    EGLDisplay display = eglGetCurrentDisplay();
+    EGLSurface surface = eglGetCurrentSurface(EGL_DRAW);
+    EGLint x=0, y=0;
+    if (surface == EGL_NO_SURFACE || !eglQuerySurface(display,surface,EGL_WIDTH,&x) ||
+        !eglQuerySurface(display,surface,EGL_HEIGHT,&y) || x<=0 || y<=0) return false;
+    pixelW=x; pixelH=y;
+    SDL_GL_SetSwapInterval(1);
+    sys::log("UI surface %dx%d requested %dx%d", x,y,w,h);
+    return x==w && y==h;
+}
 static int fonts[3] = { -1, -1, -1 };
 
 static inline NVGcolor C(Color c) { return nvgRGBA(c.r, c.g, c.b, c.a); }
@@ -54,6 +73,7 @@ static bool initVideo() {
     SDL_GL_MakeCurrent(window, glctx);
     SDL_GL_SetSwapInterval(1);
     if (!gladLoadGLLoader((GLADloadproc)SDL_GL_GetProcAddress)) return false;
+    resizePending = true;
     glDisable(GL_DITHER);   // змішування кольорів «шумом»: на 16-бітному буфері дає саме таке зерно
     vg = nvgCreateGL3(NVG_ANTIALIAS | NVG_STENCIL_STROKES);
     if (!vg) return false;
@@ -82,12 +102,16 @@ static std::function<void()> g_underlay;
 void setUnderlay(std::function<void()> f) { g_underlay = std::move(f); }
 
 void beginFrame() {
-    glViewport(0, 0, W, H);
+    if (resizePending) {
+        resizePending=false;
+        if (!docked || !resizeSurface(1920,1080)) resizeSurface(W,H);
+    }
+    glViewport(0, 0, pixelW, pixelH);
     glClearColor(0, 0, 0, 1);
     glDisable(GL_DITHER);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
     if (g_underlay) g_underlay();                             // шар під інтерфейсом (шейдерний фон) — до NanoVG
-    nvgBeginFrame(vg, W, H, 1.f);
+    nvgBeginFrame(vg, W, H, float(pixelW)/W);
 }
 
 // ---------- фон «Топографія» шейдером ----------
@@ -234,7 +258,17 @@ void endFrame(bool capture) {
     nvgEndFrame(vg);
     if (capture) {
         bridge::Bytes pixels(W * H * 4);
-        glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        // Bridge expects a fixed-size bottom-up RGBA image.
+        if (pixelW==W && pixelH==H) glReadPixels(0,0,W,H,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+        else {
+            bridge::Bytes frame(pixelW*pixelH*4);
+            glReadPixels(0,0,pixelW,pixelH,GL_RGBA,GL_UNSIGNED_BYTE,frame.data());
+            for (int y=0;y<H;++y) {
+                auto row=frame.data()+4*pixelW*((2*y+1)*pixelH/(2*H));
+                for (int x=0;x<W;++x)
+                    memcpy(pixels.data()+4*(y*W+x),row+4*((2*x+1)*pixelW/(2*W)),4);
+            }
+        }
         bridge::screenshot(std::move(pixels));
     }
     SDL_GL_SwapWindow(window);

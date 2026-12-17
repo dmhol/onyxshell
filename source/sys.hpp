@@ -58,13 +58,14 @@ struct User { AccountUid uid{}; std::string name; std::vector<u8> avatarJpg; };
 std::vector<User> users();
 AccountUid lastUser();
 
-bool deleteGame(u64 id);                  // повністю прибрати гру з консолі (як «Видалити програму» в стандартному меню)
+std::string operationError(const char* stage, Result rc);
+std::string deleteGame(u64 id);                  // повністю прибрати гру з консолі (як «Видалити програму» в стандартному меню)
 void reboot();
 bool powerSequence(bool off);          // ядро запускає системну послідовність; false — ні, і вже зроблено bpc
 void shutdown();
 
 bool keyboard(std::string& inout, const char* guide);
-void showControllers();
+Result showControllers();
 void showAlbum();
 // Поки відкрите системне вікно (клавіатура, Альбом, контролери…), викликається цей «насос» повідомлень;
 // якщо він повертає true (натиснуто HOME) — вікно просимо закритися, як у стандартному меню.
@@ -140,7 +141,9 @@ constexpr u64 kKefirId = 0x05C838DF22834000ULL;
 void prepareForwarder();
 bool forwarderReady();
 void restoreKefir();
-bool setAppRequest(const std::string& path);
+bool arm32(const std::string& path);
+bool prepareBox(const std::string& path);
+bool setAppRequest(const std::string& path, bool* slotConflict=nullptr);
 void openLoader();
 bool showOverlay();
 bool showOverlayPower();

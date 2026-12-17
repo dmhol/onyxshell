@@ -119,7 +119,13 @@ void App::gameSection(int section) {
         add("");
         for (int i=0;i<16;++i)
             if (!panel.languages || (panel.languages&(1u<<i)) || !strcasecmp(d.language.c_str(),codes[i])) add(codes[i]);
-    } else opts=panel.actions;
+    } else {
+        opts=panel.actions;
+        if (!panel.protectedTitle && !users.empty()) {
+            auto pos=std::find_if(opts.begin(),opts.end(),[](auto& o){return o.danger;});
+            opts.insert(pos,Opt{T("Збереження"),"",false,[this]{chooseSaves();}});
+        }
+    }
 }
 
 void App::gamePanelPress(u64 k) {
@@ -177,15 +183,70 @@ void App::confirmPart(const std::string& title,const std::string& sub,NcmStorage
             openModal(std::move(wait));
             contentWorker=std::thread([this,moving,target,part,id=panel.id,expected=panel.details.parts]{
                 contentResult=moving ? sys::content::move(id,target,expected) : sys::content::remove(id,part);
+                contentError=sys::content::lastError();
                 contentReady=true;
             });
         }}};
     openModal(std::move(m));
 }
 
+void App::chooseSaves() {
+    if (busy(panel.id)) { notify(T("Спочатку закрий гру")); return; }
+    auto pick=[this](int i) {
+        if (i<0 || i>=int(users.size()) || tiles[view[lv(li)]].g.id!=panel.id) { closeModal(); return; }
+        saveProfile={panel.id,users[i].uid,tiles[view[lv(li)]].g.name,users[i].name};
+        saveJob(SaveAction::List);
+    };
+    if (users.size()==1) pick(0);
+    else { openPeople(pick,false); modal.title=T("Вибери профіль"); }
+}
+
+void App::saveJob(SaveAction action,std::string path) {
+    if (busy(saveProfile.id) || contentWorker.joinable()) { notify(T("Спочатку закрий гру")); return; }
+    saveAction=action;
+    Modal wait;
+    wait.title=T("Обробка збереження…");
+    wait.sub=saveProfile.user;
+    openModal(std::move(wait));
+    contentWorker=std::thread([this,action,path] {
+        if (action==SaveAction::List) saveCopies=saves::list(saveProfile);
+        else contentResult=saves::run(saveProfile,path) ? Status::Done : Status::Failed;
+        contentReady=true;
+    });
+}
+
+void App::saveList() {
+    Modal m;
+    m.title=T("Збереження");
+    m.sub=saveProfile.game+" · "+saveProfile.user;
+    m.opts.push_back({T("Створити резервну копію"),"",false,[this]{saveJob(SaveAction::Backup);}});
+    for (auto& copy:saveCopies) {
+        m.opts.push_back({copy.date,T("Відновити"),false,[this,copy] {
+            Modal ask;
+            ask.title=T("Замінити збереження резервною копією?");
+            ask.sub=saveProfile.game+" · "+saveProfile.user+" · "+copy.date+" · "+T("Поточний прогрес спершу буде збережено окремо.");
+            ask.pair=true; ask.focus=0;
+            ask.opts={{T("Скасувати"),"",false,[this]{saveList();}},
+                {T("Відновити"),"",true,[this,copy]{saveJob(SaveAction::Restore,copy.path);}}};
+            openModal(std::move(ask));
+        }});
+    }
+    openModal(std::move(m));
+}
+
 void App::finishContent() {
     contentWorker.join();
     contentReady=false;
+    if (saveAction!=SaveAction::None) {
+        auto action=saveAction;
+        saveAction=SaveAction::None;
+        if (action==SaveAction::List && zone==ZModal) { saveList(); return; }
+        if (zone==ZModal) closeModal();
+        if (action!=SaveAction::List)
+            notify(contentResult!=Status::Done ? T("Помилка збереження") :
+                action==SaveAction::Restore ? T("Збереження відновлено") : T("Резервну копію створено"));
+        return;
+    }
     invalidateSizes();
     for (auto& t:tiles) if (t.g.id==panel.id) t.g.recordTime=~u64(0);
     rescanIn=.2f;
@@ -195,7 +256,10 @@ void App::finishContent() {
         case Status::Space: notify(T("Недостатньо вільного місця")); break;
         case Status::Changed: notify(T("Склад гри змінився. Спробуй ще раз.")); break;
         case Status::Cleanup: notify(T("Компонент видалено, але частина файлів залишилась")); break;
-        default: notify(T("Не вдалося виконати операцію")); break;
+        case Status::Recovery: notify(T("Не вдалося відновити запис гри")); break;
+        case Status::Unverified: notify(sys::operationError("Перенесення не підтверджено",contentError)); break;
+        default: notify(sys::operationError(panel.section==1 ? "Помилка перенесення гри" :
+                                           "Помилка видалення компонента",contentError)); break;
     }
 }
 

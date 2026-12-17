@@ -9,7 +9,7 @@
 namespace music {
 namespace {
 constexpr char root[]="sdmc:/music";
-constexpr int capacity=480*32, chunk=480*4;
+constexpr int capacity=480*64, chunk=480*4;
 constexpr u64 second=48000;
 using List=std::vector<std::string>;
 struct Lock {
@@ -116,6 +116,38 @@ void advance(int dir,bool automatic,bool broken=false) {
 struct Decoder {
     mpg123_handle* handle=nullptr;
     std::string file;
+    long native=0;
+    int phase=0, cursor=0, count=0, status=0;
+    s16 input[1152*2]{}, previous[2]{};
+    bool primed=false;
+
+    // Keep fractional source position across decoder blocks and ring buffer writes.
+    int read(s16* out,size_t& bytes) {
+        bytes=0;
+        while (bytes<chunk*4) {
+            if (cursor==count) {
+                if (status!=MPG123_OK) return status;
+                size_t got=0;
+                status=mpg123_read(handle,input,sizeof input,&got);
+                count=int(got/4);
+                cursor=0;
+                if (!count) return status;
+            }
+            auto* sample=input+cursor*2;
+            if (!primed || phase>=48000) {
+                previous[0]=sample[0]; previous[1]=sample[1];
+                if (primed) phase-=48000;
+                primed=true;
+                ++cursor;
+                continue;
+            }
+            for (int c=0;c<2;++c)
+                *out++=s16((s64(previous[c])*(48000-phase)+s64(sample[c])*phase)/48000);
+            phase+=native;
+            bytes+=4;
+        }
+        return MPG123_OK;
+    }
     void close() {
         if (handle) mpg123_delete(handle);
         handle=nullptr;
@@ -127,22 +159,26 @@ struct Decoder {
             handle=mpg123_new(nullptr,nullptr);
             if (!handle) return false;
             if (mpg123_param(handle,MPG123_ADD_FLAGS,MPG123_QUIET|MPG123_SKIP_ID3V2|MPG123_FORCE_STEREO,0)!=0 ||
-                mpg123_param(handle,MPG123_FORCE_RATE,second,0)!=0 ||
                 mpg123_format_none(handle)!=0 ||
-                mpg123_format(handle,second,MPG123_STEREO,MPG123_ENC_SIGNED_16)!=0 ||
-                mpg123_open(handle,path.c_str())!=0) return false;
+                mpg123_param(handle,MPG123_REMOVE_FLAGS,MPG123_AUTO_RESAMPLE,0)!=0) return false;
+            for (long hz:{8000,11025,12000,16000,22050,24000,32000,44100,48000})
+                if (mpg123_format(handle,hz,MPG123_STEREO,MPG123_ENC_SIGNED_16)!=0) return false;
+            if (mpg123_open(handle,path.c_str())!=0) return false;
             long rate=0;
             int channels=0,encoding=0;
-            if (mpg123_getformat(handle,&rate,&channels,&encoding)!=0 || rate!=long(second) ||
+            if (mpg123_getformat(handle,&rate,&channels,&encoding)!=0 || rate<8000 || rate>48000 ||
                 channels!=2 || encoding!=MPG123_ENC_SIGNED_16) return false;
+            native=rate;
             file=path;
         }
+        phase=cursor=count=status=0;
+        primed=false;
         auto size=mpg123_length(handle);
-        total=size>0 ? u64(size) : 0;
+        total=size>0 ? u64(size)*second/native : 0;
         if (offset) {
-            auto result=mpg123_seek(handle,offset,SEEK_SET);
+            auto result=mpg123_seek(handle,offset*native/second,SEEK_SET);
             if (result<0) return false;
-            actual=result;
+            actual=u64(result)*second/native;
         }
         return true;
     }
@@ -161,7 +197,7 @@ void run(void*) {
         std::string path;
         {
             Lock lock;
-            rescan=scanning && (!active || queued>=capacity/2 || eof);
+            rescan=scanning && (!active || queued>=capacity*3/4 || eof);
             if (!rescan) {
                 if (!active) wait=true;
                 else if (serial!=request) {
@@ -192,7 +228,7 @@ void run(void*) {
             continue;
         }
         size_t bytes=0;
-        auto rc=mpg123_read(decoder.handle,buffer,sizeof buffer,&bytes);
+        auto rc=decoder.read(buffer,bytes);
         Lock lock;
         if (serial!=request) continue;
         const int n=int(bytes/4), tail=(pos+queued)%capacity, first=std::min(n,capacity-tail);
@@ -270,7 +306,7 @@ void mix(s16* output,int frames) {
         for (int c=0;c<2;++c) {
             int sample=pcm[pos*2+c];
             peak=std::max(peak,std::abs(sample));
-            int value=output[i*2+c]+sample*gain/100;
+            int value=output[i*2+c]+sample*gain*9/1000;
             output[i*2+c]=s16(std::clamp(value,-32768,32767));
         }
         if (++pos==capacity) pos=0;
@@ -279,6 +315,6 @@ void mix(s16* output,int frames) {
     queued-=n;
     levels[head]=peak/32768.f;
     head=(head+1)%48;
-    if (!queued || (queued<capacity/2 && queued+n>=capacity/2)) ueventSignal(&wake);
+    if (!queued || (queued<capacity*3/4 && queued+n>=capacity*3/4)) ueventSignal(&wake);
 }
 } // namespace music

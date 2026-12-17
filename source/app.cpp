@@ -144,6 +144,7 @@ void App::updateStatus() {
         Color red = rgb(0xb8473f); notify(b, &red); lowWarned = true;
     }
     if (p.charger || p.percent > 20) lowWarned = false;
+    gfx::setDocked(p.docked);
     pw = p;
     const auto previousNet = nt;
     nt = sys::net();
@@ -263,8 +264,12 @@ void App::startGame(int idx) {
         else if (users.size() == 1) uid = users[0].uid;     // один профіль і вибір пропускається
     }
     launchUser = -1;
-    if (gid == sys::kAppSlotId && !sys::setAppRequest(appNro)) {
-        snd::play(snd::Error); notify(T("Не вдалося записати запит на SD-карту")); return;
+    bool slotConflict=false;
+    if (gid == sys::kAppSlotId && !sys::setAppRequest(appNro,&slotConflict)) {
+        snd::play(snd::Error);
+        notify(slotConflict ? T("Не вдалося підготувати завантажувач Onyx Box") :
+                              T("Не вдалося записати запит на SD-карту"));
+        return;
     }   // що відкриє onyxloader у слоті гри
     int r = sys::game::start(gid, g.startupUser, uid);
     if (r > 0) {
@@ -285,8 +290,14 @@ void App::startGame(int idx) {
         for (int i=0; i<rowN; ++i) if (isActive(i)) gi=i;
     }
     // вибір гравця скасовано або помилка — екран запуску прибираємо
-    if (gid == sys::kAppSlotId && r <= 0) sys::setAppRequest("");
-    if (r < 0) { snd::play(snd::Error); notify(i18n::fmt("Не вдалося запустити «%s»", g.name.c_str())); }
+    if (gid == sys::kAppSlotId && r <= 0 && r!=-2) sys::setAppRequest("");
+    if (r < 0) {
+        snd::play(snd::Error);
+        if (r==-2) notify(T("Немає відповіді від Onyx Core"));
+        else if (r<=-0x1000000) notify(sys::operationError(r<=-0x2000000 ?
+            "Помилка запуску гри" : "Не вдалося створити процес гри",R_VALUE(-r)));
+        else notify(i18n::fmt("Не вдалося запустити «%s»", g.name.c_str()));
+    }
 }
 
 void App::confirmDelete(int idx) {
@@ -306,7 +317,7 @@ void App::confirmDeleteTile(const Tile& tile) {
         { T("Видалити"), "", true, [this, g] {
             closeModal();
             if (sys::game::active() && sys::game::id() == g.id) sys::game::close();
-            if (!sys::deleteGame(g.id)) { snd::play(snd::Error); notify(i18n::fmt("Не вдалося видалити «%s»", g.name.c_str())); return; }
+            if (auto error=sys::deleteGame(g.id); !error.empty()) { rescanIn=.5f; snd::play(snd::Error); notify(error); return; }
             invalidateSizes();
             rescanIn = .5f;
             const u64 keep = gi < rowN ? tiles[view[gi]].g.id : 0;
@@ -418,6 +429,12 @@ void App::powerDown(bool off) {
 
 // Onyx Box запускає .nro як застосунок. Режим аплета працює окремо.
 void App::openNro(const std::string& path, bool applet) {
+    if (sys::arm32(path)) {
+        if (applet || !sys::forwarderReady()) { notify(T("Для 32-бітних NRO потрібен Onyx Box")); return; }
+        FILE* f=fopen("romfs:/onyx32.bin","rb");
+        if (!f) { notify(T("У збірці немає hbl32")); return; }
+        fclose(f);
+    }
     if (!applet) {
         if (!sys::forwarderReady()) {
             notify(T("Onyx Box недоступний. Виберіть «Як аплет»."));
@@ -514,7 +531,7 @@ void App::libraryOptions() {
     if (libraryActive()) m.opts.push_back({ T("Закрити"), "", false,
         [this, select] { if (select() && libraryActive()) askCloseGame(); } });
     if (hb && !libraryActive()) {
-        m.opts.push_back({ T("Як аплет"), "", false, [this, path, select] { if (select()) openNro(path, true); } });
+        if (!sys::arm32(path)) m.opts.push_back({ T("Як аплет"), "", false, [this, path, select] { if (select()) openNro(path, true); } });
         if (sys::canDeleteNro(nros[hi]))
             m.opts.push_back({ T("Видалити програму"), "", true, [this, select] { if (select()) confirmDeleteNro(); } });
     } else if (!hb && !t->g.onCard && !isKefirForwarder(t->g) && id != sys::kAppSlotId) {
@@ -1019,6 +1036,7 @@ void App::onMessage(u32 msg) {
 int App::run() {
     cfg.load();
     loadCollections();
+    if (sys::game::id()!=sys::kAppSlotId) sys::prepareBox("");
     if (sys::game::id() == sys::kAppSlotId) {
         if (FILE* f = fopen(RUNNING_NRO, "rb")) {
             char path[FS_MAX_PATH];

@@ -140,7 +140,7 @@ static int startGame(u64 id, AccountUid uid) {
     prepareGame(id, uid);
     Result rc = appletCreateApplication(&g_app, id);
     log("create app %016lX: 0x%X", id, rc);
-    if (R_FAILED(rc)) return -1;
+    if (R_FAILED(rc)) return -int(0x1000000 | R_VALUE(rc));
     {   // Як стандартне HOME-меню: сказати системі, які профілі грають (від цього залежать права на цифрові ігри).
         // Вибраний профіль — якщо гра його просила; інакше — усі профілі консолі.
         AccountUid uids[ACC_USER_LIST_SIZE] = {};
@@ -170,7 +170,7 @@ static int startGame(u64 id, AccountUid uid) {
     appletUnlockForeground();
     rc = appletApplicationStart(&g_app);
     log("start: 0x%X", rc);
-    if (R_FAILED(rc)) { appletApplicationClose(&g_app); return -1; }
+    if (R_FAILED(rc)) { appletApplicationClose(&g_app); return -int(0x2000000 | R_VALUE(rc)); }
     g_hasApp = true; g_appId = id;
     // екран запуску гри малює onyxoverlay сам — за повідомленням системи 55 (ShowApplicationLogo), як стоковий оверлей
     rc = appletApplicationRequestForApplicationToGetForeground(&g_app);

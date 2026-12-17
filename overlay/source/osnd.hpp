@@ -13,7 +13,7 @@
 #include "../../source/sound.hpp"
 
 namespace osnd {
-constexpr int FRAMES = 480, BUFS = 3;                             // 10 мс на буфер, 48 кГц стерео
+constexpr int FRAMES = 480, BUFS = 5;                             // 10 мс на буфер, 48 кГц стерео
 constexpr size_t BUF_BYTES = (FRAMES * 4 + 0xFFF) & ~size_t(0xFFF);
 
 struct Clip { int id = -1; std::vector<s16> lr; };
@@ -92,7 +92,7 @@ inline bool init(bool forMusic=false) {
     }
     mutexInit(&g_mx);
     g_run = true;
-    if (R_FAILED(threadCreate(&g_thread, loop, nullptr, nullptr, 0x4000, 0x2B, -2)) || R_FAILED(threadStart(&g_thread))) { g_run = false; return false; }
+    if (R_FAILED(threadCreate(&g_thread, loop, nullptr, nullptr, 0x4000, 0x26, -2)) || R_FAILED(threadStart(&g_thread))) { g_run = false; return false; }
     g_ok = true;
     return true;
 }
