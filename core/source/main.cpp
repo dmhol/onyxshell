@@ -8,12 +8,14 @@
 // HOME у грі, вихід із гри чи Альбому запускають його заново. Меню, що ховалось живим за грою, ламало сон.
 
 #include "../../source/homeswitch.h"
+#include "../../source/logfile.hpp"
 #include <switch.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <cstdarg>
 #include <unistd.h>
+#include <atomic>
 #include <sys/stat.h>
 #include "homeipc.hpp"
 #include "ports.hpp"
@@ -67,6 +69,26 @@ static void log(const char* fmt, ...) {
     va_list ap; va_start(ap, fmt); vfprintf(f, fmt, ap); va_end(ap);
     fputc('\n', f);
     fclose(f);
+}
+
+// Сторож (діагностика): якщо головний цикл стоїть понад 2 с, окремий потік пише, на якому кроці. Мовчить і він — зависла вся система.
+static std::atomic<const char*> g_stage{ "" };
+static std::atomic<u64> g_stageTick{ 0 };
+static Thread g_dog;
+static void stage(const char* where) { g_stage = where; g_stageTick = armGetSystemTick(); }
+static void dogLoop(void*) {
+    for (bool stuck = false;;) {
+        svcSleepThread(200'000'000ULL);
+        const u64 at = g_stageTick;
+        const u64 ms = at ? armTicksToNs(armGetSystemTick() - at) / 1'000'000ULL : 0;
+        if (ms > 2000 && !stuck) { stuck = true; log("watchdog: core stuck %lu ms at \"%s\"", (unsigned long)ms, g_stage.load()); }
+        else if (ms <= 2000 && stuck) { stuck = false; log("watchdog: core moving again"); }
+    }
+}
+static void startWatchdog() {
+    Result rc = threadCreate(&g_dog, dogLoop, nullptr, nullptr, 0x4000, 0x2C, -2);
+    if (R_SUCCEEDED(rc)) rc = threadStart(&g_dog);
+    if (R_FAILED(rc)) log("watchdog: 0x%X", rc);
 }
 
 static double nowSec() { return double(armTicksToNs(armGetSystemTick()) / 1000000ULL) / 1000.0; }
@@ -428,7 +450,7 @@ static bool g_lockNext = false;                            // наступне �
 
 // Поки меню стартує (~1 с) чи закривається (~0,7 с), на екрані нема нічого — чорне блимання. Тому перехід закриває onyxoverlay:
 // плавно накриває екран фоном меню, відповідає COVERED, і лише тоді гра чи меню йде з екрана; зникає, коли наступне вже видно.
-enum CoverNext { CoverNothing, CoverMenu, CoverGame };
+enum CoverNext { CoverNothing, CoverMenu };
 static CoverNext g_coverNext = CoverNothing;
 static double g_coverBy = -1;
 static bool g_covered = false;                             // на екрані заслінка або екран блокування onyxoverlay
@@ -444,7 +466,14 @@ static void coverDone() {
     const CoverNext next = g_coverNext;
     g_coverNext = CoverNothing; g_coverBy = -1;
     if (next == CoverMenu) takeFront(g_menuFlags);
-    else if (next == CoverGame) sendEvent(1013);
+}
+
+// Меню закривається понад пів секунди (останній кадр лишається на екрані, доки процес не зник), а заслінка проявляється
+// за ~0,15 с. Тож закривати починаємо одразу, разом із заслінкою, а не після неї: гра однаково стартує лише тоді, коли
+// процесу меню вже немає (pollUi), — під повністю непрозорою заслінкою.
+static void coverAndClose() {
+    cover(CoverNothing);
+    sendEvent(1013);
 }
 
 static void openMenu(u64 flags) {
@@ -474,12 +503,13 @@ static void pollMenu() {
     launchUi(g_menuFlags);
 }
 
+static bool lockScreenOn();
 static void gameToFront() {
     Result rc = appletApplicationRequestForApplicationToGetForeground(&g_app);
     log("game: to foreground 0x%X", rc);
     g_gameComing = R_SUCCEEDED(rc);
     if (R_SUCCEEDED(rc)) { g_front = false; if (g_covered && !g_viaGame) g_uncoverBy = nowSec() + 1; }
-    else { g_viaGame = false; openMenu(FlagFromGame); }
+    else { const bool lock = g_viaGame && lockScreenOn(); g_viaGame = false; openMenu(FlagFromGame | (lock ? FlagLock : 0)); }   // закрилась, поки засинали
 }
 
 static void startCreated() {
@@ -517,6 +547,7 @@ static const char* g_sleepWhy = "";
 // на пробудженні показує блокування, а ядро тим часом призупиняє гру. Розблокували — гра одразу повертається.
 // onyx:lk — накрити, onyx:lh — прибрати, onyx:ul (від оверлея) — розблоковано. Без нашого оверлея блокування показує меню.
 static bool g_locked = false;
+static double g_pauseSince = -1;                          // сон із гри: чекаємо, поки вона стане на паузу (повідомлення 1), тоді спимо
 
 static void uncover() { g_uncoverBy = -1; g_locked = false; if (g_covered) { g_covered = false; ports::knock(ports::LOCK_END); } }
 
@@ -567,6 +598,11 @@ static void sleepViaGame(const char* why, bool backToMenu) {
 }
 
 static void pollSleep() {
+    if (g_pauseSince >= 0 && (g_front || nowSec() - g_pauseSince > 1.5)) {
+        if (!g_front) log("sleep: no foreground message, sleeping anyway");
+        g_pauseSince = -1;
+        startSleep(g_sleepWhy);
+    }
     if (!g_viaGame) return;
     const bool late = nowSec() - g_viaSince > 8;
     if (late) log("sleep: game did not come back, sleeping anyway");
@@ -576,14 +612,27 @@ static void pollSleep() {
 }
 
 static void onSleepKey(const char* why) {
-    if (sleeping() || g_sleepBy >= 0 || g_viaGame) { log("sleep (%s): already", why); return; }
+    if (sleeping() || g_sleepBy >= 0 || g_viaGame || g_pauseSince >= 0) { log("sleep (%s): already", why); return; }
     const bool starting = g_uiOpen && !g_uiReady && !g_homebrew && g_after == AfterNothing && nowSec() - g_uiStartedAt < 8;
     if (starting || g_menuWanted || g_coverNext == CoverMenu) { log("sleep (%s): when the menu is ready", why); g_sleepOnReady = true; return; }
     if (g_after == AfterStart || g_after == AfterResume) { sleepViaGame(why, false); sendEvent(1013); return; }   // гра вже на шляху до екрана
     if (g_uiReady) { sendEvent(22); return; }              // меню саме вирішує, чи може закритися (команда Sleep)
+    // Екран блокування оверлея, гра на паузі, меню закрите: на екрані лише ядро — засинаємо одразу, як стандартне меню.
+    // Повертати гру лише заради сну не можна: часті сни смикали її туди-сюди, і Silksong від цього застигла.
+    if (g_locked && g_hasApp && !g_uiOpen) { const bool toMenu = g_wakeToMenu; startSleep(why); g_wakeToMenu = toMenu; return; }
     if (g_locked && g_hasApp) { sleepViaGame(why, g_wakeToMenu); gameToFront(); return; }
     if (g_gameComing && g_hasApp) { sleepViaGame(why, false); return; }
     g_wakeToMenu = false;
+    // Гра на екрані, блокування ввімкнене: спершу пауза гри, як від HOME, — під чорним екраном оверлея, і лише тоді сон з одним
+    // ядром на передньому плані. Інакше гра втрачала екран у саму мить пробудження (пауза під блокуванням), і Silksong від цього
+    // зависала. Паузу й повернення ігри переносять щодня — це те саме, що HOME і назад.
+    if (g_hasApp && !g_uiOpen && !g_windowOpen && !g_front && lockScreenOn() && ports::knock(ports::LOCK)) {
+        g_covered = true; g_locked = false; g_uncoverBy = -1;
+        g_sleepWhy = why; g_pauseSince = nowSec();
+        Result rc = appletRequestToGetForeground();
+        log("sleep (%s): game paused first 0x%X", why, rc);
+        return;
+    }
     startSleep(why);
 }
 
@@ -651,7 +700,7 @@ static void onHome() {
     if (nowSec() - g_homeAt < .4f) return;                     // те саме натискання прийшло іншим шляхом
     g_homeAt = nowSec();
     if (g_windowOpen) { Result rc = appletHolderRequestExit(&g_window); log("HOME: close system applet 0x%X", rc); return; }
-    if (g_locked || g_viaGame || g_sleepBy >= 0) return;                         // це натискання рахує екран блокування; або вже засинаємо
+    if (g_locked || g_viaGame || g_sleepBy >= 0 || g_pauseSince >= 0) return;                         // це натискання рахує екран блокування; або вже засинаємо
     if (g_asleep && !g_uiOpen) { log("HOME while asleep -> wake"); g_wokeByHome = true; onWake(); return; }   // HOME будить консоль
     if (!g_uiOpen) { openMenu(g_hasApp ? FlagFromGame : 0); return; }
     if (g_after != AfterNothing) { log("HOME: ignored, interface is closing"); return; }
@@ -741,14 +790,14 @@ static void handleCommand(const Msg& m) {
         AccountUid uid{}; uid.uid[0] = m.b; uid.uid[1] = m.c;
         const int res = createGame(m.a, uid);
         reply(u64(s64(res)));
-        if (res > 0) { closeUiFor(AfterStart); if (!cover(CoverGame)) sendEvent(1013); }
+        if (res > 0) closeUiFor(AfterStart), coverAndClose();
         break;
     }
     case ResumeGame:
         if (g_after != AfterNothing) break;                      // гра вже стартує чи повертається
         log("resume: waiting for the interface to close");
         closeUiFor(AfterResume);
-        if (!cover(CoverGame)) sendEvent(1013);
+        coverAndClose();
         break;
     case CloseGame: closeGame(); reply(1); break;
     case Sleep:
@@ -883,7 +932,9 @@ int main(int, char**) {
     mkdir("sdmc:/config", 0777);
     mkdir("sdmc:/config/onyxshell", 0777);
     bootGuard();
+    rotateLog("shell"); rotateLog("loader");
     log("onyxcore start");
+    startWatchdog();
     cacheMenuSounds();
     { Result r = appletSetHandlesRequestToDisplay(false); log("handles request to display off: 0x%X", r); }
     { Result r = appletLoadAndApplyIdlePolicySettings(); log("idle policy: 0x%X", r); }
@@ -940,6 +991,7 @@ int main(int, char**) {
         }
         if (g_homeOk && R_SUCCEEDED(eventWait(&g_homeEv, 0))) { log("HOME (hid)"); onHome(); }
 
+        stage("game state");
         if (g_hasApp && appletApplicationCheckFinished(&g_app)) {
             Msg m; m.kind = GameExited; m.a = g_appId; m.b = u64(appletApplicationGetExitReason(&g_app));
             log("app finished, reason %lu", (unsigned long)m.b);
@@ -947,21 +999,23 @@ int main(int, char**) {
             g_hasApp = false; g_appId = 0;
             if (g_uiOpen && g_after == AfterNothing && !g_windowPending) { send(m); appletRequestToGetForeground(); }   // і тому, що лише стартує
             else {                                               // інтерфейсу немає чи він закривається: запустити, а про збій гри скаже він
-                const bool lock = (g_viaGame || g_asleep) && lockScreenOn();   // закрилась, поки засинали: сну не буде, але блокування — так
+                const bool lock = (g_viaGame || g_asleep || g_pauseSince >= 0) && lockScreenOn();
+                g_pauseSince = -1;   // закрилась, поки засинали: сну не буде, але блокування — так
                 g_viaGame = false;
                 if (m.b) { g_noteFlag = FlagGameFailed; g_noteArg = m.a; }
                 if (lock && g_uiOpen) g_lockNext = true;
                 openMenu(lock && !g_asleep ? FlagLock : 0);
             }
         }
-        pollUi();
+        stage("ui"); pollUi();
         pollSystemWindow();
         pollMenu();
         pollSleep();
         if (g_uncoverBy >= 0 && nowSec() > g_uncoverBy) uncover();
         if (g_coverBy >= 0 && nowSec() > g_coverBy) { log("cover: overlay did not answer"); coverDone(); }
         if (g_sleepBy >= 0 && nowSec() > g_sleepBy) { log("sleep: overlay did not answer"); sleepNow(); }
-        ovPoll();
+        stage("overlay"); ovPoll();
+        stage("messages");
         if (!g_bootMarked && g_readyAt >= 0 && nowSec() - g_readyAt > 5) {   // інтерфейс живе 5 с — старт вдався
             if (FILE* f = fopen(kGuard, "w")) { fputs("0", f); fclose(f); }
             g_bootMarked = true;

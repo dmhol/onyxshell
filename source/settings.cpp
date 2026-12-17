@@ -47,6 +47,7 @@ void App::buildSettings() {
         SetItem it{ SChoice, std::move(label), std::move(v) }; it.change = std::move(fn); it.opts = std::move(opts); it.cur = cur; it.sub = std::move(sub); return it; };
     auto action = [](std::string label, std::string v, std::function<void(int)> fn, bool danger = false) { SetItem it{ SAction, std::move(label), std::move(v) }; it.danger = danger; it.change = std::move(fn); return it; };
     auto info = [](std::string label, std::string v) { return SetItem{ SInfo, std::move(label), std::move(v) }; };
+    auto endCard = [](SetSection& s) { if (!s.items.empty()) s.items.back().cardEnd = true; };   // пункти до цього — одна картка
 
     // Оболонка: вигляд і відгук Onyx Shell (фон видно позаду, поки цей розділ відкритий)
     {
@@ -71,6 +72,7 @@ void App::buildSettings() {
         s.items.push_back(dim);
         s.items.push_back(choice(T("Положення панелі"), cfg.dockTop ? T("Зверху") : T("Знизу"), [this](int d) {
             if (d % 2) { cfg.dockTop = !cfg.dockTop; markDirty(); } }, { T("Знизу"), T("Зверху") }, cfg.dockTop ? 1 : 0));
+        endCard(s);
         s.items.push_back(toggle(T("Вібрація при навігації"), cfg.haptics, [this](int) { cfg.haptics = !cfg.haptics; markDirty(); }));
         s.items.push_back(toggle(T("Екран блокування"), cfg.lockScreen, [this](int) { cfg.lockScreen = !cfg.lockScreen; sys::syncLockScreen(cfg.lockScreen); markDirty(); }));
         s.items.back().sub = T("Після ввімкнення і сну");
@@ -80,6 +82,7 @@ void App::buildSettings() {
     // Інтернет
     {
         SetSection s{ T("Інтернет"), "", {}, icons::Wifi };
+        s.groupStart = true;
         std::string net = sys::ssid();
         const bool wifi = sys::wifiEnabled();
         s.items.push_back(toggle("Wi-Fi", wifi, [this, wifi](int) {
@@ -91,6 +94,7 @@ void App::buildSettings() {
                 notify(T("Не вдалося відкрити вікно підключення"));
             }
         }));
+        endCard(s);
         s.items.push_back(info(T("Мережа"), net.empty() ? T("Не підключено") : net));
         s.items.push_back(info(T("IP-адреса"), net.empty() ? "—" : sys::ipAddress()));
         s.items.push_back(info(T("MAC-адреса"), sys::macAddress()));
@@ -110,6 +114,7 @@ void App::buildSettings() {
                 if (i < int(avatars.size()) && avatars[i]) m.avatar = avatars[i]; else m.letter = firstLetter(users[i].name);
                 openModal(std::move(m));
             }));
+        endCard(s);
         s.items.push_back(action(T("Додати профіль"), "", [this](int) { sys::createUser(); reloadUsers(); buildSettings(); }));
         {   // як у стоковому меню: діє, лише коли на консолі один профіль
             const bool skip = sys::skipUserSelect();
@@ -142,11 +147,13 @@ void App::buildSettings() {
         static const char* HAND[6] = { "1 хв", "3 хв", "5 хв", "10 хв", "30 хв", "Ніколи" };
         static const char* DOCKP[6] = { "1 год", "2 год", "3 год", "6 год", "12 год", "Ніколи" };
         SetSection s{ T("Сон"), "", {}, icons::Moon };
+        s.groupStart = true;
         sys::Sleep sl = sys::sleepSettings();
         int h = std::clamp(sl.handheld, 0, 5), c = std::clamp(sl.console, 0, 5);
         std::vector<std::string> ho, co; for (int k = 0; k < 6; k++) { ho.push_back(T(HAND[k])); co.push_back(T(DOCKP[k])); }
         s.items.push_back(choice(T("Автосон у руках"), T(HAND[h]), [sl](int d) { auto n = sl; n.handheld = ((n.handheld + d) % 6 + 6) % 6; sys::setSleepSettings(n); }, ho, h));
         s.items.push_back(choice(T("Автосон на телевізорі"), T(DOCKP[c]), [sl](int d) { auto n = sl; n.console = ((n.console + d) % 6 + 6) % 6; sys::setSleepSettings(n); }, co, c));
+        endCard(s);
         s.items.push_back(toggle(T("Засинати під час відео"), sl.media, [sl](int) { auto n = sl; n.media = !n.media; sys::setSleepSettings(n); }));
         s.items.push_back(toggle(T("Прокидатися, коли під'єднано живлення"), sl.wakeOnPower, [sl](int) { auto n = sl; n.wakeOnPower = !n.wakeOnPower; sys::setSleepSettings(n); }));
         sets.push_back(std::move(s));
@@ -172,6 +179,7 @@ void App::buildSettings() {
         s.items.push_back(choice(T("Зберігати знімки"), sd ? T("SD-карта") : T("Пам'ять консолі"), [sd](int d) { if (d % 2) sys::setAlbumOnSd(!sd); },
                                  { T("SD-карта"), T("Пам'ять консолі") }, sd ? 0 : 1));
         bool nfc = sys::nfcEnabled(), usb = sys::usb3Enabled(), au = sys::autoUpdate(), ad = sys::autoDownload(), up = sys::infoUpload();
+        endCard(s);
         s.items.push_back(toggle("NFC", nfc, [nfc](int) { sys::setNfc(!nfc); }));
         s.items.push_back(toggle(T("USB 3.0 у доку"), usb, [usb](int) { sys::setUsb3(!usb); }));
         s.items.back().sub = T("Може заважати бездротовим контролерам");
@@ -182,9 +190,11 @@ void App::buildSettings() {
             }));
             s.items.back().sub = T("Коли їх від'єднано, динамік не вмикається сам");
         }
+        endCard(s);
         s.items.push_back(toggle(T("Автооновлення ігор"), au, [au](int) { sys::setAutoUpdate(!au); }));
         s.items.push_back(toggle(T("Автозавантаження куплених ігор"), ad, [ad](int) { sys::setAutoDownload(!ad); }));
         s.items.push_back(toggle(T("Надсилати дані про консоль"), up, [up](int) { sys::setInfoUpload(!up); }));
+        endCard(s);
         s.items.push_back(info(T("Прошивка"), sys::firmware()));
         s.items.push_back(info("Atmosphère", sys::atmosphere()));
         s.items.push_back(info(T("Регіон"), sys::region()));
@@ -204,6 +214,7 @@ void App::buildSettings() {
     // HOME-меню
     {
         SetSection s{ T("HOME-меню"), "", {}, icons::HomeScreen };
+        s.groupStart = true;
         auto st = sys::homeState();
         s.items.push_back(info(T("Після перезавантаження"), st == sys::Home::Shell ? "Onyx Shell" : T("оригінальне меню")));
         if (st == sys::Home::Shell) {
@@ -231,6 +242,7 @@ void App::buildSettings() {
             setScroll = 0;
             notify(T("Режим розробника вимкнено"));
         }));
+        endCard(s);
         s.items.push_back(toggle("Onyx Bridge", bridge::active(), [this](int) {
             if (bridge::active()) {
                 bridge::stop();
@@ -273,7 +285,7 @@ void App::buildSettings() {
 
 void App::openSettings() {
     if (bgOpen) closeBgPicker(false);
-    settingsSwipe = {};
+    settingsSwipe = navSwipe = {}; navScroll = -1; navFollow = true;
     versionTaps = 0;
     // нові файли в папці фонів підхоплюються при кожному відкритті
     std::string cur = bgs.empty() ? cfg.background : bgs[bgIndex].id;
@@ -336,24 +348,40 @@ void App::drawSettings(float dt) {
     const Color BG = rgb(C_BG), ROWC = rgb(C_ROW), SEP = rgb(C_SEP), TRK = rgb(C_TRACK);
     fillRect(0, 0, 1280, 720, BG);
     hits.push_back({ { 0, 0, 1280, 720 }, HBlock, 0, 0 });
-    text(T("Налаштування"), 24, Semi, EDGE, 46 + slide, INK);
+    text(T("Налаштування"), 24, Semi, EDGE + 4, 46 + slide, INK);
     auto focusRect = [&](float x, float y, float w, float h, float r) {      // переливна рамка, як скрізь
         const float g = 6;
         shimmerStroke(1.f, x - g, y - g, w + 2 * g, h + 2 * g, [&] { nvgRoundedRect(vg, x - g + FOCUS_W / 2, y - g + FOCUS_W / 2, w + 2 * g - FOCUS_W, h + 2 * g - FOCUS_W, r + g - FOCUS_W / 2); });
     };
 
     // розділи
-    const float LX = EDGE, LW = 280, TOP = 96, SH = std::min(60.f, 554.f / float(sets.size()) - 4), DX = LX + LW + 26;
+    const float LX = EDGE, LW = 360, TOP = 96, SH = 68, GROUP = 21, DX = LX + LW + 26, viewH = 720 - TOP - 80;
+    std::vector<float> secY(sets.size());                    // між групами — лінія з проміжком
+    float navH = 0;
+    for (int i = 0; i < int(sets.size()); i++) { if (i && sets[i].groupStart) navH += GROUP; secY[i] = navH; navH += SH + 4; }
+    navSwipe.area = { 0, TOP, DX, viewH };
+    navSwipe.limit = std::max(0.f, navH - 4 - viewH);
+    if (drag == DSetNav && dragMoved) navFollow = false;
+    if (navFollow || navScroll < 0) {                        // вибраний розділ видно повністю, і край сусіднього теж
+        const float want = std::clamp(std::clamp(navScroll, secY[si] + SH * 1.5f - viewH, secY[si] - SH / 2), 0.f, navSwipe.limit);
+        navScroll = navScroll < 0 ? want : approach(navScroll, want, dt, 14);
+    }
+    navScroll = std::clamp(navScroll, 0.f, navSwipe.limit);
+    scissor(0, TOP - 10, DX, viewH + 20);
     for (int i = 0; i < int(sets.size()); i++) {
-        const float y = TOP + i * (SH + 4) + slide;
+        const float y = TOP + secY[i] - navScroll + slide;
+        if (y + SH < TOP - 30 || y > TOP + viewH + 10) continue;
+        if (i && sets[i].groupStart) fillRect(LX + 18, y - GROUP / 2 - 2, LW - 36, 1, SEP);
         const bool sel = i == si;
         if (sel) fillRound(LX, y, LW, SH, R_S, ROWC);
         if (sel && !setInItems && zone == ZSet) focusRect(LX, y, LW, SH, R_S);
-        if (sets[i].icon >= 0) icon(sets[i].icon, LX + 30, y + SH / 2, 26, sel ? INK : INK2);
-        textMid(sets[i].name, 18, sel ? Medium : Regular, LX + 60, y + SH / 2, sel ? INK : INK2);
+        if (sets[i].icon >= 0) icon(sets[i].icon, LX + 36, y + SH / 2, 30, sel ? INK : INK2);
+        textMid(sets[i].name, 21, sel ? Medium : Regular, LX + 72, y + SH / 2, sel ? INK : INK2);
         // зона дотику — від краю екрана до роздільника і впритул до сусідніх рядків: повз розділ не влучити
-        hits.push_back({ { 0, y - 2, DX, SH + 4 }, HSetSec, i, 0 });
+        const float top = std::max(TOP, y - 2), end = std::min(TOP + viewH, y + SH + 2);
+        if (end > top) hits.push_back({ { 0, top, DX, end - top }, HSetSec, i, 0 });
     }
+    resetScissor();
     fillRect(DX, TOP, 1, 720 - TOP - 70, SEP);
 
     // пункти
@@ -362,6 +390,7 @@ void App::drawSettings(float dt) {
                         sec.items[sj].kind != SVersion || nowSec() >= versionDeadline))
         versionTaps = 0;
     const float RX = DX + 26, RW = 1280 - EDGE - RX;
+    text(sec.name, 24, Semi, RX + 4, 46 + slide, INK, Left, int(RW));   // як у Switch 2: назва відкритого розділу над пунктами
     // Підпис під пунктом переноситься по словах (не більше двох рядків), а не обрізається трикрапкою.
     // Рядки рахуються один раз — при першому малюванні пункту (buildSettings створює пункти заново).
     const int subW = int(RW * .66f);
@@ -382,12 +411,16 @@ void App::drawSettings(float dt) {
         }
         return it.subWrap;
     };
-    auto rowH = [&](SetItem& it) { return it.sub.empty() ? 62.f : subLines(it).size() > 1 ? 98.f : 78.f; };
+    auto rowH = [&](SetItem& it) { return it.sub.empty() ? 64.f : subLines(it).size() > 1 ? 98.f : 80.f; };
+    // Пункти зібрані в картки: усередині — тонка лінія між рядками, між картками — проміжок
+    constexpr float CARD_GAP = 18;
+    const int nItems = int(sec.items.size());
+    auto lastInCard = [&](int i) { return i == nItems - 1 || sec.items[i].cardEnd; };
     std::vector<float> ys(sec.items.size());
     float acc = 0;
-    for (int i = 0; i < int(sec.items.size()); i++) { ys[i] = acc; acc += rowH(sec.items[i]) + 2; }
-    const float contentH = sec.note.empty() ? std::max(0.f, acc - 2) : acc + 90;
-    const float viewH = 720 - TOP - 80, maxScroll = std::max(0.f, contentH - viewH);
+    for (int i = 0; i < nItems; i++) { ys[i] = acc; acc += rowH(sec.items[i]) + (lastInCard(i) ? CARD_GAP : 1); }
+    const float contentH = sec.note.empty() ? std::max(0.f, acc - CARD_GAP) : acc + 72;
+    const float maxScroll = std::max(0.f, contentH - viewH);
     settingsSwipe.area = { DX, TOP, 1280 - DX - 24, viewH };
     settingsSwipe.limit = maxScroll;
     const bool swiping = drag == DSettings && dragMoved && zone == ZSet;
@@ -404,6 +437,12 @@ void App::drawSettings(float dt) {
     setScroll = std::clamp(approach(setScroll, target, dt, 11), 0.f, maxScroll);
     scissor(RX - 16, TOP - 10, RW + 32, viewH + 20);
     if (setKnob.size() != sec.items.size()) setKnob.assign(sec.items.size(), 0.f);
+    for (int i = 0, first = 0; i < nItems; i++) {             // картки — під рядками
+        if (!lastInCard(i)) continue;
+        const float y0 = TOP - setScroll + slide + ys[first], y1 = TOP - setScroll + slide + ys[i] + rowH(sec.items[i]);
+        if (y1 > TOP - 16 && y0 < TOP + viewH + 16) fillRound(RX, y0, RW, y1 - y0, R_M, ROWC);
+        first = i + 1;
+    }
     float y = TOP - setScroll + slide;
     for (int i = 0; i < int(sec.items.size()); i++) {
         SetItem& it = sec.items[i];
@@ -411,10 +450,13 @@ void App::drawSettings(float dt) {
         const float h = rowH(it);
         if (y + h < TOP - 16 || y > TOP + viewH + 16) continue;          // прокручено за межі — не малюємо
         const bool f = setInItems && i == sj;
+        const bool top = i == 0 || lastInCard(i - 1), bottom = lastInCard(i);
+        const float rr = top || bottom ? R_M : R_S;
+        if (!bottom) fillRect(RX + 22, y + h, RW - 44, 1, BG);           // лінія до наступного рядка картки
         const float ps = f ? pressScale("set" + std::to_string(i)) : 1.f;
         const float dw = RW * (1 - ps) / 2, dh = h * (1 - ps) / 2;
-        if (f) { fillRound(RX + dw, y + dh, RW - 2 * dw, h - 2 * dh, R_S, ROWC); if (zone == ZSet) focusRect(RX + dw, y + dh, RW - 2 * dw, h - 2 * dh, R_S); }
-        const float lx = RX + 18, rx = RX + RW - 18;
+        if (f) { fillRound(RX + dw, y + dh, RW - 2 * dw, h - 2 * dh, rr, rgb(C_ROW_HI)); if (zone == ZSet) focusRect(RX + dw, y + dh, RW - 2 * dw, h - 2 * dh, rr); }
+        const float lx = RX + 22, rx = RX + RW - 22;
         const auto& wrap = subLines(it);
         const int nSub = int(wrap.size());
         const float ly = y + h / 2 - (nSub == 0 ? 0.f : nSub == 1 ? 11.f : 21.f);
@@ -488,7 +530,7 @@ void App::drawSettings(float dt) {
             for (char c : sec.note) { if (c == ' ') flush(); else word += c; }
             flush(); if (!cur.empty()) noteLines.push_back(cur);
         }
-        float ny = TOP - setScroll + slide + acc + 18;
+        float ny = TOP - setScroll + slide + acc - CARD_GAP + 16;
         for (auto& l : noteLines) { text(l, 14, Regular, RX + 18, ny, INK3); ny += 21; }
     }
     resetScissor();

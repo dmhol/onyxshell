@@ -121,8 +121,9 @@ struct SetItem {
     std::function<void()> open;                 // A відкриває власний екран замість списку (вибір фону)
     int glyph = -1;                             // дія: значок праворуч замість стрілки (icons::Id)
     std::vector<std::string> subWrap;           // sub, перенесений по словах (рахується при першому малюванні)
+    bool cardEnd = false;                       // останній пункт своєї картки: далі — нова картка
 };
-struct SetSection { std::string name, note; std::vector<SetItem> items; int icon = -1; };
+struct SetSection { std::string name, note; std::vector<SetItem> items; int icon = -1; bool groupStart = false; };   // groupStart: над розділом — лінія, що відділяє групу
 struct Rect { float x, y, w, h; };
 struct Hit { Rect r; HitKind kind; int idx, sub; };
 
@@ -315,7 +316,7 @@ private:
     bool touching = false; float tx0 = 0, ty0 = 0, tx = 0, ty = 0;
     enum Drag { DNone, DRow, DLib, DLibBar, DSettings, DSettingsList, DSetNav, DBgStrip } drag = DNone;
     int sectionAt(float x, float y) const { for (auto& q : hits) if (q.kind == HSetSec && x >= q.r.x && x < q.r.x + q.r.w && y >= q.r.y && y < q.r.y + q.r.h) return q.idx; return -1; }
-    void openSection(int i) { if (i != si) { si = i; sj = 0; setScroll = 0; buildSettings(); snd::play(snd::Touch); } setInItems = false; }
+    void openSection(int i) { if (i != si) { si = i; sj = 0; setScroll = 0; buildSettings(); snd::play(snd::Touch); } setInItems = false; navFollow = true; }
     struct SwipeList {
         Rect area{};
         float limit = 0, start = 0;
@@ -323,7 +324,7 @@ private:
             return limit > 0 && x >= area.x && x < area.x + area.w && y >= area.y && y < area.y + area.h;
         }
         float offset(float dy) const { return std::clamp(start - dy, 0.f, limit); }
-    } settingsSwipe, choiceSwipe;
+    } settingsSwipe, choiceSwipe, navSwipe;
     float dragOff = 0; bool dragMoved = false;
     bool freeRow = false; float freeTarget = 0;
     int lastScrollTile = -100000;                 // для «клацання» при свайпі: на якій плитці зараз край ряду   // ряд прокручено пальцем незалежно від вибору
@@ -409,6 +410,7 @@ private:
     float frameWindow = 0, bridgeFps = 0;
     int frameCount = 0;
     float setA = 0, setScroll = 0, setRing = 0;
+    float navScroll = -1; bool navFollow = true;         // список розділів: -1 — одразу стати на вибраний; після свайпу за вибором не їде
     std::vector<float> setKnob;
     // сумісність з утилітами на SD
     // Сон: перед ним малювання повністю зупиняється — інакше програма може застрягти на виводі кадру,

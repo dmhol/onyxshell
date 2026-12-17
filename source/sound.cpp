@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "sound.hpp"
 #include "power_fade.hpp"
 #include <switch.h>
@@ -94,6 +95,10 @@ static bool decodeFwav(Archive& a, size_t o, Pcm& pcm) {
         pcm.lr[i * 2]     = ch[0][i];
         pcm.lr[i * 2 + 1] = ch.size() > 1 ? ch[1][i] : ch[0][i];
     }
+    // Нечутний хвіст (тихіше за −54 дБ) — геть: голос звільняється раніше, і меню, що закривається, не чекає тиші (drain)
+    size_t end = pcm.lr.size();
+    while (end >= 2 && std::abs(int(pcm.lr[end - 1])) < 64 && std::abs(int(pcm.lr[end - 2])) < 64) end -= 2;
+    pcm.lr.resize(end);
     return true;
 }
 

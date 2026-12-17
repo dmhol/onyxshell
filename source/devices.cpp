@@ -35,6 +35,7 @@ void App::deviceSettings() {
         sets.push_back(std::move(s));
     };
     section(T("Bluetooth-аудіо"), icons::Bluetooth, &App::audioItems);
+    sets.back().groupStart = true;
     section(T("Пам’ять"), icons::Storage, &App::storageItems);
     section(T("Дата й час"), icons::Clock, &App::clockItems);
     section(T("Телевізор"), icons::Screen, &App::tvItems);

@@ -65,6 +65,10 @@ make && make -C core && make -C loader && make -C overlay && make -C switcher
 
 `tools/home.py install` builds everything and copies it over FTP. [Onyx Bridge](docs/mcp.md) lets a PC take screenshots and send builds to a running console.
 
+[How the system works and why](docs/architecture.md): processes, sleep, lock screen and the decisions behind them.
+
+`python core/sim/run.py` tests the core on a PC, no console needed. It runs the real core code against a model of the system: sleep, HOME, the lock screen and games in random order. It reports black screens, a skipped lock screen and unsafe sleep. Needs Visual Studio Build Tools.
+
 ## License
 
 [GPLv3](LICENSE). Uses [NanoVG](https://github.com/memononen/nanovg), [stb](https://github.com/nothings/stb), the Onest font and [libmpg123](https://www.mpg123.de/). 32-bit homebrew runs through hbl32 from [Kefir Hub](https://github.com/rashevskyv/kefir-hub/tree/fc35891e1ec333c96a36bfc2389314bbd16b9bf1/assets/embed/hbl32) ([license](third_party/hbl32/LICENSE.md)).

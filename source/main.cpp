@@ -16,8 +16,10 @@ int main(int, char**) {
     gfx::shutdown();
     sys::log("exit: services");
     sys::exit();
+    const u64 t = armGetSystemTick();
     snd::drain();                // звук запуску чи повернення в гру: більшість його вже дограла, поки все закривалось
     snd::shutdown();
+    sys::log("exit: sound %d ms", int(armTicksToNs(armGetSystemTick() - t) / 1'000'000ULL));
     romfsExit();
     return rc;
 }

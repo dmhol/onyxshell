@@ -10,6 +10,7 @@
 #include "../../source/lock_card.hpp"
 #include "../../source/lock_bg.hpp"
 #include "../../source/ports.hpp"
+#include "../../source/logfile.hpp"
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -1213,6 +1214,7 @@ Act handleButtons(u64 down) {
 int main(int argc, char** argv) {
     loadLang();
     bootGuard();
+    rotateLog("overlay");
     olog("onyxoverlay start (system overlay)");
     startDog();
     // Діагностика сну з грою: теки config/onyxshell/test/{noinput,noovln,noaudio,nolaunch} вимикають частини оверлея.

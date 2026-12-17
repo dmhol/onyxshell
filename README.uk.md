@@ -65,6 +65,10 @@ make && make -C core && make -C loader && make -C overlay && make -C switcher
 
 `tools/home.py install` збирає все й копіює через FTP. [Onyx Bridge](docs/mcp.md) дає ПК робити знімки екрана й надсилати збірки на консоль.
 
+[Як влаштована система і чому](docs/architecture.uk.md): процеси, сон, екран блокування і рішення за ними.
+
+`python core/sim/run.py` перевіряє ядро на ПК, без консолі. Справжній код ядра працює з моделлю системи: сон, HOME, екран блокування та ігри у випадковому порядку. Показує чорні екрани, обхід блокування й небезпечний сон. Потрібні Visual Studio Build Tools.
+
 ## Ліцензія
 
 [GPLv3](LICENSE). Використовує [NanoVG](https://github.com/memononen/nanovg), [stb](https://github.com/nothings/stb), шрифт Onest і [libmpg123](https://www.mpg123.de/). 32-бітний homebrew працює через hbl32 з [Kefir Hub](https://github.com/rashevskyv/kefir-hub/tree/fc35891e1ec333c96a36bfc2389314bbd16b9bf1/assets/embed/hbl32) ([ліцензія](third_party/hbl32/LICENSE.md)).

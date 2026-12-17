@@ -686,6 +686,7 @@ void App::press(u64 k) {
     if (zone == ZBg) { bgPickerPress(k); return; }
     if (zone == ZSet) {
         const int ns = int(sets.size()), ni = int(sets[si].items.size());
+        navFollow = true;
         auto pickSection = [&](int n) { if (n == si) return; si = n; sj = 0; setScroll = 0; buildSettings(); };
         if (!setInItems) {
             if (k & HidNpadButton_AnyUp) { if (si == 0) snd::play(snd::Limit); pickSection(std::max(0, si - 1)); }
@@ -870,8 +871,8 @@ void App::input(float dt) {
             // ряд ігор і бібліотека тягнуться пальцем (свайп від правого краю ловить сам onyxoverlay)
             drag = DNone;
             if (const int sec = zone == ZSet && !pending ? sectionAt(tx, ty) : -1; sec >= 0) {
-                drag = DSetNav;                               // розділ відкривається від самого дотику, а палець можна вести по списку
-                openSection(sec);
+                drag = DSetNav;                               // торкання відкриває розділ, палець гортає список
+                navSwipe.start = navScroll;
             } else if (bgSwipeStart(ty)) {
                 drag = DBgStrip;
             } else if (zone == ZSet && settingsSwipe.contains(tx, ty)) {
@@ -895,7 +896,7 @@ void App::input(float dt) {
         }
         if (std::fabs(tx - tx0) > 12 || std::fabs(ty - ty0) > 12) dragMoved = true;
         if (drag == DRow && dragMoved) dragOff = tx - tx0;
-        if (drag == DSetNav && zone == ZSet) if (const int sec = sectionAt(tx, ty); sec >= 0 && sec != si) openSection(sec);
+        if (dragMoved && drag == DSetNav && zone == ZSet) navScroll = navSwipe.offset(ty - ty0);
         if (dragMoved && drag == DBgStrip && zone == ZBg) bgSwipeMove(tx - tx0);
         if (dragMoved && drag == DSettings && zone == ZSet) {
             versionTaps = 0;
@@ -932,7 +933,8 @@ void App::input(float dt) {
             syncSelection();
         } else if (drag == DBgStrip && dragMoved) {
             bgSwipeEnd(velX);
-        } else if (drag == DSetNav) {                         // уже відкрито від дотику
+        } else if (drag == DSetNav) {
+            if (const int sec = sectionAt(tx0, ty0); !dragMoved && zone == ZSet && sec >= 0) openSection(sec);
         } else if (!dragMoved) { snd::play(snd::Touch); handleTap(tx, ty); }
         drag = DNone;
     }
