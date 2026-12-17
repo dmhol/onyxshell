@@ -12,22 +12,19 @@ Onyx Shell replaces the Switch HOME menu. It looks calm: true black for OLED scr
 
 *Edited screenshots. The covers, titles and profile icon are made up.*
 
-## What you get
+## What it's like
 
-- **Your games first.** The game you are playing is first in the row, then the ones you played recently. L and R switch between Home, All games, Homebrew and your own collections.
-- **Collections.** In the library, press − to create or edit a collection. Press + on a game or app to add it. Deleting a collection does not delete any games.
-- **Closing games.** Press X on the running game or app.
-- **A control panel over anything.** Hold HOME, press − or swipe in from the right edge. It opens over the menu and over a running game, and the game keeps running. Inside: Wi-Fi, Bluetooth, airplane mode, controllers, volume, brightness and auto-brightness, temperature and free space.
-- **Power menu.** Hold the power button for sleep, restart and power off.
-- **Music while you play.** Put MP3 files in `sd:/music` (or one folder deeper). Hold HOME and press R. The player has its own volume, shuffle and repeat. A wave runs along the timeline while the track plays. Press B to close the panel, and the music keeps going.
-- **Save backups.** Close the game, press + on it in the library and choose Actions → Save data. Backups go to `sd:/dumps` in the same ZIP format DBI and Kefir Hub use. Before a restore, the current save is backed up first.
-- **Game storage.** Move games between console memory and microSD, manage updates and DLC, and pick a language per game.
-- **Backgrounds.** Settings → Shell → Background opens a full-screen preview. Pick one of the animated backgrounds, one of your own pictures, or any screenshot from the Album. Your own files go in `sd:/config/onyxshell/backgrounds`: PNG, JPG or WebP. Animated WebP works too.
-- **New look for system pop-ups.** The volume and brightness bars, short notifications (screenshot saved, charging, low battery) and the game launch screen use the same style.
-- **TV mode.** The menu draws at 1280×720 in handheld mode and 1920×1080 on a TV. Games keep their own resolution.
-- **Touch or buttons.** Everything works both ways, including the button hints at the bottom.
-- **English and Ukrainian.**
-- **No copyrighted sounds.** The menu sounds are read from your own console's firmware.
+You turn on the console and the game you played yesterday is first in line, with a few recent ones next to it. Not a grid of everything you ever installed. The rest of your library is one press of R away: all games, homebrew from the SD card, and collections you make yourself, like "Co-op with a friend" or "Finish by summer".
+
+In the middle of a game you often just want to fix one thing: turn the sound down, the screen up, connect headphones or a second Joy-Con. Hold HOME and a panel slides in from the side. The game doesn't pause and doesn't get pushed to the background.
+
+The same panel has a music player. Drop MP3s into `sd:/music` and grind to your own playlist. The game keeps its sound, and the music has its own volume.
+
+A few things used to need separate apps. Now they sit in the library behind the + button. Before a hard boss you can close the game, back up the save and roll back if it goes wrong. Backups go to `sd:/dumps` in the same format DBI and Kefir Hub use. The same place moves a game between console memory and the SD card, and sets a language for each game.
+
+Any screenshot from the Album can become your background (Settings → Shell → Background). Take a nice shot in a game, and a minute later it's on your home screen. Your own pictures and animated WebP work too.
+
+The menu looks the same in handheld mode and on a TV, where it runs at 1080p. The volume bar, notifications and game launch screen are redrawn in the same style. Menu sounds are read from your own console's firmware, so the download contains nothing copyrighted.
 
 ## Installation
 
