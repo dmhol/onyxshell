@@ -1254,13 +1254,13 @@ int App::run() {
         sys::vibrateUpdate();
         if (nowSec() >= updateCheckAt && zone != ZLock) {      // нова версія на GitHub — одне сповіщення на версію
             updateCheckAt = nowSec() + 5;
-            const std::string v = update::available();
+            const std::string v = update::readyVersion();      // сповіщаємо, коли вже завантажено: лишається натиснути «Встановити»
             if (!v.empty() && v != cfg.updateShown) {
                 cfg.updateShown = v; markDirty();
-                notify(i18n::fmt("Доступне оновлення Onyx Shell %s", v.c_str()));
+                notify(i18n::fmt("Onyx Shell %s завантажено: Налаштування → Оболонка", v.c_str()));
             }
         }
-        if (int us = update::status(); us != updateState) { updateState = us; if (zone == ZSet) buildSettings(); }
+        if (int us = update::status() * 1000 + update::progress(); us != updateState) { updateState = us; if (zone == ZSet) buildSettings(); }
 
         if (!running || sys::quitRequested()) continue;       // закриваємось (гра, Альбом, вимкнення) — без зайвого кадру
         sys::stage("prepare");

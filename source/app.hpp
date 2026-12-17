@@ -568,6 +568,7 @@ private:
     void freeBgThumbs();
     void reloadUsers();
     void confirmHomeSwitch(bool toOriginal);
+    void installUpdate();
     void drawSettings(float dt);
 
     // --- ввід ---

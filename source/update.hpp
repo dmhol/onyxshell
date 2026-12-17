@@ -2,10 +2,13 @@
 #include <string>
 
 namespace update {
-enum State { Idle, Checking, Latest, Available, Failed };
-void start();                // раз на добу перевірити останній реліз на GitHub (у фоні)
+enum State { Idle, Checking, Latest, Available, Failed, Downloading, Ready, DownloadFailed, Installed };
+void start();                // раз на добу перевірити останній реліз на GitHub; новіша версія завантажується у фоні
 void checkNow();             // перевірити зараз (пункт у налаштуваннях)
 State status();              // стан останньої перевірки за цей запуск
-void stop();                 // перед виходом інтерфейсу: дочекатися фонової перевірки
+int progress();              // завантаження, відсотки
+void stop();                 // перед виходом інтерфейсу: дочекатися фонової роботи (завантаження обривається)
 std::string available();     // версія новіша за поточну або порожньо
+std::string readyVersion();  // завантажена й звірена версія, що чекає на встановлення, або порожньо
+bool install();              // поставити завантажені файли на місця; далі — перезавантаження
 }

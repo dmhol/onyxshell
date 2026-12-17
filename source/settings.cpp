@@ -40,6 +40,19 @@ void App::confirmHomeSwitch(bool toOriginal) {
     openModal(std::move(m));
 }
 
+// Встановити завантажене оновлення й перезавантажитись. Гру, якщо запущена, система закриє — спершу питаємо.
+void App::installUpdate() {
+    auto go = [this] {
+        if (!update::install()) { if (zone == ZModal) closeModal(); snd::play(snd::Error); notify(T("Не вдалося встановити оновлення")); buildSettings(); return; }
+        powerDown(false);
+    };
+    if (!sys::game::active()) { go(); return; }
+    Modal m{ T("Встановити оновлення?"), T("Консоль перезавантажиться. Запущену гру буде закрито."), {} };
+    m.badge = MIRestart; m.pair = true;
+    m.opts = { { T("Ні"), "", false, [this] { closeModal(); } }, { T("Перезавантажити"), "", false, go } };
+    openModal(std::move(m));
+}
+
 void App::buildSettings() {
     sets.clear();
     auto toggle = [](std::string label, bool on, std::function<void(int)> fn) { SetItem it{ SToggle, std::move(label), "" }; it.on = on; it.change = std::move(fn); return it; };
@@ -77,6 +90,24 @@ void App::buildSettings() {
         s.items.push_back(toggle(T("Екран блокування"), cfg.lockScreen, [this](int) { cfg.lockScreen = !cfg.lockScreen; sys::syncLockScreen(cfg.lockScreen); markDirty(); }));
         s.items.back().sub = T("Після ввімкнення і сну");
         if (soundsOk) s.items.push_back(toggle(T("Звуки інтерфейсу"), cfg.sounds, [this](int) { cfg.sounds = !cfg.sounds; snd::setEnabled(cfg.sounds); markDirty(); }));
+        endCard(s);
+        {   // оновлення: сама перевіряє раз на добу й завантажує у фоні; тут — перевірити зараз або встановити завантажене
+            const auto st = update::status();
+            const std::string ready = update::readyVersion(), v = update::available();
+            if (!ready.empty()) {
+                s.items.push_back(action(T("Встановити оновлення"), "Onyx Shell " + ready, [this](int) { installUpdate(); }));
+                s.items.back().sub = T("Консоль перезавантажиться");
+            } else if (st == update::Downloading) {
+                s.items.push_back(info(i18n::fmt("Завантаження %s", v.c_str()), std::to_string(update::progress()) + "%"));
+            } else {
+                const std::string val = st == update::Checking ? std::string(T("Перевірка…"))
+                    : st == update::Installed ? std::string(T("Перезавантаження…"))
+                    : st == update::DownloadFailed ? std::string(T("Не вдалося завантажити"))
+                    : st == update::Latest ? std::string(T("Найновіша версія")) : st == update::Failed ? std::string(T("Не вдалося перевірити")) : std::string();
+                s.items.push_back(action(T("Перевірити оновлення"), val, [this](int) { update::checkNow(); buildSettings(); }));
+                s.items.back().sub = T("Сама — раз на добу, коли є інтернет");
+            }
+        }
         sets.push_back(std::move(s));
     }
     // Інтернет
@@ -200,14 +231,6 @@ void App::buildSettings() {
         s.items.push_back(info(T("Регіон"), sys::region()));
         s.items.push_back(info(T("Серійний номер"), sys::serial()));
         s.items.push_back({ SVersion, T("Оболонка"), "Onyx Shell " NXS_VERSION });
-        {   // ручна перевірка оновлень (сама — раз на добу)
-            const auto st = update::status();
-            const std::string v = update::available();
-            const std::string val = st == update::Checking ? std::string(T("Перевірка…")) : !v.empty() ? i18n::fmt("Доступна %s", v.c_str())
-                : st == update::Latest ? std::string(T("Найновіша версія")) : st == update::Failed ? std::string(T("Не вдалося перевірити")) : std::string();
-            s.items.push_back(action(T("Перевірити оновлення"), val, [this](int) { update::checkNow(); buildSettings(); }));
-            s.items.back().sub = !v.empty() ? T("github.com/dmhol/onyxshell, розділ Releases") : T("Сама — раз на добу, коли є інтернет");
-        }
         sets.push_back(std::move(s));
     }
     deviceSettings();

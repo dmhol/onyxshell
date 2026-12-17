@@ -3,7 +3,7 @@
 Usage: python tools/release.py [--dry-run]
 
 Builds every part, then creates the release v<version> on dmhol/onyxshell with the
-binaries attached. The tag must not exist yet. Needs the GitHub CLI (gh), signed in.
+ZIP for people and the separate files that consoles download to update themselves. The tag must not exist yet. Needs the GitHub CLI (gh), signed in.
 """
 import os
 import re
@@ -53,9 +53,15 @@ def main():
         if z.testzip():
             sys.exit("Archive verification failed")
     notes = Path(ROOT, "docs", f"{tag}.md")
+    # Окремі файли — для оновлення з самої консолі (source/update.cpp): воно завантажує їх і звіряє з SHA-256 від GitHub
+    raw = []
+    for src, name, _ in ASSETS:
+        dst = Path(stage, name)
+        dst.write_bytes(Path(ROOT, src).read_bytes())
+        raw.append(str(dst))
     cmd = ["gh", "release", "create", tag, "--repo", REPO, "--title", f"Onyx Shell {v}",
            "--target", subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
-           str(archive)]
+           str(archive), *raw]
     cmd += ["--notes-file", str(notes)] if notes.exists() else ["--generate-notes"]
     if dry:
         print(archive)

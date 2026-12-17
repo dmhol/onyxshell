@@ -111,6 +111,14 @@ The overlay draws the lock screen, not the menu. The menu takes over a second to
 
 Without our overlay (with the stock one installed), the menu shows the lock screen.
 
+## Updates
+
+The menu checks the latest GitHub release once a day (`source/update.cpp`) over HTTPS through the system `ssl` service, with the console's own certificates. A newer version is downloaded in the background into `config/onyxshell/update/`, and every file is checked against the SHA-256 digest from the GitHub API. Nothing changes until **Install update**: then the files move into place and the console restarts.
+
+- The menu file is open while the menu runs, so it goes in as `onyxshell.nro.new`, and the core swaps it in on the next start, as for an FTP install.
+- The overlay, the loader in the Mii editor slot and the switcher are replaced only where they already exist: a console that kept the stock overlay keeps it.
+- All parts come from one release and are installed together, then the console restarts. The core and the menu always run from the same version: they share the message format.
+
 ## Diagnostics
 
 - **Logs.** `shell.log` (core and menu), `overlay.log`, `loader.log` in `sd:/config/onyxshell/`. At console start a log over 512 KB becomes `*.old.log` and the older one is deleted.
