@@ -3,7 +3,6 @@
 /romfs/onyxforward.bin
 /romfs/onyx32.bin
 /romfs/hbl32-license.txt
-!/third_party/hbl32/main.npdm
 /core/build/
 /loader/build/
 /overlay/build/
@@ -14,6 +13,7 @@
 *.nacp
 *.nso
 *.npdm
+!/third_party/hbl32/main.npdm
 *.nsp
 *.ovl
 
