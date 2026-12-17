@@ -569,10 +569,13 @@ struct Player {
 
 // Розкладка плеєра: одна картка (назва, хвиля-перемотка, кнопки), під нею гучність і список
 namespace pl {
-constexpr float CARD_Y=72, TITLE_Y=100, ARTIST_Y=124, SEEK_Y=166, TIME_Y=192, CTRL_Y=236, CARD_H=207;
+constexpr float CARD_Y=72, TITLE_Y=100, ARTIST_Y=124, SEEK_Y=166, TIME_Y=192, CTRL_Y=240, CARD_H=211;
 constexpr float VOL_Y=CARD_Y+CARD_H+10, VOL_H=52, LIST_Y=VOL_Y+VOL_H+16, ROW_H=44, ROW_STEP=46;
 constexpr int ROWS=7;
-constexpr float WAVE_TOP=SEEK_Y-26, WAVE_BOT=TIME_Y+14;          // смуга, що перемальовується під час відтворення
+// Смуга, що перемальовується під час відтворення: хвиля з кільцем фокуса і час під нею. Нижче не заходить —
+// інакше заливка зрізає верх кільця фокуса навколо кнопок (CTRL_Y - 27 - 5 = 208).
+constexpr float WAVE_TOP=SEEK_Y-26, WAVE_BOT=TIME_Y+9;
+static_assert(WAVE_BOT + 4 <= CTRL_Y - 27 - 5, "смуга хвилі заходить на кільце фокуса кнопок");
 constexpr float SEEK_X0=22, SEEK_PAD=44;                          // доріжка перемотки: від x+22 до x+MW-22
 constexpr float VOL_X0=56, VOL_PAD=116;                           // доріжка гучності: від x+56 завширшки MW-116
 }

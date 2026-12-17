@@ -118,6 +118,9 @@ int main(int argc, char** argv) {
     gfx::setLayerX(LX);                                                      // плеєр: фокус на кнопці відтворення, потім на гучності
     host::pct = 64; host::charger = false; open(); musicTab(true); player.row = 1; player.col = 1;
     settle([](float dt) { drawMusic(dt, music::view(), false); }); dump("15_music");
+    // відтворення: після повного кадру — кілька часткових (лише смуга хвилі), як в оверлеї на консолі
+    for (int i = 0; i < 4; i++) { host::extraNs += 50'000'000ULL; drawMusic(.05f, music::view(), true); }
+    dump("15b_music_partial");
     player.row = 2; settle([](float dt) { drawMusic(dt, music::view(), false); }); dump("16_music_volume");
     player.row = 0; settle([](float dt) { drawMusic(dt, music::view(), false); }); dump("17_music_seek");
     music::fake.playing = false; player.row = 4; player.amp = 0;
