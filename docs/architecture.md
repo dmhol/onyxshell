@@ -120,6 +120,5 @@ Without our overlay (with the stock one installed), the menu shows the lock scre
 ## Known limits
 
 - **Kefir.** The Kefir updater deletes `contents/0100000000001000` and `contents/010000000000100C`. Reinstall Onyx Shell after a Kefir update.
-- **Pause before sleep (1.0.263).** Tested on the model, not yet on the console. Testing will show whether the Silksong hang is gone.
 - **onyxforward.** Every start logs `onyxforward title conflict or different version`: the installed Onyx Box program has a conflicting title ID.
 - **Menu exit time.** About 350 ms after the menu's last log line go to ending the process (onyxloader unmaps the code, the system destroys the process). This is added to every game launch.
