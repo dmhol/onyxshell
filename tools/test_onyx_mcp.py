@@ -20,6 +20,50 @@ import onyx_mcp as m
 
 
 class Tests(unittest.TestCase):
+    def test_installer(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(m,"TRANSFER",Path(d)), \
+                patch.object(m,"credentials",return_value=("192.168.4.2",b"unused")), \
+                patch.object(m.ftplib,"FTP") as client:
+            ftp=client.return_value.__enter__.return_value
+            call=lambda **kw: m.invoke("onyx_install",kw)["text"]
+            for name in ("../bad.nsp","test.nro","bad.nsp"):
+                (Path(d)/"bad.nsp").write_bytes(b"invalid")
+                with self.assertRaises(ValueError):
+                    call(action="install",filename=name)
+            client.assert_not_called()
+            self.assertIn("available",call(action="check"))
+            ftp.storbinary.assert_not_called()
+            name="Sample homebrew.nsp"
+            package=b"PFS0"+bytes(500000)
+            (Path(d)/name).write_bytes(package)
+            ftp.cwd.side_effect=m.ftplib.error_perm("550 Not available")
+            with self.assertRaises(ValueError):
+                call(action="install",filename=name)
+            ftp.storbinary.assert_not_called()
+            ftp.cwd.side_effect=None
+            def store(cmd,source,blocksize,callback):
+                self.assertEqual(cmd,"STOR "+name)
+                while block:=source.read(blocksize):
+                    callback(block)
+                return "226 OK"
+            ftp.storbinary.side_effect=store
+            self.assertIn(str(len(package)),call(action="install",filename=name))
+            ftp.cwd.assert_called_with("/install")
+            ftp.mkd.assert_not_called()
+            ftp.storbinary.side_effect=None
+            ftp.storbinary.return_value="226 OK"
+            with self.assertRaises(ValueError):
+                call(action="install",filename=name)
+
+    def test_game_session(self):
+        with patch.object(m,"request",return_value=b"not_attached") as req:
+            for op in ("game_attach","game_detach"):
+                self.assertFalse(m.TOOLS["onyx_"+op]["annotations"]["readOnlyHint"])
+                m.invoke("onyx_"+op,{})
+                req.assert_called_with(op)
+                with self.assertRaises(ValueError):
+                    m.invoke("onyx_"+op,{"pid":1})
+
     def test_game_watch(self):
         args={"region":"main","offset":"0x1a","format":"f32"}
         with patch.object(m,"request",return_value=b"3FC00000") as req:
@@ -55,16 +99,24 @@ class Tests(unittest.TestCase):
                     m.invoke("onyx_transfer",args|{"filename":bad})
             sd.assert_not_called()
             meta=f"file {m.BLOCK+2} 123".encode()
-            sd.side_effect=[meta,b"z"*m.BLOCK,b"xy",meta]
+            sd.side_effect=[meta,b"z"*m.BLOCK,b"xy",meta,b"OK"]
             m.invoke("onyx_transfer",args)
+            sd.assert_called_with("pulled","/file",str(m.BLOCK+2))
             self.assertEqual((Path(d)/"test.bin").read_bytes(),b"z"*m.BLOCK+b"xy")
             sd.side_effect=[b"Ready",str(m.BLOCK).encode(),b"Saved"]
             m.invoke("onyx_transfer",args|{"action":"push"})
             sd.assert_called_with("chunk","/file",str(m.BLOCK),b"xy")
-            sd.side_effect=[meta,b"short"]
+            sd.side_effect=[meta,b"short",b"OK"]
             with self.assertRaises(ValueError):
                 m.invoke("onyx_transfer",args|{"filename":"broken.bin"})
             self.assertFalse((Path(d)/"broken.bin").exists())
+            sd.assert_called_with("pull_error","/file",str(m.BLOCK+2))
+            sd.side_effect=[b"file 0 123",b"",b"file 0 123",b"OK"]
+            m.invoke("onyx_transfer",args|{"filename":"empty.bin"})
+            sd.assert_called_with("pulled","/file","0")
+            sd.side_effect=[b"file 1 123",ValueError("Invalid file operation"),b"x",b"file 1 123"]
+            m.invoke("onyx_transfer",args|{"filename":"legacy.bin"})
+            self.assertEqual((Path(d)/"legacy.bin").read_bytes(),b"x")
 
     def test_pair_pin(self):
         import re

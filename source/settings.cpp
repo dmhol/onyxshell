@@ -34,9 +34,7 @@ void App::confirmHomeSwitch(bool toOriginal) {
         { T("Перезавантажити"), "", false, [this, toOriginal] {
             bool ok = toOriginal ? sys::useOriginalHome() : sys::useShellHome();
             if (!ok) { closeModal(); snd::play(snd::Error); notify(T("Не вдалося змінити HOME-меню: файл на SD-карті недоступний")); return; }
-            cfg.save();
-            powerScreen(false);
-            sys::reboot();
+            powerDown(false);
         } } };
     openModal(std::move(m));
 }

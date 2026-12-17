@@ -3,6 +3,7 @@ import argparse
 import base64
 import ctypes
 import getpass
+import ftplib
 import hashlib
 import hmac
 import ipaddress
@@ -117,7 +118,7 @@ def request(command, pair=None):
     host, secret = pair or credentials()
     data = command.encode("ascii") if isinstance(command, str) else command
     with socket.create_connection((host, PORT), timeout=4) as sock:
-        sock.settimeout(70 if data.startswith((b"\0", b"\1", b"watch ")) else 12)
+        sock.settimeout(70 if data.startswith((b"\0", b"\1", b"watch ", b"game_attach", b"game_detach")) else 12)
         return exchange(sock, secret, data)
 
 
@@ -181,8 +182,8 @@ tool("profile", "Request profile management. User confirms on Switch. Delete req
 tool("save", "Request a verified SD backup or layout-compatible restore of one account save. Requires local approval. Check onyx_status.",
      {"action": enum("backup", "restore"), "index": integer(0, 7),
       "title_id": {"type": "string", "pattern": "^[0-9a-fA-F]{16}$"}}, read=False, destructive=True)
-tool("system", "Request a local confirmation for HOME component switching and reboot or NFC/USB 3 settings.",
-     {"action": enum("stock", "onyx", "nfc_on", "nfc_off", "usb3_on", "usb3_off")}, read=False, destructive=True)
+tool("system", "Request a local confirmation for HOME component switching, a plain reboot, or NFC/USB 3 settings.",
+     {"action": enum("stock", "onyx", "reboot", "nfc_on", "nfc_off", "usb3_on", "usb3_off")}, read=False, destructive=True)
 tool("restart", "Request a UI restart, confirmed on Switch. Requires no active game.", read=False)
 tool("deploy", "Send only the local project UI NRO for verification and local approval. Requires explicit user authorization.",
      read=False, destructive=True)
@@ -190,7 +191,9 @@ tool("deploy", "Send only the local project UI NRO for verification and local ap
 
 tool("ram", "Read live shell heap, icon cache and physical memory pool usage.")
 tool("clear_cache", "Evict shell game and NRO textures. Visible icons reload on demand.", read=False)
-tool("game_info", "Inspect the current application memory pool, title, build and watch availability.")
+tool("game_info", "Inspect title, build, memory pool and Atmosphere session status. Does not attach.")
+tool("game_attach", "Request attachment to the current game. Requires local approval. Atmosphere may load enabled cheats.", read=False)
+tool("game_detach", "Request detachment of a Bridge-opened game session. Requires local approval.", read=False)
 tool("watch", "Read one numeric value at a known game offset. Requires confirmation on Switch.",
      {"region": enum("main", "heap"), "offset": {"type":"string", "pattern":r"(?:0x)?[0-9a-fA-F]{1,16}"},
       "format": enum("u8","u16","u32","u64","i8","i16","i32","i64","f32","f64")})
@@ -211,6 +214,10 @@ tool("file", "Create a directory, move/rename or delete one file or empty folder
      {"path":SD_PATH,"action":enum("mkdir","move","delete"),"destination":SD_PATH},("destination",),False,True)
 tool("transfer", "Transfer one file between SD and ~/.onyxshell/transfer on Windows. Supply a plain PC filename.",
      {"path":SD_PATH,"filename":{"type":"string"},"action":enum("pull","push","replace")},read=False,destructive=True)
+
+
+tool("install", "Check Sphaira FTP /install or send a user-authorized local package from the transfer folder. Verify install mode on Switch first.",
+     {"action":enum("check","install"),"filename":{"type":"string"}},("filename",),False,True)
 
 
 def sd(op, path, arg="", data=b""):
@@ -238,6 +245,62 @@ def upload(path, stream, size, replace):
     return reply.decode()
 
 
+def transfer_file(name):
+    if (not name or name[-1] in ". " or re.search(r'[\\/:*?"<>|\x00-\x1f]',name)
+            or re.fullmatch(r"(?i)(con|nul|aux|prn|com[1-9]|lpt[1-9])",name.split(".")[0].strip())):
+        raise ValueError("Use one ordinary filename")
+    TRANSFER.mkdir(parents=True,exist_ok=True)
+    target = TRANSFER/name
+    if target.is_symlink() or target.resolve().parent!=TRANSFER.resolve():
+        raise ValueError("Invalid transfer location")
+    return target
+
+
+def install_package(args):
+    """Use the paired IP, without sending any Bridge credentials over FTP."""
+    probe=args["action"]=="check"
+    if probe == ("filename" in args):
+        raise ValueError("Specify a filename only for install")
+    if not probe:
+        local=transfer_file(args["filename"])
+        suffix=local.suffix.lower()
+        if suffix not in (".nsp",".nsz",".xci",".xcz"):
+            raise ValueError("Expected NSP, NSZ, XCI or XCZ")
+        with local.open("rb") as source:
+            header=source.read(512)
+        if suffix in (".nsp",".nsz"):
+            if len(header)<16 or header[:4]!=b"PFS0":
+                raise ValueError("Missing package header")
+        elif header[256:260]!=b"HEAD":
+            raise ValueError("Missing cartridge image header")
+    host,_=credentials()
+    port=int(os.environ.get("SWITCH_FTP_PORT","5000"))
+    if not 1<=port<=65535:
+        raise ValueError("Invalid FTP port")
+    try:
+        with ftplib.FTP(timeout=90) as ftp:
+            ftp.connect(host,port,timeout=6)
+            ftp.sock.settimeout(90)
+            ftp.timeout=90
+            ftp.login()
+            # Never create this directory or fall back to the SD root.
+            ftp.cwd("/install")
+            if probe:
+                return "FTP /install is available. Verify Sphaira install mode on Switch."
+            sent=0
+            def progress(block):
+                nonlocal sent
+                sent+=len(block)
+            with local.open("rb") as source:
+                size=os.fstat(source.fileno()).st_size
+                reply=ftp.storbinary("STOR "+local.name,source,blocksize=256*1024,callback=progress)
+            if not reply.startswith("2") or sent!=size:
+                raise ValueError("Incomplete package transfer. Check the installer before retrying.")
+            return f"FTP accepted {sent} bytes. Verify installation on Switch before removing the source."
+    except ftplib.all_errors as exc:
+        raise ValueError(f"FTP installer unavailable or interrupted. Check Sphaira FTP /install and the paired IP. {exc}") from exc
+
+
 def file_tool(op, args):
     path = args["path"]
     offset = args.get("offset",0)
@@ -261,14 +324,7 @@ def file_tool(op, args):
         if (action=="move") != ("destination" in args):
             raise ValueError("Only move needs destination")
         return sd(action,path,args.get("destination","")).decode()
-    name = args["filename"]
-    if (not name or name[-1] in ". " or re.search(r'[\\/:*?"<>|\x00-\x1f]',name)
-            or re.fullmatch(r"(?i)(con|nul|aux|prn|com[1-9]|lpt[1-9])",name.split(".")[0].strip())):
-        raise ValueError("Use one ordinary filename")
-    TRANSFER.mkdir(parents=True,exist_ok=True)
-    target = TRANSFER/name
-    if target.is_symlink() or target.resolve().parent!=TRANSFER.resolve():
-        raise ValueError("Invalid transfer location")
+    target = transfer_file(args["filename"])
     if action!="pull":
         with target.open("rb") as stream:
             return upload(path,stream,os.fstat(stream.fileno()).st_size,action=="replace")
@@ -277,11 +333,27 @@ def file_tool(op, args):
     if kind!="file":
         raise ValueError("Expected a file")
     size = int(size)
+    # Older shells support ordinary reads without the transfer indicator.
+    report = True
+    def finish_pull(ok):
+        if report:
+            try:
+                sd("pulled" if ok else "pull_error",path,str(size))
+            except (OSError,ValueError,InvalidToken):
+                pass  # The progress acknowledgement cannot invalidate a verified file.
+
     with target.open("xb") as out:
         try:
-            for pos in range(0,size,BLOCK):
+            for pos in range(0,max(1,size),BLOCK):
                 length = min(size-pos,BLOCK)
-                part = sd("read",path,f"{pos},{length}")
+                span = f"{pos},{length}"
+                try:
+                    part = sd("pull" if report else "read",path,span)
+                except ValueError as exc:
+                    if pos or str(exc)!="Invalid file operation":
+                        raise
+                    report = False
+                    part = sd("read",path,span)
                 if len(part)!=length:
                     raise ValueError("Incomplete file")
                 out.write(part)
@@ -291,7 +363,9 @@ def file_tool(op, args):
         except BaseException:
             out.close()
             target.unlink(missing_ok=True)
+            finish_pull(False)
             raise
+    finish_pull(True)
     return f"Received {size} bytes"
 
 
@@ -328,6 +402,8 @@ def invoke(name, args):
         if frame[:2] != b"\xff\xd8" or frame[-2:] != b"\xff\xd9":
             raise ValueError("Invalid JPEG")
         return {"type": "image", "mimeType": "image/jpeg", "data": base64.b64encode(frame).decode("ascii")}
+    if op=="install":
+        return {"type":"text","text":install_package(args)}
     if op in ("ls","read","stat","file","write","transfer"):
         return {"type":"text","text":file_tool(op,args)}
     if op=="watch":

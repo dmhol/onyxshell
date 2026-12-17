@@ -396,6 +396,24 @@ void App::powerScreen(bool off) {
     }
 }
 
+// Система сама закриває програми, звук і живлення (як у стандартного меню). Поки вона це робить, тримаємо чорний кадр
+// і відповідаємо на прохання закритися; якщо послідовність застрягла — пряме bpc.
+void App::powerDown(bool off) {
+    cfg.save();
+    powerScreen(off);
+    if (!sys::powerSequence(off)) return;
+    const u64 t0 = armGetSystemTick();
+    while (armTicksToNs(armGetSystemTick() - t0) < 15'000'000'000ULL) {
+        u32 own;
+        while (R_SUCCEEDED(appletGetMessage(&own)))
+            if (own == AppletMessage_ExitRequest) { sys::log("power: exit request"); running = false; return; }
+        if (gfx::ready()) { beginFrame(); fillRect(0, 0, 1280, 720, rgb(0x000000)); endFrame(); }
+        svcSleepThread(50'000'000);
+    }
+    sys::log("power: sequence stalled, bpc");
+    if (off) sys::shutdown(); else sys::reboot();
+}
+
 // Onyx Box запускає .nro як застосунок. Режим аплета працює окремо.
 void App::openNro(const std::string& path, bool applet) {
     if (!applet) {
@@ -1059,8 +1077,8 @@ int App::run() {
     for (;;) {
         for (u32 ev; sys::popEvent(ev);) {
             sys::log("event %u", ev);
-            if (ev == 1005) { cfg.save(); powerScreen(true); sys::shutdown(); }
-            else if (ev == 1006) { cfg.save(); powerScreen(false); sys::reboot(); }
+            if (ev == 1005) powerDown(true);
+            else if (ev == 1006) powerDown(false);
             else if (ev == 1010) { inFront = true; if (zone == ZModal) closeModal(); openSettings(); }   // з панелі керування
             else if (ev == 1012) { inFront = true; sys::showControllers(); }
             else onMessage(ev);
@@ -1146,6 +1164,7 @@ int App::run() {
         if (bridge::active() && running && !asleep && onScreen() && zone != ZLock) bridgeInput(dt);
         sys::vibrateUpdate();
 
+        if (!running) break;                                  // система закриває інтерфейс (вимкнення) — без зайвого кадру
         beginFrame();
         draw(dt);
         endFrame(captureFrame);

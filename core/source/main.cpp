@@ -484,7 +484,12 @@ static void ovPoll() {
             // якщо інтерфейс завис і за 2,5 с не вимкнув сам — ядро гарантовано виконає дію напряму через bpc.
             g_powerOff = (i == OvOff);
             if (g_uiReady) { appletRequestToGetForeground(); sendEvent(g_powerOff ? 1005 : 1006); g_powerDeadline = nowSec() + 2.5; }
-            else if (R_SUCCEEDED(bpcInitialize())) { if (g_powerOff) bpcShutdownSystem(); else bpcRebootSystem(); }
+            else {                                               // інтерфейсу немає — системна послідовність, запасне — bpc
+                Result rc = g_powerOff ? appletStartShutdownSequence() : appletStartRebootSequence();
+                log("%s sequence (no ui): 0x%X", g_powerOff ? "shutdown" : "reboot", rc);
+                if (R_SUCCEEDED(rc)) g_powerDeadline = nowSec() + 10;
+                else if (R_SUCCEEDED(bpcInitialize())) { if (g_powerOff) bpcShutdownSystem(); else bpcRebootSystem(); }
+            }
             break;
         case OvSettings: case OvPads:
             if (!g_uiReady) break;                               // інтерфейс зараз закритий (Альбом, hbmenu)
@@ -534,6 +539,16 @@ static void handleCommand(const Msg& m) {
         log("ui requests system applet %u", unsigned(g_windowId));
         break;
     case Leaving: g_uiReady = false; log("ui leaving (homebrew next)"); break;
+    case Power: {
+        // Як стандартне меню: система сама закриває програми й служби (і звук), а тоді вимикає живлення.
+        // Пряме bpc — лише запасний шлях: різке скидання клацає динаміком.
+        g_powerOff = m.a != 0;
+        Result rc = g_powerOff ? appletStartShutdownSequence() : appletStartRebootSequence();
+        log("%s sequence: 0x%X", g_powerOff ? "shutdown" : "reboot", rc);
+        if (R_SUCCEEDED(rc)) { g_powerDeadline = nowSec() + 10; reply(1); }
+        else { g_powerDeadline = -1; reply(0); }
+        break;
+    }
     default: log("unknown command %u", m.kind); break;
     }
 }

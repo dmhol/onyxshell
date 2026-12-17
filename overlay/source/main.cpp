@@ -152,6 +152,8 @@ const char* T(const char* uk) {
     { "Режим сну", "Sleep mode" }, { "Заряджено", "Charged" }, { "Заряджається", "Charging" }, { "Низький заряд", "Battery low" },
     { "Знімок збережено", "Screenshot saved" }, { "Знімок не вдався", "Screenshot failed" }, { "Відео збережено", "Video saved" }, { "Відео не вдалося", "Video failed" },
     { "Температура", "Temperature" },
+    { "Передача на Switch", "Sending to Switch" }, { "Передача на ПК", "Sending to PC" }, { "Оновлення оболонки", "Shell update" },
+    { "Готово", "Done" }, { "Помилка", "Failed" }, { " МБ", " MB" },
     };
     if (g_lang != 1) return uk;
     for (auto& e : EN) if (!strcmp(e[0], uk)) return e[1];
@@ -328,6 +330,7 @@ struct Ui {
     Spring slide, ring[5];
     Spring press[16];                                             // «підстрибування» при натисканні: 0–5 рядки, 6–7 налаштування / живлення, 9–11 пункти живлення
     bool power = false; int prow = 0;
+    bool copy = false;                                            // вікно передачі файлів (Onyx Bridge)
     bool ringInit = false;
     std::vector<Hit> hits;
     int dragRow = -1;
@@ -335,11 +338,49 @@ struct Ui {
 float pressK(int k) { return 1.f + ui.press[k].x * .03f; }      // масштаб кнопки, що «підстрибує»
 void pressFx(int k) { ui.press[k].v = -2.5f; }
 
+// ---------- передача файлів через Onyx Bridge ----------
+// onyxshell пише стан у transfer.txt і на початку передачі підключається до «onyx:cp». Тоді оверлей читає файл
+// чотири рази на секунду, поки передача не скінчиться. Поруч із налаштуваннями — кругла кнопка з кільцем прогресу.
+struct CopyUi {
+    u32 seq = 0; char kind = 'U'; int state = -1;                 // -1 — передач ще не було; 0 іде, 1 готово, 2 помилка
+    u64 done = 0, total = 0; std::string name;
+    u64 changedAt = 0, endedAt = 0, polledAt = 0;
+    bool polling = false, button = false, autoOpened = false, dismissed = false, seen = false;   // seen — помилку вже показали у вікні
+    float shown = 0;                                              // кільце прогресу, плавно
+} cp;
+float copyFrac() { return cp.state == 1 ? 1.f : cp.total ? float(double(cp.done) / double(cp.total)) : 0.f; }
+int sysBtn(int col) { return cp.button ? col : col + 1; }         // кнопки внизу: 0 передача, 1 налаштування, 2 живлення
+
+bool readCopy(u64 now) {                                          // true — стан змінився
+    FILE* f = fopen("sdmc:/config/onyxshell/transfer.txt", "r");
+    if (!f) return false;
+    unsigned seq = 0; char k[4] = {}; int st = 0; unsigned long long d = 0, t = 0; char name[256] = {};
+    const bool ok = fscanf(f, "%u %3s %d %llu %llu", &seq, k, &st, &d, &t) == 5;
+    if (ok) { fgetc(f); if (!fgets(name, sizeof name, f)) name[0] = 0; }
+    fclose(f);
+    if (!ok || st < 0 || st > 2) return false;
+    std::string nm = name;
+    while (!nm.empty() && (nm.back() == '\n' || nm.back() == '\r')) nm.pop_back();
+    if (seq == cp.seq && st == cp.state && d == cp.done && t == cp.total) return false;
+    const bool ended = st > 0 && (seq != cp.seq || cp.state <= 0);
+    cp.seq = seq; cp.kind = k[0]; cp.state = st; cp.done = d; cp.total = t; cp.name = nm;
+    cp.changedAt = now;
+    if (ended) cp.endedAt = now;
+    return true;
+}
+
+std::string sizeText(u64 b) {
+    char t[32];
+    if (b >= 1000ULL * 1024 * 1024) snprintf(t, sizeof t, "%.2f", double(b) / (1024.0 * 1024 * 1024));
+    else snprintf(t, sizeof t, "%.1f", double(b) / (1024.0 * 1024));
+    return std::string(t) + T(b >= 1000ULL * 1024 * 1024 ? " ГБ" : " МБ");
+}
+
 void buildRows() {
     ui.rows = { RSleep, RAuto, RBright, RVol, RPlane, RPads, RSys };
     ui.row = std::clamp(ui.row, 0, std::max(0, int(ui.rows.size()) - 1));
 }
-int colsOf(int row) { return row == RSys ? 2 : 1; }
+int colsOf(int row) { return row == RSys ? (cp.button ? 3 : 2) : 1; }
 
 void refresh() {
     ui.bright = brightness(); ui.vol = volume(); ui.autoB = autoBrightness();
@@ -386,6 +427,19 @@ void iconBell(float cx, float cy, Col c, float k = 1) {
     arc(cx, cy + 8 * k, 2.2f * k, 0, float(M_PI), 1.9f * k, c);
 }
 void iconBell(float cx, float cy, Col c, float k);
+void iconTransfer(float cx, float cy, bool up, Col c, float k = 1) {   // стрілка в лоток: вгору — на Switch, вниз — на ПК
+    const float w = 2.2f * k, tip = up ? cy - 9 * k : cy + 4 * k, tail = up ? cy + 4 * k : cy - 9 * k, head = up ? cy - 3.5f * k : cy - 1.5f * k;
+    line(cx, tail, cx, tip, w, c);
+    line(cx - 5.5f * k, head, cx, tip, w, c); line(cx + 5.5f * k, head, cx, tip, w, c);
+    line(cx - 8 * k, cy + 9 * k, cx + 8 * k, cy + 9 * k, w, c);
+    line(cx - 8 * k, cy + 5 * k, cx - 8 * k, cy + 9 * k, w, c); line(cx + 8 * k, cy + 5 * k, cx + 8 * k, cy + 9 * k, w, c);
+}
+// кільце прогресу передачі: доріжка й заповнення від верху за годинниковою стрілкою; помилка — червоним
+void copyRing(float cx, float cy, float r, float w) {
+    const float f = std::clamp(cp.shown, 0.f, 1.f), a0 = -float(M_PI) / 2;
+    arc(cx, cy, r, 0, 2 * float(M_PI), w, TRACK);
+    if (f > .005f) arc(cx, cy, r, a0, a0 + 2 * float(M_PI) * f, w, cp.state == 2 ? rgb(0xff8a80) : ACCENT);
+}
 void iconOsd(int kind, float cx, float cy, Col c) {               // плашки сповіщень: 0 камера, 1 батарея, 2 заряджання, 3 відео, 4 дзвіночок
     if (kind == 4) { iconBell(cx, cy, c, 1.1f); return; }
     if (kind == 0 || kind == 3) {
@@ -472,6 +526,32 @@ void drawPower(float dt) {
     end();
 }
 
+// ---------- вікно передачі файлів (саме, коли почалась передача, або кнопка біля налаштувань) ----------
+void drawCopy(float dt) {
+    setActiveRows(gfx::H);
+    begin();
+    ui.hits.clear();
+    const float ox = (1 - ui.slide.x) * (gfx::W + 40);
+    rect(ox, 0, gfx::W, gfx::H, PANEL);
+    rect(ox, 0, 1, gfx::H, LINE);
+    cp.shown += (copyFrac() - cp.shown) * std::min(1.f, dt * 10);
+    if (cp.state == 2) cp.seen = true;
+    const float cx = ox + gfx::W / 2.f, cy = 286, R = 78;
+    circle(cx, cy, R, CARD);
+    copyRing(cx, cy, R + 12, 6.f);
+    char pct[8]; snprintf(pct, sizeof pct, "%d%%", int(std::lround(std::clamp(cp.shown, 0.f, 1.f) * 100)));
+    text(pct, 34, Semi, cx, cy, cp.state == 2 ? rgb(0xff8a80) : INK, Center);
+    float y = cy + R + 56;
+    text(cp.name, 20, Medium, cx, y, INK, Center, gfx::W - 80);
+    y += 34;
+    const char* dir = cp.kind == 'D' ? "Передача на ПК" : cp.kind == 'S' ? "Оновлення оболонки" : "Передача на Switch";
+    std::string status = cp.state == 2 ? T("Помилка") : cp.state == 1 ? std::string(T(dir)) + " · " + T("Готово") : T(dir);
+    text(status, 17, Medium, cx, y, cp.state == 2 ? rgb(0xff8a80) : INK2, Center, gfx::W - 80);
+    y += 30;
+    if (cp.total) text(sizeText(cp.state == 1 ? cp.total : cp.done) + " / " + sizeText(cp.total), 15, Medium, cx, y, INK3, Center);
+    end();
+}
+
 // ---------- панель ----------
 void draw(float dt) {
     setActiveRows(gfx::H);
@@ -538,13 +618,17 @@ void draw(float dt) {
         if (r != RBright && r != RVol) ui.hits.push_back({ X, y, MW, RH, 0, r, 0 });
         y += RH + RG;
     }
-    // унизу праворуч — круглі кнопки: налаштування оболонки й вікно живлення
+    // унизу праворуч — круглі кнопки: передача файлів (лише коли була передача), налаштування оболонки й вікно живлення
     {
         const float D = 62, by = gfx::H - 22 - D;
-        for (int c = 0; c < 2; c++) {
-            const float pk = pressK(6 + c), bx = X + MW - (2 - c) * D - (1 - c) * 10, cx = bx + D / 2, cy = by + D / 2;
+        const int nb = cp.button ? 3 : 2;
+        cp.shown += (copyFrac() - cp.shown) * std::min(1.f, dt * 10);
+        for (int c = 0; c < nb; c++) {
+            const int b = sysBtn(c);
+            const float pk = pressK(b == 0 ? 8 : 5 + b), bx = X + MW - (nb - c) * D - (nb - 1 - c) * 10, cx = bx + D / 2, cy = by + D / 2;
             circle(cx, cy, D / 2 * pk, CARD);
-            if (c == 0) iconGear(cx, cy, INK2, 1.f); else iconPower(cx, cy, INK2, 1.f);
+            if (b == 0) { copyRing(cx, cy, D / 2 * pk - 4, 3.f); iconTransfer(cx, cy, cp.kind != 'D', INK2, .95f); }
+            else if (b == 1) iconGear(cx, cy, INK2, 1.f); else iconPower(cx, cy, INK2, 1.f);
             if (focused(RSys) && ui.col == c) target(bx, by, D, D, D / 2);
             ui.hits.push_back({ bx, by, D, D, 0, RSys, c });
         }
@@ -716,6 +800,7 @@ void drawLaunch(float dt) {
 
 bool animating() {
     if (ui.slide.moving(1)) return true;
+    if ((ui.copy || cp.button) && std::fabs(cp.shown - copyFrac()) > .002f) return true;
     for (auto& s : ui.ring) if (std::fabs(s.v) > .01f) return true;
     for (auto& sp : ui.press) if (sp.moving(0)) return true;
     if (std::fabs(ui.autoFill - (ui.autoB ? 1.f : 0.f)) > .01f || std::fabs(ui.planeFill - (ui.plane ? 1.f : 0.f)) > .01f) return true;
@@ -731,11 +816,14 @@ Act activate(int row, int col) {
     case RAuto: pressFx(RAuto); ui.autoB = !ui.autoB; setAutoBrightness(ui.autoB); osnd::play(ui.autoB ? snd::ToggleOn : snd::ToggleOff); break;
     case RPlane: pressFx(RPlane); togglePlane(); osnd::play(ui.plane ? snd::ToggleOn : snd::ToggleOff); break;
     case RPads: pressFx(RPads); osnd::play(snd::Decide); coreCommand("onyx:pad"); return ActHide;
-    case RSys:
-        pressFx(6 + col); osnd::play(snd::Decide);
-        if (col == 0) { coreCommand("onyx:set"); return ActHide; }   // налаштування оболонки
+    case RSys: {
+        const int b = sysBtn(col);
+        pressFx(b == 0 ? 8 : 5 + b); osnd::play(snd::Decide);
+        if (b == 0) { ui.copy = true; cp.autoOpened = false; ui.ringInit = false; break; }   // вікно передачі файлів
+        if (b == 1) { coreCommand("onyx:set"); return ActHide; }     // налаштування оболонки
         ui.power = true; ui.prow = 0; ui.ringInit = false;            // вікно живлення — тут же
         break;
+    }
     }
     return ActNone;
 }
@@ -747,7 +835,13 @@ Act powerAction(int i) {
     return ActHide;
 }
 
+void drawCurrent(float dt) { if (ui.copy) drawCopy(dt); else if (ui.power) drawPower(dt); else draw(dt); }
+
 Act handleButtons(u64 down) {
+    if (ui.copy) {
+        if (down & (HidNpadButton_A | HidNpadButton_B)) { osnd::play(snd::Back); return ActHide; }
+        return ActNone;
+    }
     if (ui.power) {
         if (down & HidNpadButton_AnyUp) ui.prow = std::max(0, ui.prow - 1);
         if (down & HidNpadButton_AnyDown) ui.prow = std::min(2, ui.prow + 1);
@@ -798,6 +892,9 @@ int main(int argc, char** argv) {
     // «onyx:nt» — onyxshell додав сповіщення: плашка
     Handle portNt = INVALID_HANDLE;
     const bool okPortNt = R_SUCCEEDED(smRegisterService(&portNt, smEncodeName("onyx:nt"), false, 4));
+    // «onyx:cp» — onyxshell почав передачу файла через Bridge: стан у transfer.txt
+    Handle portCp = INVALID_HANDLE;
+    const bool okPortCp = R_SUCCEEDED(smRegisterService(&portCp, smEncodeName("onyx:cp"), false, 4));
 
     padConfigureInput(8, HidNpadStyleSet_NpadStandard | HidNpadStyleTag_NpadSystemExt);
     PadState pad;
@@ -821,8 +918,10 @@ int main(int argc, char** argv) {
         osnd::g_enabled = soundsOn();
         if (!osnd::g_ok) osnd::init();                            // файл звуків з'являється після першого старту onyxshell
     };
-    auto show = [&](bool power) {
-        if (visible) { if (ui.power != power) { ui.power = power; ui.prow = 0; ui.ringInit = false; dirty = true; } return; }
+    auto show = [&](int mode) {                                   // 0 панель, 1 вікно живлення, 2 вікно передачі
+        const bool power = mode == 1, copy = mode == 2;
+        cp.autoOpened = false;
+        if (visible) { if (ui.power != power || ui.copy != copy) { ui.power = power; ui.copy = copy; ui.prow = 0; ui.ringInit = false; dirty = true; } return; }
         if (!gfxOk) { gfxOk = gfx::init(); olog("gfx init: %s%s%s", gfxOk ? "ok" : "FAILED at ", gfx::g_why, gfx::g_fullLayer ? " (applet layer)" : ""); }   // шар — коли панель уперше потрібна
         if (!gfxOk) return;
         prepare();
@@ -831,7 +930,8 @@ int main(int argc, char** argv) {
         osnd::play(snd::DialogOpen);
         gfx::setLayerX(LX);
         visible = true; ui.slide = { 0, 0 }; ui.ringInit = false; ui.row = 0; ui.col = 0;
-        ui.power = power; ui.prow = 0;
+        ui.power = power; ui.copy = copy; ui.prow = 0;
+        cp.shown = copyFrac();
         refresh();
         ui.autoFill = ui.autoB ? 1.f : 0.f; ui.planeFill = ui.plane ? 1.f : 0.f; ui.brightShown = ui.bright; ui.volShown = ui.vol;
         refreshTick = shownAt = armGetSystemTick(); lastSig.clear();
@@ -840,6 +940,7 @@ int main(int argc, char** argv) {
     };
     auto hide = [&] {
         if (!visible) return;
+        if (cp.state == 0) cp.dismissed = true;                   // закрили під час передачі — до затишшя саме не відкриваємо
         visible = false; closing = true;                          // панель плавно від'їжджає (малюється далі), кнопки — одразу грі
         appletEndToWatchShortHomeButtonMessage();                // кнопки — знову грі; ввід собі вмикаємо наново
         hidsysExit(); hidsysInitialize();
@@ -886,8 +987,8 @@ int main(int argc, char** argv) {
         // повідомлення системи для оверлея
         for (u32 msg; R_SUCCEEDED(appletGetMessage(&msg));) {
             olog("message %u", msg);
-            if (msg == 21) show(false);                                   // утримання HOME
-            else if (msg == 23 || msg == 24) show(true);                  // утримання живлення
+            if (msg == 21) show(0);                                   // утримання HOME
+            else if (msg == 23 || msg == 24) show(1);                  // утримання живлення
             else if (msg == 20 && visible) hide();                        // коротке HOME
             // 55 / 56 / 57 — ShowApplicationLogo / HideApplicationLogo / ForceHideApplicationLogo (перелік uLaunch)
             else if (msg == 55) {
@@ -944,11 +1045,11 @@ int main(int argc, char** argv) {
             }
         if (okPort && R_SUCCEEDED(svcWaitSynchronizationSingle(port, 0))) {
             Handle sess; if (R_SUCCEEDED(svcAcceptSession(&sess, port))) svcCloseHandle(sess);
-            show(false);
+            show(0);
         }
         if (okPortPw && R_SUCCEEDED(svcWaitSynchronizationSingle(portPw, 0))) {
             Handle sess; if (R_SUCCEEDED(svcAcceptSession(&sess, portPw))) svcCloseHandle(sess);
-            show(true);
+            show(1);
         }
         if (okPortNt && R_SUCCEEDED(svcWaitSynchronizationSingle(portNt, 0))) {      // нове сповіщення від onyxshell
             Handle sess; if (R_SUCCEEDED(svcAcceptSession(&sess, portNt))) svcCloseHandle(sess);
@@ -956,6 +1057,28 @@ int main(int argc, char** argv) {
             const std::string msg = loadToast();
             if (!msg.empty()) osd(1, 4, msg);
         }
+        if (okPortCp && R_SUCCEEDED(svcWaitSynchronizationSingle(portCp, 0))) {      // почалась передача файла
+            Handle sess; if (R_SUCCEEDED(svcAcceptSession(&sess, portCp))) svcCloseHandle(sess);
+            if (cp.state != 0 && armTicksToNs(now - cp.endedAt) > 20'000'000'000ULL) cp.dismissed = false;   // після затишшя — знову саме
+            readCopy(now);
+            if (cp.state == 0) {
+                cp.polling = true; cp.button = true; cp.seen = false; cp.polledAt = now;
+                if (visible) dirty = true;
+                else if (!cp.dismissed && !lui.on) { show(2); cp.autoOpened = true; }
+            }
+        }
+        if (cp.polling && armTicksToNs(now - cp.polledAt) > 250'000'000ULL) {
+            cp.polledAt = now;
+            if (readCopy(now)) dirty = true;
+            if (cp.state != 0) cp.polling = false;
+            else if (armTicksToNs(now - cp.changedAt) > 20'000'000'000ULL) {   // onyxshell замовк посеред передачі
+                cp.state = 2; cp.endedAt = now; cp.polling = false; dirty = true;
+            }
+        }
+        // кнопка передачі зникає, щойно панель сховано: після успіху — одразу, після помилки — коли її вже показали у вікні
+        if (cp.button && !visible && !closing && (cp.state == 1 || (cp.state == 2 && cp.seen))) cp.button = false;
+        // вікно, яке відкрилось саме, після вдалої передачі ховається (наступний файл відкриє його знову)
+        if (visible && ui.copy && cp.autoOpened && cp.state == 1 && armTicksToNs(now - cp.endedAt) > 2'000'000'000ULL) { hide(); continue; }
         padUpdate(&pad);
         const u64 down = padGetButtonsDown(&pad);
         const float dt = std::min(.05f, float(armTicksToNs(now - lastTick)) / 1e9f);
@@ -978,7 +1101,7 @@ int main(int argc, char** argv) {
                     for (auto& h : ui.hits)
                         if (h.kind == 0 && (h.row == RBright || h.row == RVol) && h.col == 0 && tx - LX >= h.x && tx - LX <= h.x + h.w && ty >= h.y && ty <= h.y + h.h) ui.dragRow = h.row;
             }
-            if (edgeSwipe && t0x - tx > 70 && armTicksToNs(now - touchStart) < 800'000'000ULL) { edgeSwipe = false; show(false); continue; }
+            if (edgeSwipe && t0x - tx > 70 && armTicksToNs(now - touchStart) < 800'000'000ULL) { edgeSwipe = false; show(0); continue; }
             if (visible && ui.dragRow < 0 && t0x > LX && tx - t0x > 90 && std::fabs(ty - t0y) < 120) { hide(); touching = false; continue; }
             if (visible && ui.dragRow >= 0) {
                 for (auto& h : ui.hits)
@@ -993,7 +1116,7 @@ int main(int argc, char** argv) {
         if (!visible) {
             if (closing) {                                            // панель від'їжджає вправо
                 ui.slide.step(0, dt, 4.2f, 1.f);
-                if (ui.power) drawPower(dt); else draw(dt);
+                drawCurrent(dt);
                 if (ui.slide.x < .02f) {
                     closing = false; gfx::clearShown();
                 }
@@ -1055,7 +1178,7 @@ int main(int argc, char** argv) {
         lastBright = ui.bright; brightOwnAt = now;
 
         // вібрація на кожен рух вибору — як у меню
-        char sig[64]; snprintf(sig, sizeof sig, "%d:%d:%d:%d", int(ui.power), ui.prow, ui.row, ui.col);
+        char sig[64]; snprintf(sig, sizeof sig, "%d:%d:%d:%d:%d", int(ui.power), int(ui.copy), ui.prow, ui.row, ui.col);
         if (lastSig != sig) {
             static int lastPow = -1;
             if (!lastSig.empty()) { if (buzz) haptics::tick(); if (int(ui.power) == lastPow) osnd::play(snd::Focus); }
@@ -1064,7 +1187,7 @@ int main(int argc, char** argv) {
 
         if (armTicksToNs(now - refreshTick) > 1'000'000'000ULL) { refreshTick = now; refresh(); dirty = true; }
         ui.slide.step(1, dt, 3.8f, .9f);
-        if (dirty || animating()) { if (ui.power) drawPower(dt); else draw(dt); dirty = false; }
+        if (dirty || animating()) { drawCurrent(dt); dirty = false; }
         else svcSleepThread(16'000'000);
     }
     return 0;

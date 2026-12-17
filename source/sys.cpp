@@ -712,6 +712,17 @@ void onExited(u64 id, u64 reason) { if (id == curId) { exitPending = true; exitR
 void setInitial(u64 id) { curId = id; }
 } // namespace game
 
+// Перезавантаження / вимкнення — як у стандартного меню: просимо ядро (воно HOME-меню) запустити системну послідовність.
+// Ядра немає, воно старе або система відмовила — одразу пряме bpc.
+bool powerSequence(bool off) {
+    homeipc::Msg m; m.kind = homeipc::Power; m.a = off ? 1 : 0;
+    u64 r = 0;
+    if (ipcSend(m) && waitReply(r, 1500) && r == 1) { log("power: system %s sequence", off ? "shutdown" : "reboot"); return true; }
+    log("power: no system sequence, bpc");
+    if (off) shutdown(); else reboot();
+    return false;
+}
+
 void menuToForeground() { homeipc::Msg m; m.kind = homeipc::MenuFront; ipcSend(m); }
 void sleepNow() { homeipc::Msg m; m.kind = homeipc::Sleep; ipcSend(m); log("sleep: asked core"); }
 
@@ -945,10 +956,19 @@ void openLoader() {
 // Служба onyxoverlay (фонова, поруч з Ultrahand) слухає «onyx:ov»: саме підключення до неї — сигнал показати панель.
 // Чи зареєстрована служба (Atmosphère: sm 65100 AtmosphereHasService). Звичайний smGetService на службу, якої немає,
 // не повертає помилку, а чекає, поки вона з'явиться, — вічно (наприклад, служб onyxoverlay, коли стоїть стандартний оверлей).
-bool serviceExists(const char* name) {
+Result checkService(const char* name, bool& present) {
     u8 has = 0;
     const SmServiceName n = smEncodeName(name);
-    return R_SUCCEEDED((hosversionAtLeast(12, 0, 0) ? tipcDispatchInOut(smGetServiceSessionTipc(), 65100, n, has)   /* з fw 12 sm говорить TIPC */ : serviceDispatchInOut(smGetServiceSession(), 65100, n, has))) && has;
+    Result rc = hosversionAtLeast(12, 0, 0)
+        ? tipcDispatchInOut(smGetServiceSessionTipc(), 65100, n, has)
+        : serviceDispatchInOut(smGetServiceSession(), 65100, n, has);
+    present = R_SUCCEEDED(rc) && has;
+    return rc;
+}
+
+bool serviceExists(const char* name) {
+    bool present = false;
+    return R_SUCCEEDED(checkService(name,present)) && present;
 }
 
 bool deleteProfile(AccountUid uid) {
@@ -988,6 +1008,13 @@ bool showOverlayPower() {
 bool showOverlayNotif() {
     Service s;
     if (R_FAILED(serviceExists("onyx:nt") ? smGetService(&s, "onyx:nt") : MAKERESULT(Module_Libnx, LibnxError_NotFound))) return false;
+    serviceClose(&s);
+    return true;
+}
+// Передача файла через Bridge почалась (стан — у transfer.txt): onyxoverlay показує прогрес, служба «onyx:cp».
+bool showOverlayTransfer() {
+    Service s;
+    if (R_FAILED(serviceExists("onyx:cp") ? smGetService(&s, "onyx:cp") : MAKERESULT(Module_Libnx, LibnxError_NotFound))) return false;
     serviceClose(&s);
     return true;
 }

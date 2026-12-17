@@ -59,6 +59,7 @@ AccountUid lastUser();
 
 bool deleteGame(u64 id);                  // повністю прибрати гру з консолі (як «Видалити програму» в стандартному меню)
 void reboot();
+bool powerSequence(bool off);          // ядро запускає системну послідовність; false — ні, і вже зроблено bpc
 void shutdown();
 
 bool keyboard(std::string& inout, const char* guide);
@@ -92,6 +93,7 @@ bool showNetworkSettings();
 bool createUser();
 bool editUserName(AccountUid uid);
 bool deleteProfile(AccountUid uid);
+Result checkService(const char* name, bool& present);
 bool serviceExists(const char* name);
 bool editUserIcon(AccountUid uid);
 bool updateControllers();
@@ -142,6 +144,7 @@ void openLoader();
 bool showOverlay();
 bool showOverlayPower();
 bool showOverlayNotif();                  // коротка плашка в onyxoverlay (текст — toast.txt)
+bool showOverlayTransfer();               // почалась передача Bridge: onyxoverlay читає transfer.txt
 u64 albumCount();                         // скільки знімків/відео в Альбомі (SD + пам'ять) — для сповіщення «знімок збережено»
 
 // ---- режим заміни HOME-меню (системний аплет) ----

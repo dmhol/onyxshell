@@ -57,18 +57,21 @@ Keep the shell unlocked and in the foreground. Finish any open dialog or touch g
 | `onyx_set` | Change accent, dimming, background, sounds, haptics or sort order. |
 | `onyx_profile` | Request profile creation, rename, avatar change or deletion. Deletion requires typing the name locally. |
 | `onyx_save` | Request backup or restore with a profile index and 16-digit hexadecimal title ID. |
-| `onyx_system` | Request HOME switching, NFC or USB 3 settings. |
+| `onyx_system` | Request HOME switching, a reboot, NFC or USB 3 settings. Each needs confirmation on the Switch. |
 | `onyx_restart` | Restart the UI after local confirmation with no active game. |
 | `onyx_deploy` | Stage the local UI build for verification and approval on the console. |
 | `onyx_ram` | Show process RAM, heap allocation, decoded icon estimates and application, applet and system memory pools. |
 | `onyx_clear_cache` | Release decoded game and NRO icons. Visible icons reload on demand. |
 | `onyx_game_info` | Check the current title, application pool and availability of game value inspection. |
+| `onyx_game_attach` | Request a locally confirmed attachment to the current game. |
+| `onyx_game_detach` | Release a game session opened by this Bridge instance after local confirmation. |
 | `onyx_watch` | Request a single numeric value at a known offset in the current game's main or heap region. |
 | `onyx_ls` | List up to 128 entries. Pass the returned next offset to continue. |
 | `onyx_stat` | Read type, byte count and modification time. |
 | `onyx_read` | Read text or base64 from an SD file at a byte offset. |
 | `onyx_write` | Create an SD file from text or base64. Select replace explicitly to overwrite. |
 | `onyx_file` | Create a directory, move or rename an entry, or delete one file or empty directory. |
+| `onyx_install` | Check Sphaira FTP install mode or submit a local package to the installer. |
 | `onyx_transfer` | Pull, push or replace a file using the PC transfer folder. |
 
 ## SD access
@@ -79,9 +82,24 @@ Each mutation opens a confirmation on the Switch with the affected path. Choose 
 
 Use `~/.onyxshell/transfer` on Windows for large files. Pass a single local filename and an absolute SD path. Pull creates a new local file. Push creates a new SD file. Replace allows overwriting the SD destination.
 
+When a Bridge transfer starts, the system overlay opens a transfer window with the file name, percentage and size. It works over games too. Close it with B and it stays closed until the transfers stop. A ring button next to Settings in the overlay shows the same progress and reopens the window. Uploads reach 100% after the SD file is committed. Downloads reach 100% after the PC finishes writing and checks the source metadata. Sphaira FTP installations are not shown. The overlay needs onyxoverlay; with the stock overlay there is no indicator.
+
+## Package installation
+
+This PC-side tool uses [Sphaira FTP installation](https://github.com/ITotalJustice/sphaira#ftp-install). It needs the FTP service in Sphaira or a compatible build. It works even when the HOME bridge is in the background. FTP is unencrypted and uses anonymous login. Only use it on a trusted LAN after checking that the IP stored on the PC still belongs to your console.
+
+1. Put an authorized NSP, NSZ, XCI or XCZ in `~/.onyxshell/transfer`.
+2. Enable FTP with installation support in Sphaira. The default port is 5000. Set `SWITCH_FTP_PORT` on the PC for a different port.
+3. Run `onyx_install` with `action` set to `check`. Verify that `/install` is the virtual installer directory. A normal FTP folder with that name only stores a file.
+4. After explicit authorization, use `action` set to `install` and pass the local `filename`. Verify the result on the console. A completed FTP transfer alone does not prove installation. Turn FTP off when done.
+
 ## RAM and game inspection
 
-Press HOME to bring the shell forward while leaving the game open. Check `onyx_game_info` for the build ID and `watch_available`. The [Atmosphère debug service](https://github.com/Atmosphere-NX/Atmosphere/blob/master/stratosphere/dmnt/source/cheat/dmnt_cheat_service.hpp) must already be observing that title. The bridge does not force a debugger attachment.
+Press HOME to bring the shell forward while leaving the game open. Check `onyx_game_info` for the build ID and `watch_available`. The `observer` field distinguishes a missing service, a failed IPC operation, a title mismatch and a game that is not attached. Failed IPC calls include the result code.
+
+When the result is `not_attached`, use `onyx_game_attach` and confirm on the Switch. [Atmosphère can load existing cheat files and toggles](https://github.com/Atmosphere-NX/Atmosphere/blob/master/stratosphere/dmnt/source/cheat/impl/dmnt_cheat_api.cpp#L766-L770) during attachment. Review them first. Calling attach on an existing session leaves it alone.
+
+Use `onyx_game_detach` before restarting the UI if you want to end monitoring. Only a matching process that this Bridge instance attached can be detached. Atmosphère shares its session across clients, so detachment can affect other tools and active cheats. Closing the MCP client does not detach the game.
 
 For a known variable in a matching build, specify `main` or `heap`, a hexadecimal byte offset and a numeric format. Supported formats are signed and unsigned integers of 8, 16, 32 or 64 bits and 32- or 64-bit floats. Confirm on the console for each sample. A change of process or memory region invalidates the request. There is no memory write command.
 

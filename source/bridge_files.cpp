@@ -1,4 +1,5 @@
 #include "bridge_files.hpp"
+#include "bridge_progress.hpp"
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -95,6 +96,7 @@ Bytes finish() {
         abortUpload();
         return fail(restored?"Cannot install file":"Recover destination from .onyx-old");
     }
+    copyMeter.finish(CopyKind::Upload,true);
     upload={};
     if (replace && remove(old.c_str())) return result("Saved. Previous file remains at .onyx-old");
     return result("Saved");
@@ -106,7 +108,10 @@ void expireUpload() {
 }
 
 void abortUpload() {
-    if (!upload.dest.empty()) remove(staging);
+    if (!upload.dest.empty()) {
+        copyMeter.finish(CopyKind::Upload,false);
+        remove(staging);
+    }
     upload={};
 }
 
@@ -137,25 +142,36 @@ Bytes fileRequest(const Bytes& data, Confirm confirm) {
         if (fclose(f) || !ok) { abortUpload();return fail("Write failed"); }
         upload.last=std::chrono::steady_clock::now();
         upload.written+=length;
+        copyMeter.advance(CopyKind::Upload,upload.written);
         return upload.written==upload.size?finish():result(std::to_string(upload.written));
     }
     struct stat st{};
     const bool exists=stat(src.c_str(),&st)==0;
     if (op=="stat" && exists)
         return result(std::string(S_ISDIR(st.st_mode)?"dir ":"file ")+std::to_string(st.st_size)+" "+std::to_string(st.st_mtime));
-    if (op=="read" && exists && S_ISREG(st.st_mode)) {
+    if (op=="pulled" || op=="pull_error") {
+        copyMeter.finish(CopyKind::Download,op=="pulled");
+        return result("OK");
+    }
+    if ((op=="read" || op=="pull") && exists && S_ISREG(st.st_mode)) {
         const auto sep=arg.find(',');
         uint64_t size;
-        if (sep!=std::string::npos && number(arg.substr(0,sep),n) && number(arg.substr(sep+1),size) && size<=block)
+        if (sep!=std::string::npos && number(arg.substr(0,sep),n) && number(arg.substr(sep+1),size) && size<=block) {
+            if (op=="pull") {
+                if (!n) copyMeter.start(CopyKind::Download,path,st.st_size);
+                else copyMeter.advance(CopyKind::Download,n);
+            }
             return readBlock(src,n,size);
+        }
     }
     if (path=="/") return fail("Invalid root operation");
     if ((op=="create" || op=="replace") && number(arg,n)) {
         if (exists && (op!="replace" || !S_ISREG(st.st_mode))) return fail("Destination exists");
         if (!confirm(exists?"replace":"create",path+"\n"+arg+" B")) return fail("Not approved");
         abortUpload();
+        copyMeter.start(CopyKind::Upload,path,n);
         FILE* f=fopen(staging,"wb");
-        if (!f) return fail("Cannot stage upload");
+        if (!f) {copyMeter.finish(CopyKind::Upload,false);return fail("Cannot stage upload");}
         upload={src,n,0,exists};
         if (fclose(f)) {abortUpload();return fail("SD write failed");}
         return n?result("Ready"):finish();

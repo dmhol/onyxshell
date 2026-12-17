@@ -274,6 +274,7 @@ private:
     int dockN() const { return hasHb ? DOCK_N : DOCK_N - 1; }
     int dockAt(int pos) const { return !hasHb && pos >= 4 ? pos + 1 : pos; }   // позиція в доку -> пункт DOCK
     void openKefir();
+    void powerDown(bool off);                           // зберегти, екран зі значком, системна послідовність (запасне — bpc)
     void powerScreen(bool off);                         // як у стандартного меню: екран зі значком перед перезавантаженням / вимкненням
 
     // ввід

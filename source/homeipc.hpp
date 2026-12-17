@@ -22,6 +22,7 @@ enum Kind : u32 {
     OpenAlbum  = 16,    // після цього інтерфейс закривається; система відкриває Альбом, потім знову інтерфейс
     OpenNetwork = 18,   // системний вибір мережі після закриття інтерфейсу
     Leaving    = 17,    // інтерфейс закривається сам (наприклад, щоб onyxloader запустив hbmenu)
+    Power      = 19,    // a: 0 перезавантажити, 1 вимкнути — системною послідовністю, як стандартне меню; відповідь 1 — почалась
 };
 enum : u64 { FlagBoot = 1, FlagAfterAlbum = 2, FlagAfterNetwork = 4, FlagNetworkError = 8 };
 struct Msg { u32 magic = MAGIC; u32 kind = 0; u64 a = 0, b = 0, c = 0; };

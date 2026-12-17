@@ -1,5 +1,6 @@
 #include "bridge.hpp"
 #include "bridge_files.hpp"
+#include "bridge_progress.hpp"
 #include <switch.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
@@ -44,7 +45,8 @@ bool equalMac(const u8* a, const u8* b) {
 bool nonblock(int fd) {
     return fcntl(fd, F_SETFL, O_NONBLOCK) == 0;
 }
-bool transfer(int fd, void* ptr, size_t size, bool write, u64 timeout) {
+bool transfer(int fd, void* ptr, size_t size, bool write, u64 timeout, bool update=false) {
+    const size_t total=size;
     auto p = static_cast<u8*>(ptr);
     const u64 until = clockMs() + timeout;
     while (size && !quit && available && clockMs() < until) {
@@ -57,6 +59,7 @@ bool transfer(int fd, void* ptr, size_t size, bool write, u64 timeout) {
         if (done < 0 && (errno == EWOULDBLOCK || errno == EINTR)) continue;
         if (done <= 0) return false;
         size -= done;
+        if (update) copyMeter.advance(CopyKind::Update,total-size);
         p += done;
     }
     return !size;
@@ -207,7 +210,7 @@ Bytes handle(const Bytes& data) {
     }
     if (data.size()>64) return error("Bad command");
     std::string op(data.begin(),data.end());
-    if (op.starts_with("watch ")) return callUI(op,true);
+    if (op.starts_with("watch ") || op=="game_attach" || op=="game_detach") return callUI(op,true);
     if (op=="ram" || op=="clear_cache" || op=="game_info") return callUI(op);
     if (op == "log shell" || op == "log loader" || op == "log overlay") {
         std::string path="sdmc:/config/onyxshell/"+op.substr(4)+".log";
@@ -323,12 +326,22 @@ void session(int fd) {
     length=ntohl(length);
     if (length<73 || length>maxBuild+96) return;
     Bytes packet(length);
-    if (!rx(packet.data(),length,60000)) return;
+    // Only a UI deployment can exceed the largest encrypted SD chunk.
+    const bool update=length>1024*1024+2048+96;
+    if (update) copyMeter.start(CopyKind::Update,"onyxshell.nro",length);
+    if (!transfer(fd,packet.data(),length,false,60000,update)) {
+        if (update) copyMeter.finish(CopyKind::Update,false);
+        return;
+    }
     derive(3,key);
     Bytes request=unseal(key,packet);
-    if (request.empty()) return;
+    if (request.empty()) {
+        if (update) copyMeter.finish(CopyKind::Update,false);
+        return;
+    }
     Bytes{}.swap(packet);
     auto result=handle(request);
+    if (update) copyMeter.finish(CopyKind::Update,!result.empty() && !result.front());
     derive(4,key);
     auto answer=seal(key,std::move(result));
     length=htonl(answer.size());
@@ -403,6 +416,7 @@ void stop() {
     enrolled=false;
     activePrompt=0;
     abortUpload();
+    copyMeter.abort();
     threadClose(&worker);
     close(listener);
     listener=-1;
