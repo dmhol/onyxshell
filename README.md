@@ -28,7 +28,7 @@ onyxshell replaces the system HOME menu and the system overlay. It is four small
 
 On first start, the shell automatically installs **Onyx Box** (`05A79C42B6E82000`) to microSD for running homebrew with application memory. It uses an embedded template and the console’s system services. Launching the unsigned application requires compatible signature patches. No key file is needed. The running homebrew app appears first on Home and has a green dot in Homebrew. Press A to resume or X to close. Its Home tile disappears on exit unless pinned. Onyx Box itself only appears in the stock menu. The Kefir Hub dock button uses its own installed title.
 
-When migrating, onyxshell backs up a recognized legacy Kefir override in `config/onyxshell` after Onyx Box maps its first NRO. Unrecognized files are left alone. The standalone forwarder has not yet been tested on hardware.
+When migrating, onyxshell backs up a recognized legacy Kefir override in `config/onyxshell` after Onyx Box maps its first NRO. Unrecognized files are left alone.
 
 Use emuMMC and keep a way back. Removing the three overrides above restores the stock menu. Remove Onyx Box separately in the stock Data Management menu after disabling onyxshell. If the interface fails to start twice in a row, onyxcore switches back to the stock menu by itself; onyxoverlay does the same for the system overlay.
 
