@@ -196,7 +196,7 @@ ifeq ($(strip $(APP_JSON)),)
 all	:	$(OUTPUT).nro
 
 ifeq ($(strip $(NO_NACP)),)
-$(OUTPUT).nro	:	$(OUTPUT).elf $(OUTPUT).nacp $(TOPDIR)/romfs/onyxforward.bin $(wildcard $(TOPDIR)/romfs/onyx32.bin) $(APP_ICON)
+$(OUTPUT).nro	:	$(OUTPUT).elf $(OUTPUT).nacp $(TOPDIR)/romfs/onyxforward.bin $(TOPDIR)/romfs/onyx32.bin $(TOPDIR)/romfs/hbl32-license.txt $(APP_ICON)
 else
 $(OUTPUT).nro	:	$(OUTPUT).elf
 endif

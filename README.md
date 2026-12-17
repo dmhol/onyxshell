@@ -129,9 +129,9 @@ make -C switcher          # recovery NRO, built after the four components above
 
 Copy the four files to the places in the table above. Put `switcher/onyxshell.nro` in `sd:/switch/onyxshell/` for recovery from hbmenu. `tools/home.py install` builds everything and copies it over FTP.
 
-### Optional 32-bit homebrew support
+### 32-bit homebrew
 
-Public ZIP builds omit the third-party hbl32 binaries. Run `python tools/hbl32.py --fetch` before building to include hbl32 from [Kefir Hub](https://github.com/rashevskyv/kefir-hub/tree/fc35891e1ec333c96a36bfc2389314bbd16b9bf1/assets/embed/hbl32). The script checks both SHA-256 hashes. Regular builds use the local files in `build/hbl32` and never fetch them. Run the command again after a clean build removes that directory.
+Standard builds include hbl32. The two files in `third_party/hbl32` came from [Kefir Hub](https://github.com/rashevskyv/kefir-hub/tree/fc35891e1ec333c96a36bfc2389314bbd16b9bf1/assets/embed/hbl32) and match [Sphaira's binaries](https://github.com/ITotalJustice/sphaira/tree/a0cbc42b85fd47c59b349ee720a50c134260de2d/assets/embed/hbl32). The build checks both SHA-256 hashes, sets the Onyx Box title ID in a copy of the metadata and includes the [hbl32 license](third_party/hbl32/LICENSE.md) in RomFS.
 
 ARM32 homebrew runs in application mode through a temporary Onyx Box ExeFS override. The shell checks file hashes before removing the override. Existing third-party overrides block the launch.
 

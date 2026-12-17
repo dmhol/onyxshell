@@ -33,8 +33,6 @@ def version():
 
 def main():
     dry = "--dry-run" in sys.argv
-    if Path(ROOT, "build/hbl32/main").exists() or Path(ROOT, "build/hbl32/main.npdm").exists():
-        sys.exit("Build public releases in a clean checkout without local hbl32 binaries.")
     import home
     home.build()                                  # every part from the current sources (no version bump)
     v = version()
@@ -49,7 +47,7 @@ def main():
             z.write(Path(ROOT, src), name)
         for name in ("install.bat", "install.ps1"):
             z.write(Path(ROOT, "install", name), name)
-        for name in ("README.md", "LICENSE", "docs/home.png", "docs/library.png"):
+        for name in ("README.md", "LICENSE", "docs/home.png", "docs/library.png", "third_party/hbl32/LICENSE.md"):
             z.write(Path(ROOT, name), name)
     with zipfile.ZipFile(archive) as z:
         if z.testzip():
