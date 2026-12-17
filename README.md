@@ -38,6 +38,64 @@ Custom backgrounds go in `sd:/config/onyxshell/backgrounds`: PNG or JPG pictures
 ffmpeg -i input.mp4 -vf "fps=30,scale=1280:-2" -loop 0 -c:v libwebp_anim -quality 80 background.webp
 ```
 
+## Installation
+
+You need a Switch running [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere) on emuMMC. onyxshell is tested on firmware 23.6 with Atmosphère 1.12.3 (Kefir). Running homebrew through Onyx Box also needs signature patches.
+
+### One click (Windows)
+
+1. Download every file from the [latest release](https://github.com/dmhol/onyxshell/releases/latest) into one empty folder.
+2. On the Switch, start an FTP server: Sphaira with FTP turned on, or ftpd. Note the IP address it shows.
+3. Run `install.bat` and enter that IP address. The installer remembers it in `switch-ip.txt` for next time.
+4. Restart the Switch.
+
+`install.bat` uploads each file under a temporary name and renames it once the upload is complete, so a dropped connection never leaves a broken file behind. If the files are missing from the folder, it downloads the latest release itself. The default FTP port is 5000; for another one run `install.bat -Port 21`.
+
+### Manual
+
+Copy the files with a card reader, Hekate's USB mass storage mode or any FTP client. Create the folders that don't exist yet.
+
+| Release file | Copy to |
+| --- | --- |
+| `onyxcore.nsp` | `sd:/atmosphere/contents/0100000000001000/exefs.nsp` |
+| `onyxoverlay.nsp` | `sd:/atmosphere/contents/010000000000100C/exefs.nsp` |
+| `onyxloader.nsp` | `sd:/atmosphere/contents/0100000000001009/exefs.nsp` and `sd:/config/onyxshell/onyxloader.nsp` |
+| `onyxshell.nro` | `sd:/config/onyxshell/onyxshell.nro` |
+| `onyxshell-switcher.nro` | `sd:/switch/onyxshell/onyxshell.nro` |
+
+In `atmosphere/contents` every file is named `exefs.nsp`. If one of those folders already has `exefs.nsp.off`, delete it. Restart the Switch.
+
+### Updating
+
+Settings › System › Check for updates shows when a new release is out. onyxshell also checks once a day on its own when the console is online. To update, download the new release into an empty folder and run `install.bat` again. If the interface is open during the upload, it saves the new version as `onyxshell.nro.new` and picks it up at the next start.
+
+### Going back to the stock menu
+
+Settings › HOME menu › Restart to the original menu. This turns off every part and restarts. To come back, open hbmenu, start the onyxshell app and press A. To remove onyxshell completely, delete the three `atmosphere/contents` folders from the table above and `sd:/config/onyxshell`.
+
+## FAQ
+
+**The console shows the stock menu again after an update or a crash.**
+If the interface fails to start twice in a row, onyxcore switches back to the stock menu so the console stays usable; the system overlay does the same. Start the onyxshell app in hbmenu to turn it back on, and keep the logs from `sd:/config/onyxshell` if you want to report the problem.
+
+**Does it work with Kefir, Ultrahand and Tesla?**
+Yes. onyxshell doesn't touch their files. Ultrahand and Tesla overlays keep working next to the onyxshell control panel.
+
+**Where is the Mii editor?**
+onyxloader lives in the Mii editor's slot, so the editor isn't available while onyxshell is installed.
+
+**Why doesn't a homebrew app start as a full application?**
+Onyx Box, which runs homebrew with application memory, is an unsigned title and needs signature patches. Without them, choose **As applet** for the app instead: it runs with less memory, the way hbmenu runs it.
+
+**Can I use it on sysMMC?**
+The files in `atmosphere/contents` apply to whatever boots with Atmosphère. Use emuMMC and keep your sysMMC stock.
+
+**Does onyxshell download or install updates by itself?**
+No. It only asks GitHub for the latest version number once a day and tells you. You install updates yourself with `install.bat` or by hand.
+
+**Do I need a PC?**
+Only to install. With a card reader or Hekate's USB mode you can copy the files from any computer, including a Mac or Linux machine.
+
 ## Onyx Bridge
 
 Use a Windows PC to inspect the running shell, take screenshots, test navigation, manage SD files, check RAM usage and send a new UI build over the local network. The bridge is off by default. See the [MCP setup and tool reference](docs/mcp.md) for pairing, permissions and recovery.

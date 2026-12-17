@@ -184,9 +184,13 @@ void App::buildSettings() {
         s.items.push_back(info(T("Регіон"), sys::region()));
         s.items.push_back(info(T("Серійний номер"), sys::serial()));
         s.items.push_back({ SVersion, T("Оболонка"), "onyxshell " NXS_VERSION });
-        if (auto v = update::available(); !v.empty()) {
-            s.items.push_back(info(T("Доступне оновлення"), v));
-            s.items.back().sub = T("github.com/dmhol/onyxshell, розділ Releases");
+        {   // ручна перевірка оновлень (сама — раз на добу)
+            const auto st = update::status();
+            const std::string v = update::available();
+            const std::string val = st == update::Checking ? std::string(T("Перевірка…")) : !v.empty() ? i18n::fmt("Доступна %s", v.c_str())
+                : st == update::Latest ? std::string(T("Найновіша версія")) : st == update::Failed ? std::string(T("Не вдалося перевірити")) : std::string();
+            s.items.push_back(action(T("Перевірити оновлення"), val, [this](int) { update::checkNow(); buildSettings(); }));
+            s.items.back().sub = !v.empty() ? T("github.com/dmhol/onyxshell, розділ Releases") : T("Сама — раз на добу, коли є інтернет");
         }
         sets.push_back(std::move(s));
     }

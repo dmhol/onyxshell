@@ -22,3 +22,4 @@ __pycache__/
 /docs/raw/
 overlay/preview/out/
 /.switch-ip
+/install/switch-ip.txt

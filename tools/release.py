@@ -20,7 +20,7 @@ ASSETS = [
     ("onyxshell.nro", "onyxshell.nro", "config/onyxshell/onyxshell.nro"),
     ("core/onyxcore.nsp", "onyxcore.nsp", "atmosphere/contents/0100000000001000/exefs.nsp"),
     ("overlay/onyxoverlay.nsp", "onyxoverlay.nsp", "atmosphere/contents/010000000000100C/exefs.nsp"),
-    ("loader/onyxloader.nsp", "onyxloader.nsp", "config/onyxshell/onyxloader.nsp"),
+    ("loader/onyxloader.nsp", "onyxloader.nsp", "atmosphere/contents/0100000000001009/exefs.nsp` and `sd:/config/onyxshell/onyxloader.nsp"),
     ("switcher/onyxshell.nro", "onyxshell-switcher.nro", "switch/onyxshell/onyxshell.nro"),
 ]
 
@@ -47,8 +47,14 @@ def main():
             sys.exit(f"missing {src}")
         shutil.copyfile(path, os.path.join(stage, name))
         files.append(os.path.join(stage, name))
-    notes = "Files and where they go on the SD card:\n\n" + "\n".join(
-        f"- `{name}` -> `sd:/{dest}`" for _, name, dest in ASSETS)
+    for name in ("install.bat", "install.ps1"):          # one-click FTP installer travels with the files
+        shutil.copyfile(os.path.join(ROOT, "install", name), os.path.join(stage, name))
+        files.append(os.path.join(stage, name))
+    notes = ("**Install:** download every file into one folder, open the FTP server on the Switch and run `install.bat`. "
+             "Restart the Switch when it's done. Details and manual steps: "
+             f"[Installation](https://github.com/{REPO}#installation).\n\n"
+             "Manual install, file by file:\n\n" + "\n".join(
+                 f"- `{name}` -> `sd:/{dest}`" for _, name, dest in ASSETS))
     cmd = ["gh", "release", "create", tag, "--repo", REPO, "--title", f"onyxshell {v}", "--notes", notes,
            "--target", "main", *files]
     if dry:

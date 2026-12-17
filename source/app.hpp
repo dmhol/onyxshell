@@ -373,6 +373,7 @@ private:
     std::string bridgeResult = "idle";
     std::string updateShown;                            // про яку нову версію вже сповістили
     float updateCheckAt = 0;
+    int updateState = -1;
     bool captureFrame = false;
     float frameWindow = 0, bridgeFps = 0;
     int frameCount = 0;

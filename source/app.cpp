@@ -1172,9 +1172,9 @@ int App::run() {
             if (!v.empty() && v != updateShown) {
                 updateShown = v;
                 notify(i18n::fmt("Доступне оновлення onyxshell %s", v.c_str()));
-                if (zone == ZSet) buildSettings();
             }
         }
+        if (int us = update::status(); us != updateState) { updateState = us; if (zone == ZSet) buildSettings(); }
 
         if (!running) break;                                  // система закриває інтерфейс (вимкнення) — без зайвого кадру
         beginFrame();

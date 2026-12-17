@@ -132,6 +132,8 @@ static const char* const EN[][2] = {
     { "Вимикати звук без навушників", "Mute when headphones are removed" }, { "Коли їх від'єднано, динамік не вмикається сам", "The speaker stays silent after unplugging" },
     { "Не вдалося змінити налаштування", "Could not change the setting" },
     { "Доступне оновлення onyxshell %s", "onyxshell %s is available" }, { "Доступне оновлення", "Update available" },
+    { "Перевірити оновлення", "Check for updates" }, { "Перевірка…", "Checking…" }, { "Доступна %s", "%s available" },
+    { "Найновіша версія", "Up to date" }, { "Не вдалося перевірити", "Check failed" }, { "Сама — раз на добу, коли є інтернет", "Automatically once a day when online" },
     { "github.com/dmhol/onyxshell, розділ Releases", "github.com/dmhol/onyxshell, Releases" },
     { "Екран блокування", "Lock screen" }, { "Після ввімкнення і сну", "After power-on and sleep" },
     { "Перезавантажити в оригінальне меню?", "Restart to the original menu?" }, { "Повернути onyxshell?", "Bring back onyxshell?" },

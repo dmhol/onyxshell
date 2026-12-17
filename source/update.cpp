@@ -25,8 +25,9 @@ constexpr long kDay = 24 * 60 * 60;
 Mutex mx;
 std::string latest;                 // найновіша відома версія з GitHub (порожньо — не знаємо)
 Thread worker;
-bool started = false;
+bool live = false;                  // потік створено (треба дочекатись і закрити)
 volatile bool quit = false;
+volatile State state = Idle;
 
 // "1.0.207" або "v1.0.207" → порівняння по числах
 int compare(const std::string& a, const std::string& b) {
@@ -95,43 +96,61 @@ std::string tagOf(const std::string& body) {
     return body.substr(q1 + 1, q2 - q1 - 1);
 }
 
-void run(void*) {
-    // інтернет може з'явитися не одразу після старту: чекаємо до 10 хвилин
-    for (int i = 0; i < 600 && !quit && !sys::net().connected; i++) svcSleepThread(1'000'000'000ULL);
-    if (quit || !sys::net().connected || !net::up()) return;
-    int status = 0;
-    const std::string body = fetch(status);
-    net::down();
-    std::string tag = status == 200 ? tagOf(body) : "";
-    sys::log("update check: HTTP %d, latest %s", status, tag.empty() ? "-" : tag.c_str());
-    if (status != 200 && status != 404) return;           // мережа чи GitHub не відповіли — спробуємо наступного запуску
-    if (!tag.empty() && tag[0] == 'v') tag.erase(0, 1);
-    save(long(time(nullptr)), tag.empty() ? "-" : tag);   // 404 — релізів ще нема
-    mutexLock(&mx); latest = tag; mutexUnlock(&mx);
+void run(void* arg) {
+    const bool manual = arg != nullptr;
+    // після старту інтернет може з'явитися не одразу: чекаємо до 10 хвилин; ручна перевірка — не чекає
+    for (int i = 0; i < 600 && !manual && !quit && !sys::net().connected; i++) svcSleepThread(1'000'000'000ULL);
+    State result = Failed;
+    if (!quit && sys::net().connected && net::up()) {
+        int status = 0;
+        const std::string body = fetch(status);
+        net::down();
+        std::string tag = status == 200 ? tagOf(body) : "";
+        sys::log("update check: HTTP %d, latest %s", status, tag.empty() ? "-" : tag.c_str());
+        if (status == 200 || status == 404) {                  // 404 — релізів ще нема
+            if (!tag.empty() && tag[0] == 'v') tag.erase(0, 1);
+            save(long(time(nullptr)), tag.empty() ? "-" : tag);
+            mutexLock(&mx); latest = tag; mutexUnlock(&mx);
+            result = !tag.empty() && compare(tag, NXS_VERSION) > 0 ? Available : Latest;
+        }
+    }
+    state = result;
+}
+
+void spawn(bool manual) {
+    if (state == Checking) return;
+    if (live) { threadWaitForExit(&worker); threadClose(&worker); live = false; }
+    state = Checking;
+    if (R_SUCCEEDED(threadCreate(&worker, run, manual ? (void*)1 : nullptr, nullptr, 0x10000, 0x3B, -2))) {
+        if (R_SUCCEEDED(threadStart(&worker))) { live = true; return; }
+        threadClose(&worker);
+    }
+    state = Failed;
 }
 }
 
 void start() {
-    if (started) return;
-    started = true;
+    static bool once = false;
+    if (once) return;
+    once = true;
     long when = 0; char tag[40] = {};
     if (FILE* f = fopen(stateFile, "r")) { if (fscanf(f, "%ld %39s", &when, tag) < 1) when = 0; fclose(f); }
     if (tag[0] && strcmp(tag, "-") != 0) latest = tag;
     const long now = long(time(nullptr));
     if (now > when && now - when < kDay) return;          // уже перевіряли сьогодні
-    if (R_SUCCEEDED(threadCreate(&worker, run, nullptr, nullptr, 0x10000, 0x3B, -2))) {
-        if (R_SUCCEEDED(threadStart(&worker))) return;
-        threadClose(&worker);
-    }
-    started = false;
+    spawn(false);
 }
 
+void checkNow() { spawn(true); }
+
+State status() { return state; }
+
 void stop() {
-    if (!started) return;
+    if (!live) return;
     quit = true;
     threadWaitForExit(&worker);
     threadClose(&worker);
-    started = false;
+    live = false;
 }
 
 std::string available() {
