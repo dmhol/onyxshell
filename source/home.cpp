@@ -128,7 +128,8 @@ void App::drawRow(float dt) {
     const int n = rowN;                                      // форвардер Kefir — у доці, не в ряду
     // над рядом: завантаження чи пошук, інакше — назва гри у фокусі (як на Switch 2; на самій плитці назви немає)
     std::string shelf = loading ? T("Завантаження ігор…") : !query.empty() ? i18n::fmt("Результати для «%s» · B, щоб скинути", query.c_str()) : std::string();
-    if (!shelf.empty() || n == 0) text(shelf, 14, Medium, EDGE, BOTTOM - BIGS - 34, INK2);
+    const float rb = rowBottom();                            // нижній край ряду (док угорі — ряд нижче)
+    if (!shelf.empty() || n == 0) text(shelf, 14, Medium, EDGE, rb - BIGS - 34, INK2);
     if (n == 0) {                                            // нічого на головній — ні тексту, ні рамок: лише фон
         ringA = approach(ringA, 0, dt, 20);
         tileRects.clear();
@@ -159,7 +160,7 @@ void App::drawRow(float dt) {
         t.sp.step(i == gi && zone == ZRow ? 1.f : 0.f, dt, 4.2f, .74f);   // збільшена лише, поки фокус у ряду ігор
         rowFoc[i] = std::clamp(t.sp.x, -.1f, 1.15f);
         float w = SMALL + (BIGS - SMALL) * rowFoc[i];
-        tileRects[i] = { x, BOTTOM - w, w, w };
+        tileRects[i] = { x, rb - w, w, w };
         x += w + GAP;
     }
     ringA = approach(ringA, zone == ZRow ? 1.f : 0.f, dt, 20);
@@ -208,16 +209,18 @@ void App::drawRow(float dt) {
         nameA = approach(nameA, zone == ZRow ? 1.f : 0.f, dt, 12);   // назва — лише, поки фокус у ряду ігор
         const float maxW = 1280 - 2 * EDGE, tw = std::min(maxW, float(textWidth(name, 22, Medium)));
         const float cx = std::clamp(r.x + r.w / 2, EDGE + tw / 2, 1280 - EDGE - tw / 2);   // довга назва не виходить за краї
-        text(name, 22, Medium, cx - tw / 2, BOTTOM - BIGS - 42 + (1 - nameA) * 4, withA(INK, nameA), Left, int(maxW));
+        text(name, 22, Medium, cx - tw / 2, rb - BIGS - 42 + (1 - nameA) * 4, withA(INK, nameA), Left, int(maxW));
     }
     capA = 1;
 }
 
 void App::drawDock(float dt) {
     // Док-капсула під картками по центру (як на Switch 2), збільшена для зручного натискання пальцем.
+    // Згори (налаштування «Положення панелі») — менша, по центру верхнього рядка.
+    const DockGeom& G = dockG();
     const bool inDock = zone == ZDock;
     const int dn = dockN();
-    auto cxOf = [dn](int i) { return 640 + (i - (dn - 1) / 2.f) * DOCK_STEP; };
+    auto cxOf = [dn, &G](int i) { return 640 + (i - (dn - 1) / 2.f) * G.step; };
     // Як у стоковому HOME: рамка не їде між значками, а «вистрибує» на новому — з'являється більшою
     // й пружинисто сідає з перельотом, потім рівно дихає. Значок у фокусі ледь росте, натискання — стискає з відскоком.
     dockRingA = approach(dockRingA, inDock ? 1.f : 0.f, dt, 18);
@@ -225,13 +228,13 @@ void App::drawDock(float dt) {
     for (int i = 0; i < 8; i++) dockIconT[i] += dt;
     if (!inDock) dockLastDi = -1;
     dockPop.step(1.f, dt, 6.f, .42f);
-    const float pad = DOCK_PAD, x0 = cxOf(0) - DOCK_R - pad, x1 = cxOf(dn - 1) + DOCK_R + pad, h = 2 * (DOCK_R + pad);
-    fillRound(x0, DOCK_Y - h / 2, x1 - x0, h, h / 2, rgb(0x000000, 110));   // напівпрозора темна капсула без канта
+    const float pad = G.pad, x0 = cxOf(0) - G.r - pad, x1 = cxOf(dn - 1) + G.r + pad, h = 2 * (G.r + pad);
+    fillRound(x0, G.y - h / 2, x1 - x0, h, h / 2, rgb(0x000000, 110));   // напівпрозора темна капсула без канта
     for (int i = 0; i < dn; i++) {
-        const float cx = cxOf(i), cy = DOCK_Y;
+        const float cx = cxOf(i), cy = G.y;
         const bool f = inDock && di == i;
         dockSp[i].step(f ? 1.06f : 1.f, dt, 6.5f, .4f);
-        const float r = DOCK_R * dockSp[i].x * pressScale("dock", i);
+        const float r = G.r * dockSp[i].x * pressScale("dock", i);
         dockFoc[i] = approach(dockFoc[i], f ? 1.f : 0.f, dt, 16);
         {   // кожен значок має свою коротку анімацію, коли на нього приходить фокус (як у стоковому HOME)
             const int item = dockAt(i);
@@ -248,19 +251,19 @@ void App::drawDock(float dt) {
             }
             nvgSave(vg);
             nvgTranslate(vg, cx, cy + dy); nvgRotate(vg, rot); nvgScale(vg, sc, sc); nvgTranslate(vg, -cx, -cy);
-            icon(item == 4 && kefir ? icons::Kefir : DOCK[item].icon, cx, cy, 30 * r / DOCK_R, mix(withA(INK, .86f), INK, dockFoc[i]));
+            icon(item == 4 && kefir ? icons::Kefir : DOCK[item].icon, cx, cy, G.icon * r / G.r, mix(withA(INK, .86f), INK, dockFoc[i]));
             nvgRestore(vg);
         }
-        hits.push_back({ { cx - DOCK_STEP / 2, cy - h / 2, DOCK_STEP, h }, HDock, i, 0 });
+        hits.push_back({ { cx - G.step / 2, cy - h / 2, G.step, h }, HDock, i, 0 });
     }
     if (dockRingA > .01f) {
-        const float r = (DOCK_R * dockSp[di].x * pressScale("dock", di) + 6) * dockPop.x;
+        const float r = (G.r * dockSp[di].x * pressScale("dock", di) + G.pad * .6f) * dockPop.x;
         const float ccx = cxOf(di);
-        shimmerStroke(dockRingA, ccx - r, DOCK_Y - r, 2 * r, 2 * r, [&] { nvgCircle(vg, ccx, DOCK_Y, r - FOCUS_W / 2); });   // перелив, як у рамки плиток
+        shimmerStroke(dockRingA, ccx - r, G.y - r, 2 * r, 2 * r, [&] { nvgCircle(vg, ccx, G.y, r - FOCUS_W / 2); });   // перелив, як у рамки плиток
     }
     dockLabelA = approach(dockLabelA, inDock ? 1.f : 0.f, dt, 14);
     if (dockLabelA > .01f)
-        textMid(dockAt(di) == 4 && kefir ? std::string("Kefir Hub") : T(DOCK[dockAt(di)].name), 15, Medium, cxOf(di), DOCK_Y + DOCK_R + 25 + (1 - dockLabelA) * 6, withA(INK, dockLabelA), Center);
+        textMid(dockAt(di) == 4 && kefir ? std::string("Kefir Hub") : T(DOCK[dockAt(di)].name), 15, Medium, cxOf(di), G.y + G.r + 25 + (1 - dockLabelA) * 6, withA(INK, dockLabelA), Center);
 }
 
 void App::drawHints() {

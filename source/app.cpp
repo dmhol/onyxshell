@@ -757,8 +757,13 @@ void App::press(u64 k) {
         return;
     }
     if ((k & HidNpadButton_R) && (zone == ZRow || zone == ZDock || zone == ZTop)) { openLibrary(); return; }   // R — бібліотека
+    // Порядок зверху вниз: профіль, ряд, док — або профіль, док, ряд, коли док угорі (налаштування «Положення панелі»)
+    const bool dockUp = cfg.dockTop;
+    auto toDock = [&] { zone = ZDock; snd::play(di == DOCK_ALBUM ? snd::AlbumFocus : snd::AppletFocus); };
+    auto toTop = [&] { zone = ZTop; snd::play(snd::AccFocus); };
     if (zone == ZTop) {
-        if (k & (HidNpadButton_AnyDown | HidNpadButton_B)) zone = ZRow;
+        if ((k & HidNpadButton_AnyDown) && dockUp) toDock();
+        else if (k & (HidNpadButton_AnyDown | HidNpadButton_B)) zone = ZRow;
         else if (k & HidNpadButton_A) { pressFx("top"); later([this] { openProfiles(); }); }
     } else if (zone == ZRow) {
         if (k & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight)) {
@@ -767,9 +772,9 @@ void App::press(u64 k) {
             if (k & HidNpadButton_AnyLeft) gi = std::max(0, gi - 1);
             if (k & HidNpadButton_AnyRight) gi = std::min(n - 1, gi + 1);
         } else if (k & HidNpadButton_AnyUp) {
-            zone = ZTop; snd::play(snd::AccFocus);
+            if (dockUp) toDock(); else toTop();
         } else if (k & HidNpadButton_AnyDown) {
-            zone = ZDock; snd::play(di == DOCK_ALBUM ? snd::AlbumFocus : snd::AppletFocus);
+            if (dockUp) snd::play(snd::Limit); else toDock();
         }
         if ((k & HidNpadButton_A) && n) { pressFx("tile" + std::to_string(gi)); int g = gi; later([this, g] { appNro.clear(); launch(g); }, .16f); }
         const bool nroTile = n && !tiles[view[gi]].nro.empty();          // .nro на головній: без видалення з головної
@@ -784,6 +789,8 @@ void App::press(u64 k) {
             if ((k & HidNpadButton_AnyRight) && di >= dockN() - 1) snd::play(snd::Limit);
             else if (k & HidNpadButton_AnyRight) di = std::min(dockN() - 1, di + 1);
         } else if (k & HidNpadButton_AnyUp) {
+            if (dockUp) toTop(); else zone = ZRow;
+        } else if ((k & HidNpadButton_AnyDown) && dockUp) {
             zone = ZRow;
         }
         if (k & HidNpadButton_B) zone = ZRow;
@@ -878,7 +885,7 @@ void App::input(float dt) {
                     libDragStart = libScroll;
                 }
             }
-            else if (zone != ZModal && zone != ZSet && ty > BOTTOM - BIGS - 40 && ty < BOTTOM + 20 && rowN > 0) drag = DRow;
+            else if (const float rb = rowBottom(); zone != ZModal && zone != ZSet && ty > rb - BIGS - 40 && ty < rb + 20 && rowN > 0) drag = DRow;
         }
         if (std::fabs(tx - tx0) > 12 || std::fabs(ty - ty0) > 12) dragMoved = true;
         if (drag == DRow && dragMoved) dragOff = tx - tx0;

@@ -204,6 +204,7 @@ static const char* const EN[][2] = {
     { "Збереження оброблено", "Save operation completed" },
     { "Підтвердити", "Confirm" }, { "Увімкнути", "Enable" },
     { "Колір акценту", "Accent color" }, { "Фон", "Background" }, { "Затемнення фону", "Background dimming" },
+    { "Положення панелі", "Dock position" }, { "Знизу", "Bottom" }, { "Зверху", "Top" },
     // вибір фону
     { "Знімок", "Screenshot" }, { "З Альбому", "From Album" }, { "Зробити фоном", "Set as background" },
     { "Видалити фон?", "Delete this background?" }, { "Не вдалося видалити файл", "Couldn't delete the file" },

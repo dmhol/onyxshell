@@ -69,6 +69,8 @@ void App::buildSettings() {
         SetItem dim = choice(T("Затемнення фону"), std::to_string(cfg.dim) + "%", [this](int d) { cfg.dim = std::clamp(cfg.dim + 10 * d, 0, 90); markDirty(); });
         dim.pct = cfg.dim;
         s.items.push_back(dim);
+        s.items.push_back(choice(T("Положення панелі"), cfg.dockTop ? T("Зверху") : T("Знизу"), [this](int d) {
+            if (d % 2) { cfg.dockTop = !cfg.dockTop; markDirty(); } }, { T("Знизу"), T("Зверху") }, cfg.dockTop ? 1 : 0));
         s.items.push_back(toggle(T("Вібрація при навігації"), cfg.haptics, [this](int) { cfg.haptics = !cfg.haptics; markDirty(); }));
         s.items.push_back(toggle(T("Екран блокування"), cfg.lockScreen, [this](int) { cfg.lockScreen = !cfg.lockScreen; markDirty(); }));
         s.items.back().sub = T("Після ввімкнення і сну");

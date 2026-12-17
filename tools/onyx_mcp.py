@@ -131,7 +131,8 @@ def read_build():
     if b[16:20] != b"NRO0" or b[off:off+4] != b"ASET" or off+56 > len(b):
         raise ValueError("Not a shell build")
     nacp, size, rom, length = struct.unpack_from("<4Q", b, off+24)
-    if (size != 16384 or b[off+nacp:off+nacp+10] != b"onyxshell\0" or not length
+    title = b[off+nacp:off+nacp+11]                      # "Onyx Shell" since 1.0.217, "onyxshell" before
+    if (size != 16384 or not (title == b"Onyx Shell\0" or title[:10] == b"onyxshell\0") or not length
             or off+rom+length != len(b) or b"sdmc:/config/onyxshell/bridge.key" not in b[:off]):
         raise ValueError("Expected the OnyxShell UI build with Bridge")
     return b

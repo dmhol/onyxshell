@@ -17,6 +17,7 @@ struct Config {
     bool haptics = true;
     bool sounds = true;
     bool lockScreen = true;     // екран блокування після ввімкнення і сну (як «Блокування HOME-меню» у стоку)
+    bool dockTop = false;       // док-панель угорі (менша, між аватаром і статусом), інакше — під рядом ігор
     bool developer = false;
     bool bridgeEnabled = false;
     int lang = 0;          // мова оболонки: 0 — українська, 1 — English
@@ -47,6 +48,7 @@ struct Config {
             else if (k == "haptics") haptics = v == "1";
             else if (k == "sounds") sounds = v == "1";
             else if (k == "lock") lockScreen = v == "1";
+            else if (k == "docktop") dockTop = v == "1";
             else if (k == "developer") developer = v == "1";
             else if (k == "bridge") bridgeEnabled = v == "1";
             else if (k == "lang") lang = atoi(v.c_str());
@@ -67,6 +69,7 @@ struct Config {
         FILE* f = fopen(kPath, "w");
         if (!f) return;
         fprintf(f, "accent=%d\nbackground=%s\ndim=%d\nsort=%d\nhaptics=%d\nsounds=%d\nlock=%d\nlang=%d\n", accent, background.c_str(), dim, sort, haptics ? 1 : 0, sounds ? 1 : 0, lockScreen ? 1 : 0, lang);
+        if (dockTop) fprintf(f, "docktop=1\n");
         if (developer) fprintf(f, "developer=1\n");
         if (developer && bridgeEnabled) fprintf(f, "bridge=1\n");
         for (auto id : hidden) fprintf(f, "hide=%016llX\n", id);

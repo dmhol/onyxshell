@@ -47,7 +47,10 @@ inline const uint32_t PLACEHOLDER[6] = { 0x7a3b34, 0x2f6f5b, 0xa55a36, 0x35658f,
 // збільшений док-капсула знизу під картками; зверху — лише профіль і статус-бар.
 constexpr float SMALL = 216, BIGS = 256, GAP = 16, STEP = SMALL + GAP, EDGE = 64, BOTTOM = 360 + BIGS / 2;
 constexpr float TOP_Y = 54;   // верхній рядок: аватар, вкладки бібліотеки, годинник і батарея
-constexpr float DOCK_Y = 576, DOCK_R = 34, DOCK_STEP = 84, DOCK_PAD = 10;
+// Док-панель: знизу — під рядом ігор; згори — менша, по центру верхнього рядка між аватаром і статусом,
+// а ряд ігор опускається на звільнене місце (rowShift)
+struct DockGeom { float y, r, step, pad, icon, rowShift; };
+constexpr DockGeom DOCK_BOTTOM{ 576, 34, 84, 10, 30, 0 }, DOCK_TOP{ TOP_Y, 22, 58, 6, 21, 56 };
 
 // Пружина (як у системному меню): швидко доходить до цілі з легким перельотом і відскоком.
 struct Spring {
@@ -306,6 +309,8 @@ private:
     bool hasHb = false;                                   // є sdmc:/hbmenu.nro — у верхній панелі й доку кнопка hbmenu
     bool loader = false;                                  // інтерфейс працює всередині onyxloader — .nro відкриваються напряму
     int dockN() const { return hasHb ? DOCK_N : DOCK_N - 1; }
+    const DockGeom& dockG() const { return cfg.dockTop ? DOCK_TOP : DOCK_BOTTOM; }
+    float rowBottom() const { return BOTTOM + dockG().rowShift; }   // нижній край ряду ігор
     int dockAt(int pos) const { return !hasHb && pos >= 4 ? pos + 1 : pos; }   // позиція в доку -> пункт DOCK
     void openKefir();
     void powerDown(bool off);                           // зберегти, екран зі значком, системна послідовність (запасне — bpc)
