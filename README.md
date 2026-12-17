@@ -12,19 +12,15 @@ Onyx Shell replaces the Switch HOME menu. It looks calm: true black for OLED scr
 
 *Edited screenshots. The covers, titles and profile icon are made up.*
 
-## What it's like
+## What it does
 
-You turn on the console and the game you played yesterday is first in line, with a few recent ones next to it. Not a grid of everything you ever installed. The rest of your library is one press of R away: all games, homebrew from the SD card, and collections you make yourself, like "Co-op with a friend" or "Finish by summer".
-
-In the middle of a game you often just want to fix one thing: turn the sound down, the screen up, connect headphones or a second Joy-Con. Hold HOME and a panel slides in from the side. The game doesn't pause and doesn't get pushed to the background.
-
-The same panel has a music player. Drop MP3s into `sd:/music` and grind to your own playlist. The game keeps its sound, and the music has its own volume.
-
-A few things used to need separate apps. Now they sit in the library behind the + button. Before a hard boss you can close the game, back up the save and roll back if it goes wrong. Backups go to `sd:/dumps` in the same format DBI and Kefir Hub use. The same place moves a game between console memory and the SD card, and sets a language for each game.
-
-Any screenshot from the Album can become your background (Settings → Shell → Background). Take a nice shot in a game, and a minute later it's on your home screen. Your own pictures and animated WebP work too.
-
-The menu looks the same in handheld mode and on a TV, where it runs at 1080p. The volume bar, notifications and game launch screen are redrawn in the same style. Menu sounds are read from your own console's firmware, so the download contains nothing copyrighted.
+- **Recent games first.** The rest of the library, homebrew and your collections are one press of R away.
+- **Panel over your game.** Hold HOME for volume, brightness, Wi-Fi, headphones and controllers. The game doesn't pause.
+- **Music while you play.** MP3s in `sd:/music`, with their own volume. The game keeps its sound.
+- **Save backups.** + on a closed game → Actions → Save data. Same format as DBI and Kefir Hub.
+- **Move games between memory and SD card**, manage updates and DLC, set a language per game. Also behind +.
+- **Background from a screenshot.** Any Album shot, your own picture or an animated WebP.
+- **1080p on a TV**, with volume bars and notifications in the same style.
 
 ## Installation
 
