@@ -1,6 +1,7 @@
 #pragma once
 #include <SDL.h>
 #include <string>
+#include <vector>
 #include <functional>
 #include <cstdint>
 #include <algorithm>
@@ -27,15 +28,15 @@ namespace gfx {
 
     bool init();
     void shutdown();
-    void suspend();   // зняти вікно, контекст GPU, шрифти й картинки (перед Альбомом)
-    bool resume();    // підняти знову; усі старі Image недійсні
     bool ready();     // графіка зараз є
     void setDocked(bool docked);
 void beginFrame();
     void setUnderlay(std::function<void()> f);   // малювати до NanoVG (шейдерний фон)
+    void hideUnderlay(bool on);                   // екран повністю закритий (налаштування) — шейдерний фон не рахувати
     void drawTopo(float t);                       // фон «Топографія» шейдером
     bool topoAvailable();
     void endFrame(bool capture = false);
+    void endHidden(std::vector<uint8_t>& rgba);  // закінчити кадр, не показуючи: пікселі W×H, рядки знизу вгору
 
     enum Weight { Regular = 0, Medium = 1, Semi = 2 };
     enum Align { Left = 0, Center = 1, Right = 2 };
@@ -60,13 +61,13 @@ void beginFrame();
 
     struct Image { int id = 0, w = 0, h = 0; uint32_t tone = 0; explicit operator bool() const { return id != 0; } };   // tone — яскравий колір картинки (для акценту від гри)
     Image imageFromMemory(const void* data, size_t size, bool nearest = false);
+    // Лише процесор, без OpenGL — можна з будь-якого потоку: розпакувати обкладинку в RGBA і порахувати її колір
+    bool  decodeCover(const void* data, size_t size, int& w, int& h, std::vector<uint8_t>& px, uint32_t& tone);
     Image imageFromFile(const char* path, bool nearest = false);
-    Image imageBlurredFromMemory(const void* data, size_t size);   // розмита копія (16×16, плавно розтягується)
     Image imageRGBA(int w, int h, const uint8_t* rgba, bool nearest);
     void  updateImage(const Image& img, const uint8_t* rgba);
     void  freeImage(Image& img);
     void  image(const Image& img, float x, float y, float w, float h, float radius = 0, float alpha = 1);
-    void  imageTint(const Image& img, float x, float y, float w, float h, Color tint);   // для білих іконок
     void  imageCover(const Image& img, float alpha = 1);                                   // на весь екран
     void  imageFill(const Image& img, float x, float y, float w, float h, float radius, float alpha = 1);   // заповнити рамку з обрізанням, як cover
     // Мініатюра, намальована в окрему текстуру (до beginFrame, не всередині кадру): спершу under — шейдер на всю текстуру,

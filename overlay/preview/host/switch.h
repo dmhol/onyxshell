@@ -50,8 +50,14 @@ inline Result threadStart(Thread*) { return 1; }
 inline Result threadWaitForExit(Thread*) { return 0; }
 inline Result threadClose(Thread*) { return 0; }
 inline void mutexInit(Mutex*) {} inline void mutexLock(Mutex*) {} inline void mutexUnlock(Mutex*) {}
-typedef struct { int x; } Event;
+typedef struct { Handle revent; } Event;
+inline void eventClose(Event*) {}
 inline Result eventWait(Event*, u64) { return 1; }
+inline bool eventActive(Event*) { return false; }
+inline Result svcWaitSynchronization(s32*, const Handle*, s32, u64) { return 1; }
+#define R_VALUE(r) (r)
+#define KERNELRESULT(x) 0xEA01
+inline Event* appletGetMessageEvent() { return nullptr; }
 inline void eventClear(Event*) {}
 inline void eventLoadRemote(Event*, Handle, bool) {}
 #define memalign(a, s) _aligned_malloc((s), (a))
@@ -63,6 +69,7 @@ inline SmServiceName smEncodeName(const char* n) { SmServiceName s{}; strncpy(s.
 inline Result smInitialize() { return 0; } inline void smExit() {}
 inline Result smGetService(Service*, const char*) { return 1; }
 inline Result smRegisterService(Handle*, SmServiceName, bool, s32) { return 1; }
+inline Result smGetServiceOriginal(Handle*, SmServiceName) { return 1; }
 inline void serviceClose(Service*) {}
 enum { SfOutHandleAttr_HipcCopy = 1, SfBufferAttr_In = 1, SfBufferAttr_Out = 2, SfBufferAttr_HipcMapAlias = 4 };
 #define serviceDispatch(s, id, ...) (::Result)1
@@ -110,6 +117,7 @@ inline Service* appletGetServiceSession_Functions() { static Service s; return &
 enum { HidNpadButton_A = 1 << 0, HidNpadButton_B = 1 << 1, HidNpadButton_L = 1 << 6, HidNpadButton_R = 1 << 7,
        HidNpadButton_ZL = 1 << 8, HidNpadButton_ZR = 1 << 9,
        HidNpadButton_AnyLeft = 1 << 12, HidNpadButton_AnyUp = 1 << 13, HidNpadButton_AnyRight = 1 << 14, HidNpadButton_AnyDown = 1 << 15 };
+enum : u64 { HidNpadButton_StickLLeft = 1ULL << 16, HidNpadButton_StickLUp = 1ULL << 17, HidNpadButton_StickLRight = 1ULL << 18, HidNpadButton_StickLDown = 1ULL << 19, HidNpadButton_StickRLeft = 1ULL << 20, HidNpadButton_StickRUp = 1ULL << 21, HidNpadButton_StickRRight = 1ULL << 22, HidNpadButton_StickRDown = 1ULL << 23 };
 enum HidNpadIdType { HidNpadIdType_No1 = 0, HidNpadIdType_Handheld = 0x20 };
 enum HidNpadStyleTag { HidNpadStyleTag_NpadFullKey = 1, HidNpadStyleTag_NpadHandheld = 2, HidNpadStyleTag_NpadJoyDual = 4, HidNpadStyleTag_NpadSystemExt = 1 << 29 };
 enum { HidNpadStyleSet_NpadStandard = 0x1F };
@@ -215,6 +223,7 @@ enum ViLayerStack { ViLayerStack_Default = 0, ViLayerStack_Lcd, ViLayerStack_Scr
 enum { PIXEL_FORMAT_RGBA_8888 = 1, PIXEL_FORMAT_RGBA_4444 = 7 };
 inline Result viInitialize(ViServiceType) { return 0; } inline void viExit() {}
 inline Result viOpenDefaultDisplay(ViDisplay*) { return 0; }
+inline Result viGetDisplayVsyncEvent(ViDisplay*, Event*) { return 1; }
 inline Result viCreateManagedLayer(const ViDisplay*, ViLayerFlags, u64, u64*) { return getenv("ONYX_FALLBACK") ? 0x123 : 0; }   // ONYX_FALLBACK=1 — перевірити запасний шлях
 inline Result viCreateLayer(const ViDisplay*, ViLayer*) { return 0; }
 inline Result viSetLayerScalingMode(ViLayer*, ViScalingMode) { return 0; }

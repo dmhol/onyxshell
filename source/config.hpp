@@ -20,6 +20,9 @@ struct Config {
     bool dockTop = false;       // док-панель угорі (менша, між аватаром і статусом), інакше — під рядом ігор
     bool developer = false;
     bool bridgeEnabled = false;
+    // Інтерфейс закривається перед кожною грою й стартує заново: що має це пережити
+    std::string user;           // вибраний профіль (hex; після ввімкнення консолі — останній, хто грав)
+    std::string updateShown;    // про яку нову версію вже сповістили
     int lang = 0;          // мова оболонки: 0 — українська, 1 — English
     // Що показує головний ряд (перемикається кнопкою X у бібліотеці):
     std::vector<unsigned long long> hidden;   // ігри, прибрані з головної
@@ -52,6 +55,8 @@ struct Config {
             else if (k == "developer") developer = v == "1";
             else if (k == "bridge") bridgeEnabled = v == "1";
             else if (k == "lang") lang = atoi(v.c_str());
+            else if (k == "user") user = v;
+            else if (k == "updshown") updateShown = v;
             else if (k == "hide") hidden.push_back(strtoull(v.c_str(), nullptr, 16));
             else if (k == "show") shown.push_back(strtoull(v.c_str(), nullptr, 16));
             else if (k == "pin") {                        // pin=порядок|шлях
@@ -72,6 +77,8 @@ struct Config {
         if (dockTop) fprintf(f, "docktop=1\n");
         if (developer) fprintf(f, "developer=1\n");
         if (developer && bridgeEnabled) fprintf(f, "bridge=1\n");
+        if (!user.empty()) fprintf(f, "user=%s\n", user.c_str());
+        if (!updateShown.empty()) fprintf(f, "updshown=%s\n", updateShown.c_str());
         for (auto id : hidden) fprintf(f, "hide=%016llX\n", id);
         for (auto id : shown) fprintf(f, "show=%016llX\n", id);
         for (auto& p : pins) fprintf(f, "pin=%llu|%s\n", p.first, p.second.c_str());

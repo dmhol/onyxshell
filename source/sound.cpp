@@ -317,6 +317,18 @@ void fadeForPower() {
     mutexLock(&audioMx); fade.start(); mutexUnlock(&audioMx);
 }
 
+// Перед закриттям інтерфейсу: дати дограти звуку дії (запуск, повернення в гру), але не довше 0,2 с
+void drain() {
+    for (int i = 0; i < 20 && devOpen; i++) {
+        mutexLock(&audioMx);
+        bool busy = false;
+        for (auto& v : voices) busy |= v.d != nullptr;
+        mutexUnlock(&audioMx);
+        if (!busy) return;
+        svcSleepThread(10'000'000ULL);
+    }
+}
+
 void suspend() {
     if (!devOpen) return;
     audioRun.store(false, std::memory_order_relaxed);
@@ -329,11 +341,23 @@ void suspend() {
     mutexUnlock(&audioMx);
     devOpen = false;
 }
+// Архів звуків розбирає окремий потік, і меню його не чекає: звук, потрібний раніше, зіграє, щойно все готове.
+static std::atomic<bool> starting{ false };
+static std::atomic<int> early{ -1 };
+void expect() { starting = true; }
+bool start() {
+    const bool ok = init();
+    starting = false;
+    if (const int id = early.exchange(-1); id >= 0) play(Id(id));
+    return ok;
+}
+
 void resume() { if (loadedOk && !devOpen) openDevice(); }
 
 void play(Id id) {
     if (id >= 0 && id < Count && (!strncmp(kNames[id], "Startup", 7) || !strncmp(kNames[id], "Ent", 3)))
         sys::log("sound %s", kNames[id]);                    // звуки відкриття/входу — у журнал (звіряти зі стандартним меню); рух фокусу — ні
+    if (starting) { early = int(id); return; }
     if (!devOpen || !enabled || id < 0 || id >= Count || pcms[id].lr.empty()) return;
     mutexLock(&audioMx);
     Voice* slot = &voices[0];

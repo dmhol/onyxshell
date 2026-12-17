@@ -1,3 +1,4 @@
+#include "ports.hpp"
 #include "app.hpp"
 #include "history.hpp"
 #include <algorithm>
@@ -83,7 +84,7 @@ void App::audioItems(SetSection& s) {
     toggle.kind = SToggle; toggle.on = enabled;
     items.push_back(std::move(toggle));
     if (!enabled) { stopAudioScan(); return; }
-    if (!audioReady) audioReady = hosversionAtLeast(13,0,0) && sys::serviceExists("btm:sys") && R_SUCCEEDED(btmsysInitialize());
+    if (!audioReady) audioReady = hosversionAtLeast(13,0,0) && ports::exists("btm:sys") && R_SUCCEEDED(btmsysInitialize());
     if (!audioReady) { items.push_back(row(T("Недоступно"), "")); return; }
     bool connecting = false;
     btmsysIsConnectingAudioDevice(&connecting);

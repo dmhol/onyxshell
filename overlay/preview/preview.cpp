@@ -1,6 +1,8 @@
 // Перегляд onyxoverlay на ПК: той самий код (source/main.cpp, source/gfx.cpp) з заглушками системних функцій (host/switch.h).
 // Кадри пишуться в out/*.rgba (сирі RGBA 520×720); preview.py кладе їх на фон гри й зберігає PNG.
 // Збирати: python preview/preview.py (викликає компілятор Visual Studio).
+#define LOCK_CARD_PATH "out/lock_game.bin"
+#define LOCK_BG_PATH "out/lock_bg.bin"
 #include "host/switch.h"
 #include <string>
 #include <chrono>
@@ -111,6 +113,22 @@ int main(int argc, char** argv) {
     settle([](float dt) { drawLaunch(dt); }, 3); dump("11_launch_a_apart");          // ~0,05 с: половинки розсунуті
     settle([](float dt) { drawLaunch(dt); }, 37); dump("11_launch_b_snap");          // ~0,64 с: клацнули
     settle([](float dt) { drawLaunch(dt); }, 188); dump("11_launch_c_part");         // ~3,65 с: розходяться перед наступним «клац»
+    { std::vector<u8> px(256 * 256 * 4);
+      for (int y = 0; y < 256; y++) for (int x = 0; x < 256; x++) { u8* p = &px[(y * 256 + x) * 4]; p[0] = u8(x); p[1] = u8(90 + y / 3); p[2] = u8(255 - y); p[3] = 255; }
+      lockcard::write(0x0100000000010000ULL, 0, "Дуже довга назва гри, яка не вміститься", px.data(), 256, 256); }
+    {   // умовний фон: темний градієнт із тонкими лініями — видно і різкість, і переходи кольору
+        std::vector<u8> px(size_t(1280) * 720 * 4);
+        for (int y = 0; y < 720; y++) for (int x = 0; x < 1280; x++) {
+            u8* p = &px[(size_t(719 - y) * 1280 + x) * 4];
+            const float l = std::fabs(std::fmod(y + 60 * std::sin(x * .006f) + 30 * std::sin(x * .017f), 90.f) - 45) < .8f ? .3f : 0;
+            const float c[3] = { 19, 33 + x / 90.f, 45 + y / 40.f }, w[3] = { 159, 179, 189 };
+            for (int k = 0; k < 3; k++) p[k] = u8(c[k] + (w[k] - c[k]) * l);
+            p[3] = 255;
+        }
+        lockbg::write("test", px.data());
+    }
+    lockLoad(); refresh(); lk.app = 0x0100000000010000ULL; lk.on = lk.status = true; lk.n = 0; lockDraw(); lockDraw(); lk.n = 2; lockDraw(true); dump("19_lock"); lockDrop();
+    lk.on = lk.plain = true; lk.a = .5f; lockShow(); dump("20_cover"); lockDrop(); gfx::clearShown();     // екран блокування після сну з гри
     gfx::setLayerX(LX);                                                      // стани батареї в рядку статусу
     host::pct = 9;   open(); settle([](float dt) { draw(dt); }, 20); dump("12_battery_low");
     host::pct = 64; host::charger = true; open(); settle([](float dt) { draw(dt); }, 20); dump("13_battery_charging");
@@ -122,6 +140,7 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 4; i++) { host::extraNs += 50'000'000ULL; drawMusic(.05f, music::view(), true); }
     dump("15b_music_partial");
     player.row = 2; settle([](float dt) { drawMusic(dt, music::view(), false); }); dump("16_music_volume");
+    music::volume(100); settle([](float dt) { drawMusic(dt, music::view(), false); }); dump("16b_music_volume_max"); music::volume(45);
     player.row = 0; settle([](float dt) { drawMusic(dt, music::view(), false); }); dump("17_music_seek");
     music::fake.playing = false; player.row = 4; player.amp = 0;
     settle([](float dt) { drawMusic(dt, music::view(), false); }); dump("18_music_paused_list");

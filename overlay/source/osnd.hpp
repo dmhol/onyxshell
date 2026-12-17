@@ -29,6 +29,9 @@ inline Voice g_voices[6];
 inline AudioOutBuffer g_buf[BUFS];
 inline s16* g_mem[BUFS];
 
+inline u64 lastUse = 0;                          // коли щось звучало востаннє (закриття аудіо за бездіяльністю)
+inline void touch() { lastUse = armGetSystemTick(); }
+
 inline void fill(s16* out) {
     memset(out, 0, FRAMES * 4);
     mutexLock(&g_mx);
@@ -94,6 +97,7 @@ inline bool init(bool forMusic=false) {
     g_run = true;
     if (R_FAILED(threadCreate(&g_thread, loop, nullptr, nullptr, 0x4000, 0x26, -2)) || R_FAILED(threadStart(&g_thread))) { g_run = false; return false; }
     g_ok = true;
+    touch();
     return true;
 }
 
@@ -103,21 +107,34 @@ inline void fadeForPower() {
     stopAt = armGetSystemTick() + armNsToTicks(250000000);
 }
 
-inline void tickPower() {
-    if (!stopAt || armGetSystemTick() < stopAt) return;
-    stopAt = 0;
-    music::pause();
-    g_run = false;
-    threadWaitForExit(&g_thread);
-    threadClose(&g_thread);
-    audoutStopAudioOut();
-    audoutExit();
+// Закрити аудіовихід повністю (потік, сесію). init() відкриє знову, коли знадобиться.
+inline void closeAudio() {
+    if (!g_ok && !audioUp) return;
+    if (g_ok) { g_run = false; threadWaitForExit(&g_thread); threadClose(&g_thread); }
+    if (audioUp) { audoutStopAudioOut(); audoutExit(); }
     audioUp = g_ok = false;
     for (auto& v : g_voices) v = {};
 }
 
+inline void tickPower() {
+    if (!stopAt || armGetSystemTick() < stopAt) return;
+    stopAt = 0;
+    music::pause();
+    closeAudio();
+}
+
+// Аудіовихід тримаємо відкритим, лише поки щось може звучати (панель, музика). Відкритий постійно, він заважав
+// системі призупинити й відновити звук гри під час сну — після пробудження гра не поверталась, звук зникав.
+inline void closeIfIdle(bool busy) {
+    if (!g_ok) return;
+    if (busy) { touch(); return; }
+    if (armTicksToNs(armGetSystemTick() - lastUse) > 2'000'000'000ULL) closeAudio();
+}
+
 inline void play(snd::Id id) {
-    if (!g_ok || !g_enabled) return;
+    if (!g_enabled) return;
+    if (!g_ok && !init()) return;                 // аудіовихід закрили за бездіяльністю — відкрити знову
+    touch();
     for (auto& c : g_clips)
         if (c.id == int(id) && !c.lr.empty()) {
             mutexLock(&g_mx);

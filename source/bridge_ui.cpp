@@ -52,7 +52,7 @@ void App::bridgeInput(float dt) {
         return;
     }
     // Never capture pairing codes or confirm any dialog from a remote input.
-    if (zone == ZModal || modalA > .001f || pending || touching || !inFront || bridge::saveBusy()) {
+    if (zone == ZModal || modalA > .001f || pending || touching || bridge::saveBusy()) {
         bridge::reply("Wait for the foreground UI, dialog or gesture", false);
         return;
     }

@@ -66,7 +66,6 @@ bool App::saveCollections() {
 
 void App::refreshCollections() {
     libScrollTab.resize(tabCount());
-    libFreeRow.assign(tabCount(),-1);
     if (collections.empty()) return;
     std::unordered_map<std::string,CardRef> all;
     for (int t=0; t<2; ++t) for (int i=0; i<countFor(t); ++i) {

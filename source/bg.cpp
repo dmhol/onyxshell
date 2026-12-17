@@ -18,6 +18,9 @@ namespace bg {
 
 static Kind kind = Solid;
 static gfx::Image image;
+static gfx::Image cover, coverOld;
+static float coverFade = 1;
+static bool coverFresh = false;
 
 // ---------------- вибір ----------------
 static bool hasExt(const std::string& n, std::initializer_list<const char*> exts) {
@@ -49,6 +52,7 @@ std::vector<Option> scan() {
         // OLED: на чистому чорному пікселі вимкнені — зерна немає. Суцільні сірі фони прибрано:
         // темні й середні сірі на OLED-панелі виглядають «зернистими»
         { "topo",     "Топографія", Topo,     0x0c1720, "" },
+        { "cover",    "Обкладинка гри", Cover, 0x000000, "" },
         { "contours", "Контури",    Contours, 0x0b151d, "" },
         { "oled",     "Чорний",     Solid,    0x000000, "" },
         { "waves",    "Хвилі", Waves, 0x000000, "" },
@@ -180,7 +184,9 @@ void apply(const Option& o) {
     gfx::setUnderlay(nullptr);
     video::close();
     gfx::freeImage(image);
+    gfx::freeImage(cover); gfx::freeImage(coverOld); coverFade = 1;
     kind = o.kind;
+    coverFresh = kind == Cover;
     if (kind == Image) {
         image = gfx::imageFromFile(o.path.c_str());
         if (image && image.w <= 640) { gfx::Image px = gfx::imageFromFile(o.path.c_str(), true); gfx::freeImage(image); image = px; }
@@ -194,6 +200,10 @@ void apply(const Option& o) {
     }
 }
 
+bool coverWanted() { return kind == Cover && coverFade >= 1; }
+bool coverReset() { const bool r = coverFresh; coverFresh = false; return r; }
+void setCover(const gfx::Image& img) { gfx::freeImage(coverOld); coverOld = cover; cover = img; coverFade = 0; }
+
 bool active() { return kind != Solid; }
 bool dimmable() { return kind != Solid && kind != Topo && kind != Contours; }   // «Топографія» й «Контури» вже темні — затемнення їх не чіпає
 
@@ -201,6 +211,24 @@ static void initStars() {
     if (!stars.empty()) return;
     for (int i = 0; i < 150; i++)
         stars.push_back({ float(rand() % 1280), float(rand() % 720), (rand() % 100) / 70.f + .3f, (rand() % 100) / 16.f + 2, (rand() % 628) / 100.f });
+}
+
+// Розмита обкладинка, що повільно «тече»: два збільшені шари тієї самої картинки пливуть і похитуються назустріч один одному,
+// другий — догори дном і напівпрозорий, тож кольори весь час переливаються. Це лише дві вибірки з крихітної текстури на піксель.
+// Запас масштабу перекриває найбільший зсув і нахил, тому країв картинки не видно.
+static void coverFlow(const gfx::Image& img, float a, float alpha) {
+    if (!img || alpha <= 0) return;
+    auto layer = [&](float scale, float angle, float dx, float dy, float al) {
+        NVGcontext* vg = gfx::vg;
+        const float w = gfx::W * scale, h = gfx::H * scale;
+        nvgSave(vg);
+        nvgTranslate(vg, gfx::W / 2.f + dx, gfx::H / 2.f + dy);
+        nvgRotate(vg, angle);
+        gfx::image(img, -w / 2, -h / 2, w, h, 0, al);
+        nvgRestore(vg);
+    };
+    layer(1.95f, .28f * std::sin(a * .12f), 270 * std::sin(a * .19f), 70 * std::cos(a * .23f), alpha);
+    layer(2.2f, float(M_PI) + .28f * std::sin(a * .10f + 1), 320 * std::sin(a * .16f), 110 * std::sin(a * .21f + 2), alpha * .38f);
 }
 
 // Вбудовані анімації в координатах 1280×720 — і для екрана, і для мініатюр у виборі фону
@@ -259,6 +287,15 @@ static void drawKind(Kind kind, float a, Color accent, Color ink) {
             gfx::fillCircle(x, y, s.r, withA(ink, al));
         }
         break;
+    case Cover:
+        if (!cover) {                                         // обкладинки ще немає (і для мініатюри у виборі фону) — м'яке світло акценту
+            gfx::radial(420, 300, 620, withA(accent, .34f), false);
+            gfx::radial(980, 470, 520, withA(accent, .20f), false);
+            break;
+        }
+        if (coverFade < 1) coverFlow(coverOld, a, 1);
+        coverFlow(cover, a, coverFade * coverFade * (3 - 2 * coverFade));
+        break;
     case Fog: {
         struct B { Color c; float al, fx, fy; } blobs[4] = {
             { accent, .22f, .13f, .17f }, { rgb(0xc0704f), .16f, .09f, .11f }, { ink, .07f, .07f, .05f }, { rgb(0x4fc7b0), .12f, .11f, .08f } };
@@ -274,6 +311,10 @@ static void drawKind(Kind kind, float a, Color accent, Color ink) {
 
 void draw(float t, Color ground, Color accent, Color ink, bool paused) {
     video::paused = paused;
+    if (coverFade < 1) {
+        coverFade = std::min(1.f, coverFade + std::max(0.f, t - lastT) / .35f);
+        if (coverFade >= 1) gfx::freeImage(coverOld);
+    }
     // на паузі анімація завмирає, а не стрибає вперед після повернення
     if (paused) frozenT += 0; else frozenT += t - lastT;
     lastT = t;
@@ -351,12 +392,9 @@ bool filePixels(const Option& o, int tw, int th, int& w, int& h, std::vector<uin
     return true;
 }
 
-// після gfx::suspend() картинки недійсні — просто забуваємо їх (контекст, що їх мав, уже знищено)
-void dropGpu() { image = {}; video::img = {}; }
-
 void shutdown() {
     video::close();
-    gfx::freeImage(image);
+    gfx::freeImage(image); gfx::freeImage(cover); gfx::freeImage(coverOld);
 }
 
 } // namespace bg

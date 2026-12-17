@@ -5,6 +5,12 @@
 // Відкрити: утримати HOME у грі (onyxshell як HOME-меню подає сигнал через службу «onyx:ov») або свайп униз від верхнього краю (як в Android).
 // Сховати: B, свайп угору, HOME, кнопка живлення, торкання поза панеллю. Це єдина панель керування — і в меню, і в грі.
 #include <switch.h>
+#include <sys/stat.h>
+#include "../../source/dates.hpp"
+#include "../../source/lock_card.hpp"
+#include "../../source/lock_bg.hpp"
+#include "../../source/ports.hpp"
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <cstdio>
@@ -95,6 +101,32 @@ void olog(const char* fmt, ...) {
     mutexUnlock(&g_logMtx);
 }
 
+// Сторож (діагностика): головний цикл позначає крок, окремий потік на іншому ядрі пише в журнал, якщо крок стоїть понад 2 с.
+static std::atomic<const char*> g_stage{ "" };
+static std::atomic<u64> g_stageTick{ 0 };
+static Thread g_dog;
+static bool tNoInput = false, tNoOvln = false, tNoAudio = false, tNoLaunch = false;   // діагностика: теки config/onyxshell/test/*
+static void ostage(const char* where) { g_stage.store(where, std::memory_order_relaxed); g_stageTick.store(armGetSystemTick(), std::memory_order_relaxed); }
+static void dogLoop(void*) {
+    bool stuck = false;
+    for (;;) {
+        svcSleepThread(500'000'000ULL);
+        const u64 at = g_stageTick.load(std::memory_order_relaxed);
+        if (!at) continue;
+        const u64 ms = armTicksToNs(armGetSystemTick() - at) / 1'000'000ULL;
+        if (ms > 2000 && !stuck) { stuck = true; olog("watchdog: main loop stuck %lu ms at \"%s\"", (unsigned long)ms, g_stage.load()); }
+        else if (ms <= 2000 && stuck) { stuck = false; olog("watchdog: main loop moving again"); }
+    }
+}
+static void startDog() {
+    for (int core : { 1, 2, -2 }) {
+        if (R_FAILED(threadCreate(&g_dog, dogLoop, nullptr, nullptr, 0x2000, 0x20, core))) continue;
+        if (R_SUCCEEDED(threadStart(&g_dog))) { olog("watchdog: core %d", core); return; }
+        threadClose(&g_dog);
+    }
+    olog("watchdog: not started");
+}
+
 namespace {
 // ---------- кольори (як в onyxshell) ----------
 // Як швидкі налаштування Switch 2 у темній темі: нейтральний сірий фон, світліші рядки, чисто сірий текст
@@ -157,7 +189,7 @@ const char* T(const char* uk) {
     { "Знімок збережено", "Screenshot saved" }, { "Знімок не вдався", "Screenshot failed" }, { "Відео збережено", "Video saved" }, { "Відео не вдалося", "Video failed" },
     { "Температура", "Temperature" },
     { "Передача на Switch", "Sending to Switch" }, { "Передача на ПК", "Sending to PC" }, { "Оновлення оболонки", "Shell update" },
-    { "Готово", "Done" }, { "Помилка", "Failed" }, { " МБ", " MB" },
+    { "Натисни тричі", "Press any button 3 times" }, { "Готово", "Done" }, { "Помилка", "Failed" }, { " МБ", " MB" },
     };
     if (g_lang != 1) return uk;
     for (auto& e : EN) if (!strcmp(e[0], uk)) return e[1];
@@ -166,16 +198,6 @@ const char* T(const char* uk) {
 
 // ---------- система ----------
 // Команди ядру onyxcore: підключення до його служби і є командою (закрити гру, сон, налаштування, живлення, контролери)
-bool coreCommand(const char* name) {
-    Service s;
-    u8 has = 0;                                                 // Atmosphère sm 65100: без цього smGetService чекав би вічно, якщо служби немає
-    const SmServiceName sn = smEncodeName(name);
-    if (R_FAILED((hosversionAtLeast(12, 0, 0) ? tipcDispatchInOut(smGetServiceSessionTipc(), 65100, sn, has)   /* з fw 12 sm говорить TIPC */ : serviceDispatchInOut(smGetServiceSession(), 65100, sn, has))) || !has) return false;
-    if (R_FAILED(smGetService(&s, name))) return false;
-    serviceClose(&s);
-    return true;
-}
-
 // Коротка плашка від onyxshell («гру видалено», «не вдалося запустити»…): один рядок у toast.txt
 std::string loadToast() {
     std::string msg;
@@ -577,7 +599,7 @@ constexpr int ROWS=7;
 constexpr float WAVE_TOP=SEEK_Y-26, WAVE_BOT=TIME_Y+9;
 static_assert(WAVE_BOT + 4 <= CTRL_Y - 27 - 5, "смуга хвилі заходить на кільце фокуса кнопок");
 constexpr float SEEK_X0=22, SEEK_PAD=44;                          // доріжка перемотки: від x+22 до x+MW-22
-constexpr float VOL_X0=56, VOL_PAD=116;                           // доріжка гучності: від x+56 завширшки MW-116
+constexpr float VOL_X0=56, VOL_PAD=84;                            // доріжка гучності: від x+56 завширшки MW-84 (праворуч — місце для рамки фокуса на 100 %)
 }
 
 void musicTab(bool open) {
@@ -660,7 +682,7 @@ void musicAction(int row,int col) {
     player.row=row; player.col=col;
     if (row==1 && col==3) { music::cycle(); return; }
     if (row==2 || row==0) return;
-    if (!osnd::init(true)) { player.unavailable=true; return; }
+    if (tNoAudio || !osnd::init(true)) { player.unavailable=true; return; }
     player.unavailable=false;
     if (row>=3) music::play(row-3);
     else if (col==1) music::toggle();
@@ -747,7 +769,6 @@ void drawMusic(float dt,const music::View& v,bool partial) {
     round(tx0,vy-3,tw,6,3,TRACK);
     if (fv>0) round(tx0,vy-3,std::max(6.f,tw*fv),6,3,INK);
     circle(tx0+tw*fv,vy,10+2*player.volKnob,INK);
-    text(std::to_string(v.volume)+"%",15,Medium,x+MW-18,vy,INK2,Right);
     ui.hits.push_back({x,VOL_Y,MW,VOL_H,4,2,1});
     if (player.row==2) { const float kr=15, kx=tx0+tw*fv; rt[0]=kx-kr-6; rt[1]=vy-kr-6; rt[2]=rt[3]=2*kr+12; rt[4]=kr+6; }
 
@@ -1021,6 +1042,91 @@ void drawLaunch(float dt) {
     }
 }
 
+// ---------- екран блокування після сну з гри ----------
+// Меню стартує понад секунду, тому тут його не чекаємо: блокування показує й приймає сам оверлей, а гра повертається одразу.
+// Закриває гру ще до сну (чорним), на пробудженні малює годинник, дату, стан і «Натисни тричі» там само, де App::drawLock.
+struct LockUi {
+    bool on = false, out = false;
+    bool plain = false, in = false;               // plain — лише фон меню: заслінка переходу гра ↔ меню; in — ще проявляється
+    bool grab = false;                            // кнопки забрано в гри чи меню
+    float a = 1;                                  // прозорість, коли проявляється чи зникає
+    int n = 0; u64 key = 0;                       // скільки разів поспіль натиснуто ту саму кнопку
+    u64 at = 0, polled = 0; bool status = false;
+    std::string clock;
+    u64 app = 0;                                  // гра на екрані (з повідомлення 55)
+    std::string name; bool card = false;          // обкладинка й назва — з картки, яку підготувало меню (lock_card.hpp)
+    u8 *px = nullptr, *cover = nullptr;           // усі намальовані шматки екрана підряд (LOCK_PARTS); обкладинка
+} lk;
+u8* menuBg = nullptr;                             // фон меню (lock_bg.hpp), завжди в пам'яті: перехід не чекає на SD; немає — чорний
+// Шматки екрана: годинник з датою, картка гри, стан, підказка. Весь екран оверлей у пам'яті не тримає.
+struct LockPart { int x, y, h; };
+constexpr int LOCK_RX = 1280 - gfx::W, LOCK_CARD_Y = 540;
+constexpr LockPart LOCK_PARTS[] = { { 0, 110, 260 }, { 0, LOCK_CARD_Y, lockcard::S }, { LOCK_RX, 38, 32 }, { LOCK_RX, 564, 80 } };
+constexpr int LOCK_ROWS = 260 + lockcard::S + 32 + 80;
+
+// hintOnly — переписати лише ці рядки (натискання міняє тільки підказку, перераховувати весь екран не треба)
+void lockShow(bool hintOnly = false) {
+    gfx::Part q[4]; int n = 0, row = 0;
+    if (lk.px) for (auto& p : LOCK_PARTS) { q[n++] = { lk.px + size_t(row) * gfx::W * 4, gfx::W, p.h, p.x, p.y }; row += p.h; }
+    gfx::partsFrame(lk.a, lk.px || lk.plain ? menuBg : nullptr, q, n, hintOnly ? LOCK_PARTS[3].y : 0, hintOnly ? LOCK_PARTS[3].y + LOCK_PARTS[3].h : gfx::H);   // до пробудження — просто чорне
+}
+
+void lockLoad() {
+    if (!menuBg) menuBg = (u8*)malloc(lockbg::SIZE);
+    if (menuBg && !lockbg::read(menuBg)) { free(menuBg); menuBg = nullptr; }
+    olog("menu background %s", menuBg ? "ok" : "none");
+}
+
+void lockDraw(bool hintOnly = false) {
+    if (!lk.px) {
+        lk.px = (u8*)malloc(size_t(gfx::W) * LOCK_ROWS * 4);
+        lk.cover = (u8*)malloc(size_t(lockcard::S) * lockcard::S * 4);
+        lk.card = lk.cover && lk.app && lockcard::read(lk.app, lk.name, lk.cover);
+    }
+    if (!lk.px) { lockShow(); return; }
+    gfx::setActiveRows(gfx::H);
+    auto take = [](int from) {                                     // намальоване в смузі — у свої шматки
+        int row = 0;
+        for (auto& p : LOCK_PARTS) { if (p.x == from) gfx::stripToRgba(lk.px + size_t(row) * gfx::W * 4, gfx::W, p.h, p.y); row += p.h; }
+    };
+    if (!hintOnly) {
+        u64 now = 0; TimeCalendarTime c{}; TimeCalendarAdditionalInfo ai{};
+        gfx::begin();
+        if (okTime && R_SUCCEEDED(timeGetCurrentTime(TimeType_UserSystemClock, &now)) && R_SUCCEEDED(timeToCalendarTimeWithMyRule(now, &c, &ai))) {
+            lk.clock = clockNow();
+            text(lk.clock, 164, Semi, 60, gfx::centerOfTop(128, 164, Semi), INK);
+            text(dates::line(g_lang == 1, ai.wday, c.month, c.day), 28, Medium, 66, 344, INK2);
+        }
+        if (lk.card) {
+            constexpr int S = lockcard::S;
+            gfx::image(lk.cover, S, S, 64, LOCK_CARD_Y, S, S, 20);
+            text(lk.name, 24, Medium, 64 + S + 22, LOCK_CARD_Y + S / 2, INK, Left, gfx::W - (64 + S + 22) - 8);
+        }
+        take(0);
+    }
+    gfx::begin();
+    const float rx = gfx::W - 64;
+    if (lk.status) { ui.clock.clear(); drawStatus(rx, 54); }          // годинник тут великий — у рядку стану його немає
+    text(T("Натисни тричі"), 26, Medium, rx, 588, INK, Right);
+    for (int i = 0; i < 3; i++) gfx::round(rx - 208 + i * 74.f, 628, 60, 12, 6, alpha(INK, i < lk.n ? 1.f : .24f));
+    take(LOCK_RX);
+    lockShow(hintOnly);
+}
+
+void lockDrop() {
+    lk.on = lk.out = lk.status = lk.plain = lk.in = false; lk.n = 0; lk.key = 0; lk.a = 1;
+    free(lk.px); free(lk.cover); lk.px = lk.cover = nullptr; lk.card = false;
+}
+
+// true — розблоковано. Як у меню: тричі та сама кнопка, інша починає рахунок заново
+bool lockPress(u64 key) {
+    if (key == lk.key) lk.n++; else { lk.key = key; lk.n = 1; }
+    if (hapticsOn()) haptics::tick();
+    osnd::play(lk.n >= 3 ? snd::Decide : snd::Focus);
+    lockDraw(true);
+    return lk.n >= 3;
+}
+
 bool animating() {
     if (ui.slide.moving(1)) return true;
     if ((ui.copy || (!player.open && cp.button)) && std::fabs(cp.shown - copyFrac()) > .002f) return true;
@@ -1032,19 +1138,20 @@ bool animating() {
     return (ui.knobB > .002f && ui.knobB < .998f) || (ui.knobV > .002f && ui.knobV < .998f);
 }
 
-enum Act { ActNone, ActHide };
+// ActSleep — сховати панель миттєво (без анімації: під час сну не можна малювати) і лише тоді попросити сон
+enum Act { ActNone, ActHide, ActSleep };
 
 Act activate(int row, int col) {
     switch (row) {
-    case RSleep: pressFx(RSleep); osnd::play(snd::Decide); coreCommand("onyx:slp"); return ActHide;
+    case RSleep: pressFx(RSleep); osnd::play(snd::Decide); return ActSleep;
     case RAuto: pressFx(RAuto); ui.autoB = !ui.autoB; setAutoBrightness(ui.autoB); osnd::play(ui.autoB ? snd::ToggleOn : snd::ToggleOff); break;
     case RPlane: pressFx(RPlane); togglePlane(); osnd::play(ui.plane ? snd::ToggleOn : snd::ToggleOff); break;
-    case RPads: pressFx(RPads); osnd::play(snd::Decide); coreCommand("onyx:pad"); return ActHide;
+    case RPads: pressFx(RPads); osnd::play(snd::Decide); ports::knock(ports::PADS); return ActHide;
     case RSys: {
         const int b = sysBtn(col);
         pressFx(b == 0 ? 8 : 5 + b); osnd::play(snd::Decide);
         if (b == 0) { ui.copy = true; cp.autoOpened = false; ui.ringInit = false; break; }   // вікно передачі файлів
-        if (b == 1) { coreCommand("onyx:set"); return ActHide; }     // налаштування оболонки
+        if (b == 1) { ports::knock(ports::SETTINGS); return ActHide; }     // налаштування оболонки
         ui.power = true; ui.prow = 0; ui.ringInit = false;            // вікно живлення — тут же
         break;
     }
@@ -1054,8 +1161,8 @@ Act activate(int row, int col) {
 
 Act powerAction(int i) {
     pressFx(9 + i); osnd::play(snd::Decide);
-    if (coreCommand(i == 0 ? "onyx:slp" : i == 1 ? "onyx:rbt" : "onyx:off") && i != 0)
-        osnd::fadeForPower();
+    if (i == 0) return ActSleep;
+    if (ports::knock(i == 1 ? ports::REBOOT : ports::OFF)) osnd::fadeForPower();
     return ActHide;
 }
 
@@ -1107,21 +1214,28 @@ int main(int argc, char** argv) {
     loadLang();
     bootGuard();
     olog("onyxoverlay start (system overlay)");
-    { Result r = ovln::init(); olog("ovln:rcv 0x%X", r); }
-    hidsysEnableAppletToGetInput(true);                           // кнопки й дотик — і нам, і грі (поки панель схована)
-    { const bool ok = osnd::init(); osnd::g_enabled = soundsOn(); olog("sounds %s", ok ? "ok" : "off"); }
+    startDog();
+    // Діагностика сну з грою: теки config/onyxshell/test/{noinput,noovln,noaudio,nolaunch} вимикають частини оверлея.
+    // Читаються на старті: щоб застосувати, треба перезавантажити консоль.
+    auto testFlag = [](const char* name) { struct stat st; char p[96]; snprintf(p, sizeof p, "sdmc:/config/onyxshell/test/%s", name); return stat(p, &st) == 0; };
+    tNoInput = testFlag("noinput"); tNoOvln = testFlag("noovln"); tNoAudio = testFlag("noaudio"); tNoLaunch = testFlag("nolaunch");
+    if (tNoInput || tNoOvln || tNoAudio || tNoLaunch) olog("test: off:%s%s%s%s", tNoInput ? " input" : "", tNoOvln ? " ovln" : "", tNoAudio ? " audio" : "", tNoLaunch ? " launch" : "");
+    // Ввід поверх гри потрібен схованій панелі лише заради свайпу від краю екрана. Стоковий оверлей так не робить ніколи,
+    // тож на час сну вимикаємо його (onyx:sl / onyx:wk): система засинає й прокидається в тому самому стані, що зі стоковим.
+    bool asleep = false;
+    auto hiddenInput = [&](bool on) { hidsysEnableAppletToGetInput(on && !tNoInput); };
+    hiddenInput(true);
+    lockLoad();
+    if (!tNoOvln) { Result r = ovln::init(); olog("ovln:rcv 0x%X", r); }
+    if (!tNoAudio) { const bool ok = osnd::init(); osnd::g_enabled = soundsOn(); olog("sounds %s", ok ? "ok" : "off"); }
     const u64 started = armGetSystemTick(); bool guardReset = false;
 
-    // Службові порти: «onyx:ov» — показати панель (лаунчер: «−», утримання HOME, свайп); «onyx:pw» — вікно живлення
-    Handle port = INVALID_HANDLE, portPw = INVALID_HANDLE;
-    const bool okPort = R_SUCCEEDED(smRegisterService(&port, smEncodeName("onyx:ov"), false, 4));
-    const bool okPortPw = R_SUCCEEDED(smRegisterService(&portPw, smEncodeName("onyx:pw"), false, 4));
-    // «onyx:nt» — onyxshell додав сповіщення: плашка
-    Handle portNt = INVALID_HANDLE;
-    const bool okPortNt = R_SUCCEEDED(smRegisterService(&portNt, smEncodeName("onyx:nt"), false, 4));
-    // «onyx:cp» — onyxshell почав передачу файла через Bridge: стан у transfer.txt
-    Handle portCp = INVALID_HANDLE;
-    const bool okPortCp = R_SUCCEEDED(smRegisterService(&portCp, smEncodeName("onyx:cp"), false, 4));
+    ports::Port pPanel, pPower, pToast, pCopy, pQuiet, pWoke, pLock, pLockEnd, pCover, pMenuBg;   // сигнали — source/ports.hpp
+    const std::pair<ports::Port*, const char*> allPorts[] = {
+        { &pPanel, ports::PANEL }, { &pPower, ports::POWER }, { &pToast, ports::TOAST }, { &pCopy, ports::TRANSFER },
+        { &pQuiet, ports::QUIET }, { &pWoke, ports::WOKE }, { &pLock, ports::LOCK }, { &pLockEnd, ports::LOCK_END },
+        { &pCover, ports::COVER }, { &pMenuBg, ports::MENU_BG } };
+    for (auto& [port, name] : allPorts) if (const Result rc = port->open(name); R_FAILED(rc)) olog("port %s: 0x%X", name, rc);
 
     padConfigureInput(8, HidNpadStyleSet_NpadStandard | HidNpadStyleTag_NpadSystemExt);
     PadState pad;
@@ -1131,6 +1245,7 @@ int main(int argc, char** argv) {
     const bool okHome = R_SUCCEEDED(hidsysAcquireHomeButtonEventHandle(&homeEv, false));
     const bool okPower = R_SUCCEEDED(hidsysAcquireSleepButtonEventHandle(&powerEv, false));
 
+    bool lockTouch = false;
     bool visible = false, closing = false, gfxOk = false, touching = false, edgeSwipe = false, buzz = true;
     float lastBright = -1; u64 brightPoll = 0, brightOwnAt = 0;
     float t0x = 0, t0y = 0, tx = 0, ty = 0;
@@ -1142,15 +1257,22 @@ int main(int argc, char** argv) {
         loadLang();
         ACCENT_HEX = theme::readAccent(0x6b9bff); ACCENT = rgb(ACCENT_HEX);
         buzz = hapticsOn();
-        osnd::g_enabled = soundsOn();
-        if (!osnd::g_ok || osnd::g_clips.empty()) osnd::init();                            // файл звуків з'являється після першого старту onyxshell
+        osnd::g_enabled = !tNoAudio && soundsOn();
+        if (!tNoAudio && (!osnd::g_ok || osnd::g_clips.empty())) osnd::init();             // файл звуків з'являється після першого старту onyxshell
+    };
+    auto grabInput = [&] { if (R_FAILED(appletBeginToWatchShortHomeButtonMessage())) takeInput(true); };   // кнопки — лише нам, гра їх не бачить
+    auto releaseInput = [&] {                                     // кнопки — знову грі; ввід собі (для свайпу) вмикаємо наново
+        appletEndToWatchShortHomeButtonMessage();
+        hidsysExit(); hidsysInitialize();
+        if (!asleep) hiddenInput(true);
     };
     auto show = [&](int mode) {                                   // 0 панель, 1 вікно живлення, 2 вікно передачі
         const bool power = mode == 1, copy = mode == 2;
         cp.autoOpened = false;
         if (visible) { if (ui.power != power || ui.copy != copy) { ui.power = power; ui.copy = copy; ui.prow = 0; ui.ringInit = false; dirty = true; } return; }
         if (!gfxOk) { gfxOk = gfx::init(); olog("gfx init: %s%s%s", gfxOk ? "ok" : "FAILED at ", gfx::g_why, gfx::g_fullLayer ? " (applet layer)" : ""); }   // шар — коли панель уперше потрібна
-        if (!gfxOk) return;
+        if (!gfxOk || lk.on) return;                              // заблоковано: панель — після розблокування
+        asleep = false;                                           // панель відкривають — отже, вже прокинулись
         prepare();
         vui.on = false; closing = false;
         if (lui.on) { lui.on = false; launchHide(); }
@@ -1163,7 +1285,7 @@ int main(int argc, char** argv) {
         refresh();
         ui.autoFill = ui.autoB ? 1.f : 0.f; ui.planeFill = ui.plane ? 1.f : 0.f; ui.brightShown = ui.bright; ui.volShown = ui.vol;
         refreshTick = shownAt = armGetSystemTick(); lastSig.clear();
-        if (R_FAILED(appletBeginToWatchShortHomeButtonMessage())) takeInput(true);   // кнопки — лише панелі, гра їх не бачить
+        grabInput();
         dirty = true;
     };
     auto hide = [&] {
@@ -1171,17 +1293,34 @@ int main(int argc, char** argv) {
         if (cp.state == 0) cp.dismissed = true;                   // закрили під час передачі — до затишшя саме не відкриваємо
         player.preview=-1; ui.dragRow=-1;
         visible = false; closing = true;                          // панель плавно від'їжджає (малюється далі), кнопки — одразу грі
-        appletEndToWatchShortHomeButtonMessage();                // кнопки — знову грі; ввід собі вмикаємо наново
-        hidsysExit(); hidsysInitialize();
-        hidsysEnableAppletToGetInput(true);
+        releaseInput();
+    };
+    auto lockRelease = [&] { if (lk.grab) { lk.grab = false; releaseInput(); } };
+    auto blackout = [&] {                                         // чорний екран поверх усього: далі — сон, під ним ядро повертає гру
+        if (!gfxOk) { gfxOk = gfx::init(); olog("gfx init: %s%s%s", gfxOk ? "ok" : "FAILED at ", gfx::g_why, gfx::g_fullLayer ? " (applet layer)" : ""); }
+        if (!gfxOk) return;
+        hide(); closing = vui.on = false;
+        if (lui.on) { lui.on = false; launchHide(); }
+        lockRelease();
+        lockDrop();
+        lk.on = true;
+        gfx::setLayerFull(false);
+        lockShow();
+    };
+    auto unlock = [&] {                                           // ядро віддає екран грі й стукає в «onyx:lh», коли вона вже там
+        olog("unlocked");
+        lockRelease();
+        if (!ports::knock(ports::UNLOCKED)) lk.out = true;
     };
     auto startLaunch = [&] {                                      // екран запуску гри: сигнал ядра або повідомлення 55 від системи
         if (!gfxOk) { gfxOk = gfx::init(); olog("gfx init: %s%s%s", gfxOk ? "ok" : "FAILED at ", gfx::g_why, gfx::g_fullLayer ? " (applet layer)" : ""); }
         if (!gfxOk) return;
         closing = false; vui.on = false;
+        const bool covered = lk.on;                              // під заслінкою переходу: чорний екран запуску стає на її місце одразу
+        lockDrop();
         launchHide();
-        gfx::clearShown();
-        lui.on = true; lui.ready = lui.force = false; lui.t0 = armGetSystemTick(); lui.readyAt = 0; lui.fade = { 0.f, 0.f };
+        if (!covered) gfx::clearShown();
+        lui.on = true; lui.ready = lui.force = false; lui.t0 = armGetSystemTick() - (covered ? armNsToTicks(100'000'000) : 0); lui.readyAt = 0; lui.fade = { 0.f, 0.f };
         lui.stage = splashStage();
         gfx::setLayerFull(false); gfx::setLayerX((1280 - gfx::W) / 2.f);
         olog("launch screen: start (stage %d)", lui.stage);
@@ -1201,35 +1340,111 @@ int main(int argc, char** argv) {
         if (visible) { if (kind == 1) osnd::play(snd::NtfIn); return; }
         if (!gfxOk) { gfxOk = gfx::init(); olog("gfx init: %s%s%s", gfxOk ? "ok" : "FAILED at ", gfx::g_why, gfx::g_fullLayer ? " (applet layer)" : ""); }
         if (!gfxOk) return;
-        if (closing || lui.on) return;
+        if (closing || lui.on || lk.on) return;
         if (!vui.on) { prepare(); vui.on = true; vui.slide = { 0, 0 }; gfx::setLayerFull(false); gfx::setLayerX((1280 - gfx::W) / 2.f); }
         if (kind == 1) osnd::play(snd::NtfIn);
         vui.kind = kind; vui.icon = icon; vui.text = text;
         vui.until = armGetSystemTick() + armNsToTicks(kind == 1 ? 2'600'000'000ULL : 1'800'000'000ULL);
     };
 
+    // Сховані — спимо, доки щось не станеться: повідомлення am, сповіщення, кнопка, сигнал ядра чи інтерфейсу. Раніше цикл
+    // 33 рази на секунду питав про все це службу am, навіть коли нічого не відбувалось.
+    auto idle = [&](u64 ns) {
+        Handle hs[20]; s32 n = 0;
+        auto add = [&](Handle h) { if (h != INVALID_HANDLE && h != 0) hs[n++] = h; };
+        if (Event* e = appletGetMessageEvent()) add(e->revent);
+        if (Event* e = ovln::event()) add(e->revent);
+        if (okHome) add(homeEv.revent);
+        if (okPower) add(powerEv.revent);
+        for (auto& q : allPorts) add(q.first->h);
+        s32 idx = -1;
+        const u64 from = armGetSystemTick();
+        const Result rc = svcWaitSynchronization(&idx, hs, n, ns);
+        // Подія лишилась піднятою, хоча все вичитано (або помилка): не крутимось без паузи
+        static int instant = 0;
+        instant = armTicksToNs(armGetSystemTick() - from) < 200'000 ? instant + 1 : 0;
+        if (instant > 8 || (R_FAILED(rc) && R_VALUE(rc) != KERNELRESULT(TimedOut))) svcSleepThread(30'000'000);
+    };
+
     for (;;) {
         const u64 now = armGetSystemTick();
         if (!guardReset && armTicksToNs(now - started) > 15'000'000'000ULL) { guardReset = true; bootOk(); }
+        if (pLock.knocked()) blackout();
+        if (pQuiet.knocked()) {
+            ostage("sleep");
+            if (pLock.knocked()) blackout();                      // сигнали подано поспіль: цей міг прийти щойно
+            hide();                                               // якщо панель відкрита — кнопки одразу грі
+            const bool shown = closing || vui.on || lui.on;
+            closing = vui.on = false;
+            if (lui.on) { lui.on = false; launchHide(); }
+            lockRelease();
+            if (shown && !lk.on && gfxOk) gfx::clearShown();
+            if (lk.in) { lk.in = false; lk.a = 1; lockShow(); }   // заслінка ще проявлялась — уві сні анімацій немає
+            music::pause();
+            osnd::closeAudio();
+            hiddenInput(false);
+            asleep = true; touching = false;
+            olog("sleep: quiet");
+            ports::knock(ports::QUIET_OK);                        // ядро чекає на цю відповідь і лише тоді присипляє
+        }
+        if (pWoke.knocked() && asleep) {
+            asleep = false; hiddenInput(true);
+            lk.at = lk.polled = now;
+            const bool locked = lk.on && !lk.plain;
+            if (locked) {
+                prepare();
+                lockDraw();                                       // спершу картинка, стан (батарея, Wi-Fi) — трохи згодом: мережа після сну відповідає не одразу
+                grabInput(); lk.grab = true;
+                padUpdate(&pad);                                  // що вже затиснуто на пробудженні — не натискання
+            }
+            olog("wake%s", locked ? ": locked" : "");
+        }
+        if (pMenuBg.knocked()) lockLoad();
+        if (pCover.knocked()) {
+            if (!gfxOk) { gfxOk = gfx::init(); olog("gfx init: %s%s%s", gfxOk ? "ok" : "FAILED at ", gfx::g_why, gfx::g_fullLayer ? " (applet layer)" : ""); }
+            if (gfxOk && (!lk.on || lk.plain || lk.out)) {        // поверх екрана блокування накривати нічого, хіба що він уже зникає
+                if (lk.on && !lk.plain) { const float a = lk.a; lockDrop(); lk.on = true; lk.a = a; }
+                hide(); closing = vui.on = false;
+                if (lui.on) { lui.on = false; launchHide(); }
+                gfx::setLayerFull(false);
+                if (!lk.on) lk.a = 0;                             // попередня ще зникає — продовжуємо з її прозорості
+                lk.on = lk.plain = lk.in = true; lk.out = false; lk.at = now;
+            } else {
+                // Розблоковано, а меню ще стартує: лишається сам фон
+                if (lk.on && !lk.plain && lk.n >= 3) { lockDrop(); lk.on = lk.plain = true; lk.at = now; lockShow(); }
+                ports::knock(ports::COVERED);
+            }
+        }
+        if (!asleep && lk.on && lk.plain && !lk.in && !lk.out && armTicksToNs(now - lk.at) > 6'000'000'000ULL) { lk.out = true; olog("cover: nobody took the screen"); }
+        if (pLockEnd.knocked() && lk.on) {                 // гра вже на екрані (або меню відкриває ядро) — розчиняємо
+            lockRelease();
+            lk.out = true; lk.in = false;
+        }
+        ostage("haptics");
         haptics::update();
+        ostage("audio power");
         osnd::tickPower();
+        ostage("messages");
         // повідомлення системи для оверлея
         for (u32 msg; R_SUCCEEDED(appletGetMessage(&msg));) {
             olog("message %u", msg);
             if (msg == 21) show(0);                                   // утримання HOME
             else if (msg == 23 || msg == 24) show(1);                  // утримання живлення
             else if (msg == 20 && visible) hide();                        // коротке HOME
+            else if (msg == 20 && lk.grab && !lk.out && lk.n < 3 && armTicksToNs(now - lk.at) > 500'000'000ULL) { if (lockPress(1ULL << 62)) unlock(); }   // не те, що розбудило
             // 55 / 56 / 57 — ShowApplicationLogo / HideApplicationLogo / ForceHideApplicationLogo (перелік uLaunch)
+            else if (msg == 55 && tNoLaunch) olog("logo: skipped (test)");
             else if (msg == 55) {
                 // Як справжній оверлей (команди, які реалізує емулятор Lichii, бо їх кличе overlayDisp): гра може чекати на це,
                 // перш ніж показати перший кадр. Кожен результат — у журнал.
                 u64 logoId = 0;
                 Result r2 = appletGetApplicationIdForLogo(&logoId);
+                lk.app = R_SUCCEEDED(r2) ? logoId : 0;
                 bool hw = false;
                 Result r31 = appletIsHealthWarningRequired(&hw);
                 Result r30 = hw ? appletSetHealthWarningShowingState(false) : 0;
-                Result r70 = hosversionAtLeast(21, 0, 0) ? serviceDispatch(appletGetServiceSession_Functions(), 70) : 0;
-                olog("logo: app %016lX (0x%X), health warning %d (0x%X / 0x%X), cmd70 0x%X", (unsigned long)logoId, r2, int(hw), r31, r30, r70);
+                // Недокументовану IOverlayFunctions 70 (21.0.0+) не шлемо: ігри стартують і без неї.
+                olog("logo: app %016lX (0x%X), health warning %d (0x%X / 0x%X)", (unsigned long)logoId, r2, int(hw), r31, r30);
                 if (!lui.on && !visible) startLaunch();
             }
             else if ((msg == 56 || msg == 57) && lui.on) {
@@ -1238,7 +1453,8 @@ int main(int argc, char** argv) {
             }
         }
         // сповіщення ovln: вичитуємо завжди
-        if (ovln::pending())
+        ostage("notifications");
+        if (!tNoOvln && ovln::pending())
             for (ovln::RawMessage m; ovln::next(m);) {
                 u16 d0 = 0; memcpy(&d0, m.data, 2);
                 switch (m.tag) {
@@ -1270,24 +1486,21 @@ int main(int argc, char** argv) {
                 case 8102: osd(1, 3, T("Відео не вдалося")); break;
                 default: break;
                 }
-                olog("ovln tag %u size %u data %02X %02X %02X %02X", m.tag, m.size, m.data[0], m.data[1], m.data[2], m.data[3]);
+                if (m.tag != 1000 && m.tag != 1004)                        // утримана кнопка гучності — десятки сповіщень, не пишемо на SD кожне
+                    olog("ovln tag %u size %u data %02X %02X %02X %02X", m.tag, m.size, m.data[0], m.data[1], m.data[2], m.data[3]);
             }
-        if (okPort && R_SUCCEEDED(svcWaitSynchronizationSingle(port, 0))) {
-            Handle sess; if (R_SUCCEEDED(svcAcceptSession(&sess, port))) svcCloseHandle(sess);
+        if (pPanel.knocked()) {
             show(0);
         }
-        if (okPortPw && R_SUCCEEDED(svcWaitSynchronizationSingle(portPw, 0))) {
-            Handle sess; if (R_SUCCEEDED(svcAcceptSession(&sess, portPw))) svcCloseHandle(sess);
+        if (pPower.knocked()) {
             show(1);
         }
-        if (okPortNt && R_SUCCEEDED(svcWaitSynchronizationSingle(portNt, 0))) {      // нове сповіщення від onyxshell
-            Handle sess; if (R_SUCCEEDED(svcAcceptSession(&sess, portNt))) svcCloseHandle(sess);
+        if (pToast.knocked()) {      // нове сповіщення від onyxshell
             loadLang();
             const std::string msg = loadToast();
             if (!msg.empty()) osd(1, 4, msg);
         }
-        if (okPortCp && R_SUCCEEDED(svcWaitSynchronizationSingle(portCp, 0))) {      // почалась передача файла
-            Handle sess; if (R_SUCCEEDED(svcAcceptSession(&sess, portCp))) svcCloseHandle(sess);
+        if (pCopy.knocked()) {      // почалась передача файла
             if (cp.state != 0 && armTicksToNs(now - cp.endedAt) > 20'000'000'000ULL) cp.dismissed = false;   // після затишшя — знову саме
             readCopy(now);
             if (cp.state == 0) {
@@ -1308,8 +1521,9 @@ int main(int argc, char** argv) {
         if (cp.button && !visible && !closing && (cp.state == 1 || (cp.state == 2 && cp.seen))) cp.button = false;
         // вікно, яке відкрилось саме, після вдалої передачі ховається (наступний файл відкриє його знову)
         if (visible && ui.copy && cp.autoOpened && cp.state == 1 && armTicksToNs(now - cp.endedAt) > 2'000'000'000ULL) { hide(); continue; }
-        padUpdate(&pad);
-        u64 down = padGetButtonsDown(&pad);
+        ostage("input: buttons");
+        u64 down = 0;
+        if (visible) { padUpdate(&pad); down = padGetButtonsDown(&pad); }   // кнопки потрібні лише відкритій панелі
         static u64 repeatKey=0, repeatAt=0;
         if (visible && player.open && !ui.copy && !ui.power) {
             u64 dirs=HidNpadButton_AnyUp|HidNpadButton_AnyDown|HidNpadButton_AnyLeft|HidNpadButton_AnyRight;
@@ -1319,6 +1533,7 @@ int main(int argc, char** argv) {
         } else repeatKey=0;
         const float dt = std::min(.05f, float(armTicksToNs(now - lastTick)) / 1e9f);
         lastTick = now;
+        ostage("input: home/power");
         const bool homeHit = okHome && R_SUCCEEDED(eventWait(&homeEv, 0));
         const bool powerHit = okPower && R_SUCCEEDED(eventWait(&powerEv, 0));
         if (homeHit) eventClear(&homeEv);
@@ -1326,8 +1541,10 @@ int main(int argc, char** argv) {
         if ((homeHit || powerHit) && armTicksToNs(now - shownAt) > 1'500'000'000ULL) { hide(); continue; }   // не те натискання, що відкрило
 
         // дотик: свайп від правого краю відкриває, свайп управо по панелі — ховає, торкання поза панеллю — ховає
+        ostage("input: touch");
         HidTouchScreenState ts{};
         const bool touchNow = hidGetTouchScreenStates(&ts, 1) && ts.count > 0;
+        ostage("input: touch handling");
         static int listOrigin=0;
         if (touchNow) {
             tx = ts.touches[0].x; ty = ts.touches[0].y;
@@ -1372,19 +1589,61 @@ int main(int argc, char** argv) {
             }
         }
 
+        ostage("audio idle");
+        osnd::closeIfIdle(visible || closing || vui.on || lui.on || music::view().playing);
+        ostage("hidden");
         if (!visible) {
             if (closing) {                                            // панель від'їжджає вправо
                 ui.slide.step(0, dt, 4.2f, 1.f);
+                ostage("draw closing");
                 drawCurrent(dt);
                 if (ui.slide.x < .02f) {
                     closing = false; gfx::clearShown();
                 }
                 continue;
             }
+            if (lk.out) {                                             // розчиняється за 0,2 с
+                lk.a -= dt / .2f;
+                if (lk.a <= 0) { lockDrop(); gfx::clearShown(); } else lockShow();
+                gfx::waitVsync();
+                continue;
+            }
+            if (lk.in) {                                              // накриває за ~0,13 с
+                ostage("cover");
+                lk.a = std::min(1.f, lk.a + dt / .13f);
+                lockShow();
+                gfx::waitVsync();
+                if (lk.a >= 1) { lk.in = false; ports::knock(ports::COVERED); }
+                continue;
+            }
+            if (lk.on && lk.plain) { idle(33'000'000); continue; }
+            if (lk.on && !asleep) {
+                ostage("lock");
+                if (lk.n < 3 && lk.grab) {                        // без grab — лише чорний екран перед сном
+                    constexpr u64 STICKS = HidNpadButton_StickLLeft | HidNpadButton_StickLUp | HidNpadButton_StickLRight | HidNpadButton_StickLDown |
+                                           HidNpadButton_StickRLeft | HidNpadButton_StickRUp | HidNpadButton_StickRRight | HidNpadButton_StickRDown;
+                    padUpdate(&pad);
+                    u64 key = padGetButtonsDown(&pad) & ~STICKS;
+                    if (!key && touchNow && !lockTouch) key = 1ULL << 63;
+                    lockTouch = touchNow;
+                    if (key && lockPress(key)) unlock();
+                    const u64 every = lk.status ? 1'000'000'000ULL : 250'000'000ULL;
+                    if (lk.n < 3 && armTicksToNs(now - lk.polled) > every) {
+                        lk.polled = now;
+                        const u32 pct = ui.pct; const bool chg = ui.charging; const int bars = ui.bars;
+                        ui.pct = batteryPct(); ui.charging = charging();
+                        ui.wifi = wifiOn(); ui.bt = btOn(); ui.plane = !ui.wifi && !ui.bt; ui.bars = wifiBars();
+                        if (!lk.status || pct != ui.pct || chg != ui.charging || bars != ui.bars || lk.clock != clockNow()) { lk.status = true; lockDraw(); }
+                    }
+                }
+                idle(16'000'000);
+                continue;
+            }
             if (lui.on) {                                             // екран запуску гри
+                ostage("draw launch");
                 drawLaunch(dt);
                 if (lui.ready && lui.fade.x < .02f) { lui.on = false; gfx::clearShown(); launchHide(); }
-                svcSleepThread(16'000'000);
+                gfx::waitVsync();
                 continue;
             }
             // яскравість змінилась не з панелі (налаштування оболонки, система) і без автояскравості — той самий повзунок зверху
@@ -1400,13 +1659,17 @@ int main(int argc, char** argv) {
             }
             if (vui.on) {
                 vui.slide.step(now < vui.until ? 1.f : 0.f, dt, 3.8f, .9f);
+                ostage("draw osd");
                 drawOsd(dt);
                 if (now >= vui.until && vui.slide.x < .02f) { vui.on = false; gfx::clearShown(); }
-                svcSleepThread(16'000'000);
+                gfx::waitVsync();
                 continue;
             }
             if (!touchNow) touching = false;
-            svcSleepThread(touching ? 10'000'000 : 30'000'000);       // у спокої — майже не будимось
+            // дотик події не має: поки екран під рукою, дивимось на нього 30 разів на секунду (це лише читання спільної пам'яті).
+            // У доку, уві сні чи без вводу — тільки яскравість, 4 рази на секунду
+            const bool watchTouch = !asleep && !tNoInput && appletGetOperationMode() == AppletOperationMode_Handheld;
+            idle(touching ? 10'000'000 : cp.polling || watchTouch ? 33'000'000 : 250'000'000);
             continue;
         }
 
@@ -1440,6 +1703,11 @@ int main(int argc, char** argv) {
             ui.dragRow = -1; dirty = true;
         }
         if (act == ActHide) { hide(); continue; }
+        if (act == ActSleep) {                                        // сон: панель зникає одразу (без анімації), тоді — команда ядру
+            hide(); closing = false; gfx::clearShown();
+            ports::knock(ports::SLEEP);
+            continue;
+        }
         lastBright = ui.bright; brightOwnAt = now;
 
         // вібрація на кожен рух вибору — як у меню
@@ -1454,15 +1722,17 @@ int main(int argc, char** argv) {
             lastSig = sig; lastPow = int(ui.power);
         }
 
+        ostage("refresh");
         if (armTicksToNs(now - refreshTick) > 1'000'000'000ULL) { refreshTick = now; refresh(); dirty = true; }
+        ostage("draw panel");
         ui.slide.step(1, dt, 3.8f, .9f);
         if (dirty || animating()) { drawCurrent(dt); dirty = false; }
         else if (player.open && !ui.power && !ui.copy && armTicksToNs(now-player.waveTick)>=50'000'000ULL) {
             auto v=music::view();
             if (v.revision!=player.revision) drawMusic(dt,v,false);
             else if (v.playing || player.amp>.01f) drawMusic(dt,v,true);   // після паузи хвиля ще випрямляється
-            else { player.waveTick=now; svcSleepThread(16'000'000); }
-        } else svcSleepThread(16'000'000);
+            else { player.waveTick=now; gfx::waitVsync(); }
+        } else gfx::waitVsync();
     }
     return 0;
 }

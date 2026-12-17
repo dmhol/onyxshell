@@ -7,7 +7,7 @@
 // Фони: кольори, вбудовані анімації і свої файли з SD (картинки й анімовані WebP).
 namespace bg {
 
-enum Kind { Solid, Waves, Contours, Stars, Fog, Topo, Image, Video };
+enum Kind { Solid, Waves, Contours, Stars, Fog, Topo, Cover, Image, Video };
 
 struct Option {
     std::string id;      // що зберігаємо в налаштуваннях
@@ -22,9 +22,12 @@ constexpr const char* kDir = "sdmc:/config/onyxshell/backgrounds";
 std::vector<Option> scan();          // вбудовані + файли з kDir
 void apply(const Option& o);         // завантажує картинку / запускає відео
 void draw(float t, Color ground, Color accent, Color ink, bool paused);
+// Фон «Обкладинка гри»: картинку дає інтерфейс (App::pumpCovers), тут — плавна зміна однієї на іншу
+bool coverWanted();                  // вибрано саме цей фон, і попередня зміна вже завершилась
+bool coverReset();                   // фон щойно ввімкнули: потрібна картинка, навіть якщо гра та сама
+void setCover(const gfx::Image& img);
 bool active();                       // чи є під інтерфейсом щось, крім кольору (тоді малюємо затемнення)
 bool dimmable();                     // чи накладати затемнення фону з налаштувань
-void dropGpu();
 void shutdown();
 
 // вибір фону

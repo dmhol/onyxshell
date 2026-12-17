@@ -31,13 +31,16 @@ void startLoadingGames(AccountUid user, std::vector<GameStamp> known = {});
 bool gamesReady();
 std::vector<Game> takeGames(bool& valid);            // забирає готовий список (один раз після кожного завантаження)
 void refreshStats(std::vector<Game>& games, AccountUid user);
-void refreshRecordTimes(std::vector<Game*>& games);
 
 struct Power { int percent = 0; bool charging = false; bool charger = false; bool docked = false; };
 Power power();
 
 struct Net { bool wifiEnabled = true; bool connected = false; int bars = 0; bool airplane = false; };   // airplane — Wi-Fi і Bluetooth вимкнені (як «Літак» у панелі)
 Net net();
+// Те саме для рядка статусу: останній знімок фонового потоку, без звернень до служб (головний цикл не чекає).
+Power powerNow();
+Net netNow();
+void saveAccent(unsigned rgb);            // колір рамки для onyxoverlay — на SD у фоні
 
 struct Pads {
     bool handheld = true;                 // Joy-Con на консолі — нічого не показуємо
@@ -95,8 +98,6 @@ bool showNetworkSettings();
 bool createUser();
 bool editUserName(AccountUid uid);
 bool deleteProfile(AccountUid uid);
-Result checkService(const char* name, bool& present);
-bool serviceExists(const char* name);
 bool editUserIcon(AccountUid uid);
 bool updateControllers();
 enum Amiibo { AmiiboOwner, AmiiboErase, AmiiboRestore, AmiiboFormat };
@@ -149,21 +150,29 @@ bool showOverlay();
 bool showOverlayPower();
 bool showOverlayNotif();                  // коротка плашка в onyxoverlay (текст — toast.txt)
 bool showOverlayTransfer();               // почалась передача Bridge: onyxoverlay читає transfer.txt
-u64 albumCount();                         // скільки знімків/відео в Альбомі (SD + пам'ять) — для сповіщення «знімок збережено»
 
 // ---- режим заміни HOME-меню (системний аплет) ----
 namespace game {
     int  start(u64 id, u8 startupUser, AccountUid user = {});   // user — уже вибраний профіль; 1 — запущено, 0 — скасовано, -1 — помилка
     bool active();                        // гра запущена (на екрані чи призупинена)
     u64  id();
-    void toForeground();                  // повернутися в гру
+    bool resume();                        // повернутися в гру: ядро віддасть їй екран, коли інтерфейс закриється
     void close();                         // закрити гру
     int  poll();                          // -1 — нічого; інакше гра завершилась (код причини)
 }
-void menuToForeground();
-void sleepNow();
+void sleepNow(bool viaGame);              // сон через ядро; viaGame — ми закриваємось, і засинаємо вже з грою на екрані
+void cancelLoading();                     // інтерфейс закривається: обірвати сканування ігор і .nro
+void syncLockScreen(bool on);             // системний прапорець екрана блокування = наш перемикач
+// Діагностика зависань: stage — де зараз головний цикл; сторож пише в журнал, якщо він стоїть понад 2 с.
+void stage(const char* where);
+void startWatchdog();
+void onCore(int core);                    // перенести поточний потік на інше ядро процесора (стандартно всі — на одному з головним)
+// Меню стартує на кожен HOME, тож старт міряємо: позначки кроків — одним рядком у журнал, коли показано перший кадр.
+void startupMark(const char* step);
+void startupDone();
 bool popEvent(u32& ev);                   // наступне повідомлення системи від ядра (номери — як у am; 1005/1006 — вимкнути/перезавантажити)
 void homeReady();
 u64  homeFlags();                         // homeipc::FlagBoot / FlagAfterAlbum — з чим ядро нас запустило
+u64  homeArg();                           // для FlagGameFailed — id гри, для FlagStartFailed — код помилки
 bool quitRequested();                     // інтерфейс має закритися (Альбом чи hbmenu відкриються після нас)
 }

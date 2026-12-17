@@ -50,6 +50,9 @@ void play(Id id);
 void setEnabled(bool on);
 void fadeForPower();
 void suspend();       // закрити аудіопристрій (перед Альбомом)
+void expect();                            // зараз буде start() в іншому потоці: звуки до його кінця — запам'ятати
+bool start();                              // init() + зіграти те, що просили тим часом
+void drain();                             // дати дограти звуку перед закриттям інтерфейсу
 void resume();
 void shutdown();
 }

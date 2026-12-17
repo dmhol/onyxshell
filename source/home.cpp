@@ -1,6 +1,10 @@
 // Малювання головного екрана: верхній рядок, ряд ігор, меню-значки, підказки, бібліотека, блокування.
 #include "app.hpp"
 #include "icons.hpp"
+#include "covers.hpp"
+#include "lock_card.hpp"
+#include "lock_bg.hpp"
+#include "ports.hpp"
 
 namespace ui {
 
@@ -165,7 +169,6 @@ void App::drawRow(float dt) {
     }
     ringA = approach(ringA, zone == ZRow ? 1.f : 0.f, dt, 20);
 
-    int decodeBudget = 3;
     auto drawTile = [&](int i) {
         Tile& t = tiles[view[i]];
         Rect r = tileRects[i];
@@ -173,10 +176,7 @@ void App::drawRow(float dt) {
         const float ps = pressScale("tile", i), k = std::clamp(rowFoc[i], 0.f, 1.f);
         float w = r.w * ps, h = r.h * ps, tx = r.x + (r.w - w) / 2, ty = r.y + (r.h - h);
         const float rad = R_S;
-        if (!t.icon && !t.tried && decodeBudget > 0 && !t.g.iconJpg.empty()) {
-            t.icon = imageFromMemory(t.g.iconJpg.data(), t.g.iconJpg.size());
-            t.tried = true; decodeBudget--;
-        }
+        wantCover(t);
         if (k > .01f) {                                       // плитка «піднімається»: м'яка тінь під нею
             NVGpaint sh = nvgBoxGradient(vg, tx, ty + 14 * k, w, h, rad, 30, nvgRGBA(0, 0, 0, Uint8(170 * k)), nvgRGBA(0, 0, 0, 0));
             nvgBeginPath(vg); nvgRect(vg, tx - 40, ty - 20, w + 80, h + 80); nvgFillPaint(vg, sh); nvgFill(vg);
@@ -194,6 +194,10 @@ void App::drawRow(float dt) {
     };
     for (int i = 0; i < n; i++) if (i != gi) drawTile(i);
     drawTile(gi);                                             // вибрана — поверх сусідів
+    for (int i = 0; i < n; i++) {                              // сусіди за краєм екрана — наперед, щоб при гортанні вже були
+        const Rect& r = tileRects[i];
+        if ((r.x > 1280 && r.x < 1280 + 5 * STEP) || (r.x + r.w < 0 && r.x + r.w > -3 * STEP)) wantCover(tiles[view[i]]);
+    }
 
     // рамка фокуса — як в оригінальному меню (див. gameRing)
     {
@@ -211,7 +215,6 @@ void App::drawRow(float dt) {
         const float cx = std::clamp(r.x + r.w / 2, EDGE + tw / 2, 1280 - EDGE - tw / 2);   // довга назва не виходить за краї
         text(name, 22, Medium, cx - tw / 2, rb - BIGS - 42 + (1 - nameA) * 4, withA(INK, nameA), Left, int(maxW));
     }
-    capA = 1;
 }
 
 void App::drawDock(float dt) {
@@ -540,7 +543,6 @@ void App::drawLibGrid(int tab, float dx, float alpha, bool live, float dt) {
     if (live && focusKey != libGrowFor) { libGrowFor = focusKey; libMarq = 0; }   // біжучий рядок назви — з початку
     if (live) libMarq += dt;
     scissor(0, viewTop - 14, 1280, viewBot - viewTop + 14);
-    int budget = live ? 4 : 0;
     for (int pos = 0; pos < n; pos++) {
         const float x = X0 + (pos % C) * (S + G), y = Y0 + (pos / C) * ROWH - scroll;
         if (y + S + CAP < viewTop - 20 || y > viewBot) continue;
@@ -549,10 +551,10 @@ void App::drawLibGrid(int tab, float dx, float alpha, bool live, float dt) {
         Image* im; Color tint; std::string letter; const std::string* name; LibName* ln;
         if (games) {
             Tile& t = tiles[view[lv(i)]];
-            if (!t.icon && !t.tried && budget > 0 && !t.g.iconJpg.empty()) { t.icon = imageFromMemory(t.g.iconJpg.data(), t.g.iconJpg.size()); t.tried = true; budget--; }
+            wantCover(t);
             im = &t.icon; tint = t.tint; letter = firstLetter(t.g.name); name = &t.g.name; ln = &t.ln;
         } else {
-            if (!nroIcon[i] && !nroTried[i] && budget > 0 && !nros[i].iconJpg.empty()) { nroIcon[i] = imageFromMemory(nros[i].iconJpg.data(), nros[i].iconJpg.size()); nroTried[i] = 1; budget--; }
+            wantNroCover(i);
             im = &nroIcon[i]; tint = rgb(PLACEHOLDER[i % 6]); letter = firstLetter(nros[i].name); name = &nros[i].name; ln = &nroName[i];
         }
         const std::string key = (games ? "lib" : "hb") + std::to_string(i);
@@ -588,19 +590,120 @@ void App::drawLibGrid(int tab, float dx, float alpha, bool live, float dt) {
         fillRound(bar.x - w / 2, bar.thumbY(scroll), w, bar.thumb, w / 2,
                   withA(INK, opacity * (held ? .95f : .65f)));
     }
-    const int topRow = int(std::max(0.f, scroll - (Y0 - viewTop)) / ROWH);
-    if (topRow != libFreeRow[tab]) {   // пам'ять: значки далеко від видимої частини звільняємо — лише коли сітка зрушила на інший ряд
-        libFreeRow[tab] = topRow;
-        const int keepFrom = (topRow - 4) * C, keepTo = (topRow + 3 + 4) * C;
-        for (int pos = 0; pos < n; pos++) {
-            if (pos >= keepFrom && pos < keepTo) continue;
+    const int row0 = int(std::max(0.f, scroll - (Y0 - viewTop)) / ROWH);
+    auto ahead = [&](int row) {                               // рядки поруч із видимими — наперед
+        for (int pos = std::max(0, row * C); pos < std::min(n, (row + 1) * C); pos++) {
             const auto [hb,i] = cardAt(tab,pos);
-            if (!hb) {
-                Tile& t = tiles[view[lv(i)]];
-                if (t.icon && std::abs(lv(i) - gi) > 8) { freeImage(t.icon); t.icon = {}; t.tried = false; }   // і не біля фокуса головного ряду
-            } else if (nroIcon[i]) { freeImage(nroIcon[i]); nroIcon[i] = {}; nroTried[i] = 0; }
+            if (hb) wantNroCover(i); else wantCover(tiles[view[lv(i)]]);
         }
+    };
+    for (int r : { row0 + 3, row0 - 1, row0 + 4, row0 - 2 }) ahead(r);
+}
+
+void App::wantCover(Tile& t) {
+    t.seen = frameNo;
+    if (!t.icon && !t.tried && !t.g.iconJpg.empty()) t.tried = covers::request(t.g.id, t.g.iconJpg);
+}
+
+void App::wantNroCover(int i) {
+    nroSeen[i] = frameNo;
+    if (!nroIcon[i] && !nroTried[i] && !nros[i].iconJpg.empty()) nroTried[i] = covers::request(nroKey(nros[i].path), nros[i].iconJpg);
+}
+
+// Перед запуском гри чи поверненням у неї: заслінка переходу й екран блокування мають бути в нинішньому фоні.
+// Лише коли він інший, ніж у файлі. Кадр малюється, але не показується.
+void App::writeLockBg() {
+    if (bgs.empty()) return;
+    const Color ac = accent();
+    const bool tinted = bgs[bgIndex].kind == bg::Waves || bgs[bgIndex].kind == bg::Fog;   // решта фонів від акценту не залежить
+    char sig[92];
+    snprintf(sig, sizeof sig, "%zx|%d|%02x%02x%02x|%016llX", std::hash<std::string>{}(bgs[bgIndex].id), cfg.dim, tinted ? ac.r : 0, tinted ? ac.g : 0, tinted ? ac.b : 0,
+             (unsigned long long)(bgs[bgIndex].kind == bg::Cover ? bgCoverFor : 0));
+    if (lockbg::isFor(sig)) return;
+    std::vector<uint8_t> px;
+    hideUnderlay(false);
+    beginFrame();
+    bg::draw(time, ground(), ac, INK, false);
+    if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f));
+    endHidden(px);
+    lockbg::write(sig, px.data());
+    ports::knock(ports::MENU_BG);
+}
+
+void App::resumeGame() {
+    if (resuming) return;
+    writeLockBg();
+    resuming = sys::game::resume();
+}
+
+void App::writeLockCard() {
+    const u64 id = sys::game::id();
+    if (!id) return;
+    const std::string* name = nullptr; const std::vector<u8>* jpg = nullptr;
+    const bool hb = id == sys::kAppSlotId && !runningNro.empty();
+    if (hb) { for (auto& n : nros) if (n.path == runningNro) { name = &n.name; jpg = &n.iconJpg; } }
+    else for (auto& t : tiles) if (t.g.id == id && t.nro.empty()) { name = &t.g.name; jpg = &t.g.iconJpg; }
+    const u64 key = hb ? nroKey(runningNro) : 0;
+    if (!name || jpg->empty() || lockcard::isFor(id, key)) return;   // список ще не завантажився або картка вже на місці
+    int w = 0, h = 0; uint32_t tone = 0; std::vector<uint8_t> px;
+    if (decodeCover(jpg->data(), jpg->size(), w, h, px, tone)) lockcard::write(id, key, *name, px.data(), w, h);
+}
+
+void App::pumpCovers() {
+    frameNo++;
+    if (gi >= 0 && gi < rowN) wantCover(tiles[view[gi]]);      // колір акценту береться з обкладинки вибраної гри — її не звільняємо
+    covers::Done d;
+    for (int k = 0; k < 2 && covers::pop(d); k++) {            // дві текстури за кадр: саме завантаження у відеопам'ять
+        if (d.blur) {
+            bgCoverAsked = false; bgCoverFor = d.key;
+            if (!d.px.empty() && bg::coverWanted()) bg::setCover(imageRGBA(d.w, d.h, d.px.data(), false));
+            continue;
+        }
+        if (d.px.empty()) continue;                           // зіпсована — лишається літера
+        Image* im = nullptr;
+        for (auto& t : tiles) if (t.g.id == d.key && t.tried) im = &t.icon;
+        for (size_t i = 0; !im && i < nros.size(); i++) if (nroTried[i] && nroKey(nros[i].path) == d.key) im = &nroIcon[i];
+        if (!im) continue;                                    // гри вже немає в списку
+        freeImage(*im);
+        *im = imageRGBA(d.w, d.h, d.px.data(), false);
+        im->tone = d.tone;
     }
+    // Фон «Обкладинка гри»: міняється, коли вибір на мить зупинився, — під час гортання нічого зайвого не розпаковуємо
+    if (bg::coverReset()) bgCoverFor = 0;
+    if (bg::coverWanted() && gi >= 0 && gi < rowN) {
+        const Tile& t = tiles[view[gi]];
+        if (t.g.id != bgCoverGame) { bgCoverGame = t.g.id; bgCoverAt = time; }
+        if (t.g.id != bgCoverFor && !bgCoverAsked && time - bgCoverAt > .15f && !t.g.iconJpg.empty())
+            bgCoverAsked = covers::request(t.g.id, t.g.iconJpg, true);
+    }
+    // Пам'ять: текстура обкладинки — 256 КБ, а ігор можуть бути сотні. Тримаємо до 96, зайві звільняємо, починаючи з давно не видимих.
+    constexpr int kKeep = 96, kIdle = 120;
+    if (frameNo % 30 || zone == ZModal || modalA > .01f) return;   // відкрите вікно показує ті самі текстури
+    struct Old { u32 idle; Image* im; bool hb; int i; };
+    std::vector<Old> old;
+    int loaded = 0;
+    for (int i = 0; i < int(tiles.size()); i++) if (tiles[i].icon) { loaded++; if (frameNo - tiles[i].seen > kIdle) old.push_back({ frameNo - tiles[i].seen, &tiles[i].icon, false, i }); }
+    for (int i = 0; i < int(nros.size()); i++) if (nroIcon[i]) { loaded++; if (frameNo - nroSeen[i] > kIdle) old.push_back({ frameNo - nroSeen[i], &nroIcon[i], true, i }); }
+    if (loaded <= kKeep) return;
+    std::sort(old.begin(), old.end(), [](const Old& a, const Old& b) { return a.idle > b.idle; });
+    for (auto& o : old) {
+        if (loaded <= kKeep) break;
+        freeImage(*o.im);
+        if (o.hb) nroTried[o.i] = 0; else tiles[o.i].tried = false;
+        loaded--;
+    }
+}
+
+// Плавність: раз на 5 с — рядок у журнал, якщо були помітні затримки. Зі скарги «гальмує» видно, де саме й наскільки.
+// ms — від кадру до кадру, work — скільки з них рахував процесор: якщо work малий, не встигає відеокарта
+void App::countFrame(float ms, float work) {
+    if (time < 2) return;                                     // старт — окремі заміри (startupMark)
+    allFrames++; sumWork += work; worstWork = std::max(worstWork, work);
+    if (ms > 25) { slowFrames++; worstFrame = std::max(worstFrame, ms); }
+    if (time - framesAt < 5) return;
+    if (slowFrames >= 3) sys::log("frames: %d slow of %d, worst %.0f ms, cpu %.1f avg %.1f worst (bg %s, zone %d, games %d, homebrew %d, docked %d)",
+                                  slowFrames, allFrames, worstFrame, sumWork / allFrames, worstWork, bgs[bgIndex].id.c_str(), int(zone), int(tiles.size()), int(nros.size()), int(pw.docked));
+    framesAt = time; slowFrames = allFrames = 0; worstFrame = worstWork = sumWork = 0;
 }
 
 void App::draw(float dt) {
@@ -620,7 +723,7 @@ void App::draw(float dt) {
         }
         return;
     }
-    bool paused = !onScreen() || (pw.percent <= 15 && !pw.charger);
+    bool paused = (pw.percent <= 15 && !pw.charger);
     bg::draw(time, ground(), accent(), INK, paused);
     if (zone == ZLock) { if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f)); drawLock(dt); return; }
     if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f));
@@ -664,6 +767,7 @@ void App::draw(float dt) {
 void App::lockPress(u64 key) {
     if (key == lockKey) lockN++;
     else { if (lockN > 0) snd::play(snd::UnlockReset); lockKey = key; lockN = 1; }
+    sys::log("lock: press %d (key %llx)", lockN, (unsigned long long)key);
     if (cfg.haptics) sys::vibrateTick();
     // звук — як в оригіналі: свій для кожної кнопки
     snd::Id s = (key & HidNpadButton_L) ? snd::UnlockL : (key & HidNpadButton_R) ? snd::UnlockR
@@ -677,7 +781,7 @@ void App::lockPress(u64 key) {
         snd::play(snd::Unlock);
         snd::play(snd::MenuFromLock);
         zone = ZRow; lockN = 0; lockKey = 0;
-        if (resumeAfterUnlock && sys::game::active()) giveScreenToGame();
+        if (resumeAfterUnlock && sys::game::active()) resumeGame();
         resumeAfterUnlock = false;
     }
 }
@@ -690,10 +794,7 @@ void App::drawLock(float dt) {
     if (sys::game::active()) {
         for (auto& t : tiles) if (t.g.id == sys::game::id() || activeNro(t.nro)) {
             constexpr float S = 116, Y = 540, R = R_M;
-            if (!t.icon && !t.tried && !t.g.iconJpg.empty()) {
-                t.icon = imageFromMemory(t.g.iconJpg.data(), t.g.iconJpg.size());
-                t.tried = true;
-            }
+            wantCover(t);
             NVGpaint sh = nvgBoxGradient(vg, EDGE, Y + 10, S, S, R, 28, nvgRGBA(0, 0, 0, 150), nvgRGBA(0, 0, 0, 0));
             nvgBeginPath(vg); nvgRect(vg, EDGE - 36, Y - 20, S + 72, S + 72); nvgFillPaint(vg, sh); nvgFill(vg);
             if (t.icon) image(t.icon, EDGE, Y, S, S, R);

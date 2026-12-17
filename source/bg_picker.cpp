@@ -101,6 +101,8 @@ float follow(float cur, int sel, int n) {
     return std::clamp(std::clamp(cur, x + 2 * CW + CGAP - VIEW_W, x - CW - CGAP), 0.f, maxS);
 }
 
+float stripMax(int n) { return std::max(0.f, n * (CW + CGAP) - CGAP - VIEW_W); }
+
 bool isFile(const bg::Option& o) { return !o.path.empty(); }
 
 } // namespace
@@ -114,7 +116,7 @@ void App::freeBgThumbs() {
 
 void App::openBgPicker() {
     if (bgs.empty()) return;
-    bgOpen = true; bgBack = false; bgAlbum = false; bgInfo = false; bgInfoA = 0;
+    bgOpen = true; bgBack = false; bgAlbum = false; bgInfo = bgFree = false; bgInfoA = 0;
     bgWas = bgIndex; bgSel = bgIndex + 1; bgApplyAt = -1; bgDip = 0; bgPageA = 0;
     freeBgThumbs();
     bgThumbs.assign(bgs.size() + 1, {});
@@ -148,6 +150,7 @@ void App::rescanBgs(const std::string& previewId, const std::string& savedId) {
 }
 
 void App::bgFocus(int i) {
+    bgFree = false;
     bgSel = i; bgApplyAt = -1; bgInfo = false;
     if (i == 0 || i - 1 == bgIndex) return;                  // «З Альбому» — прев'ю лишається
     const bg::Option& o = bgs[i - 1];
@@ -160,7 +163,7 @@ void App::openAlbumPage() {
     albumThumbs.assign(albumShots.size(), {});
     albumSel = 0; albumScroll = 0;
     freeImage(albumFull); albumFullFor = -1; albumFullAt = nowSec();
-    bgAlbum = true; bgPageA = 0; bgInfo = false; bgApplyAt = -1;
+    bgAlbum = true; bgPageA = 0; bgInfo = bgFree = false; bgApplyAt = -1;
 }
 
 void App::closeAlbumPage() {
@@ -168,7 +171,7 @@ void App::closeAlbumPage() {
     for (auto& t : albumThumbs) freeImage(t.img);
     albumThumbs.clear(); albumShots.clear();
     freeImage(albumFull); albumFullFor = -1; albumFullAt = -1;
-    bgAlbum = false; bgPageA = 0;
+    bgAlbum = bgFree = false; bgPageA = 0;
 }
 
 // назад у налаштування: keep — зберегти вибраний фон, інакше повернути попередній
@@ -227,7 +230,30 @@ void App::deleteBg(int i) {
     openModal(std::move(m));
 }
 
+bool App::bgSwipeStart(float y) {
+    if (zone != ZBg || pending || y < STRIP_Y - 16 || y > STRIP_Y + CH + 16) return false;
+    bgDragFrom = bgAlbum ? albumScroll : bgScroll;
+    if (bgFree) bgFreeTo = bgDragFrom;                        // дотик зупиняє стрічку, що ще котиться
+    return true;
+}
+
+void App::bgSwipeMove(float dx) {
+    const float lim = stripMax(bgAlbum ? int(albumShots.size()) : int(bgThumbs.size()));
+    float s = bgDragFrom - dx;
+    if (s < 0) s *= .35f; else if (s > lim) s = lim + (s - lim) * .35f;   // за краєм тягнеться туго й потім повертається
+    (bgAlbum ? albumScroll : bgScroll) = bgFreeTo = s;
+    bgFree = true; bgInfo = false;
+}
+
+void App::bgSwipeEnd(float velocity) {
+    const float lim = stripMax(bgAlbum ? int(albumShots.size()) : int(bgThumbs.size()));
+    const float glide = std::fabs(velocity) > 300 ? velocity * .45f : 0;   // інерція — як у ряду ігор
+    if (glide != 0) flingT = .9f;
+    bgFreeTo = std::clamp(bgFreeTo - glide, 0.f, lim);
+}
+
 void App::bgPickerPress(u64 k) {
+    if (k & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight | HidNpadButton_A | HidNpadButton_X)) bgFree = false;   // кнопками — знову до вибраної картки
     if (k & HidNpadButton_Y) {
         if (!bgAlbum) { bgInfo = !bgInfo; snd::play(bgInfo ? snd::DialogOpen : snd::Back); }
         return;
@@ -286,9 +312,9 @@ void App::bgPoll() {
     }
     // мініатюри з диска довкола фокуса — у чергу, далекі — звільнити (вбудовані малює bgPrepare, їх не чіпаємо)
     auto keep = [&](std::vector<Thumb>& th, int sel, int page, auto loadable, auto make) {
-        for (int i = std::max(0, sel - KEEP - 12); i < std::min(int(th.size()), sel + KEEP + 13); i++) {
+        for (int i = 0; i < int(th.size()); i++) {
             if (!loadable(i)) continue;
-            const int dist = std::abs(i - sel);
+            const int dist = std::abs(i - sel);               // sel — середина видимого, коли стрічку тягнуть пальцем
             if (dist > KEEP + 4) { if (th[i].img) freeImage(th[i].img); th[i].asked = false; }
             else if (dist <= KEEP && !th[i].asked && !th[i].img) {
                 th[i].asked = true;
@@ -296,12 +322,15 @@ void App::bgPoll() {
             }
         }
     };
+    auto center = [&](int sel, float scroll, int n) {
+        return bgFree ? std::clamp(int((scroll + VIEW_W / 2) / (CW + CGAP)), 0, std::max(0, n - 1)) : sel;
+    };
     if (!bgAlbum) {
-        keep(bgThumbs, bgSel, PBg, [this](int i) { return i > 0 && isFile(bgs[i - 1]); }, [this](int i) -> LoadFn {
+        keep(bgThumbs, center(bgSel, bgScroll, int(bgThumbs.size())), PBg, [this](int i) { return i > 0 && isFile(bgs[i - 1]); }, [this](int i) -> LoadFn {
             return [o = bgs[i - 1]](int& w, int& h, std::vector<uint8_t>& px) { return bg::filePixels(o, TW, TH, w, h, px); };
         });
     } else {
-        keep(albumThumbs, albumSel, PShot, [](int) { return true; }, [this](int i) -> LoadFn {
+        keep(albumThumbs, center(albumSel, albumScroll, int(albumThumbs.size())), PShot, [](int) { return true; }, [this](int i) -> LoadFn {
             return [e = albumShots[i]](int& w, int& h, std::vector<uint8_t>& px) { return shotPixels(e, false, w, h, px); };
         });
         if (albumFullAt > 0 && now >= albumFullAt && albumSel < int(albumShots.size()) && albumFullFor != albumSel) {
@@ -324,7 +353,7 @@ bool App::drawBgScreen(float dt) {
     const Image* waiting = bgOpen && !bgAlbum && bgApplyAt > 0 && bgSel > 0 && bgThumbs[bgSel].img ? &bgThumbs[bgSel].img : nullptr;
     if (shot) { fillRect(0, 0, 1280, 720, rgb(0x000000)); imageCover(*shot); }
     else {
-        bg::draw(time, ground(), accent(), INK, !onScreen());
+        bg::draw(time, ground(), accent(), INK, false);
         if (waiting) imageCover(*waiting);                    // свій файл ще вантажиться — доти його мініатюра
     }
     if (shot || waiting || bg::dimmable()) fillRect(0, 0, 1280, 720, withA(shot ? rgb(0x000000) : ground(), cfg.dim / 100.f));
@@ -376,7 +405,13 @@ void App::drawBgPicker(float dt) {
     const int n = bgAlbum ? int(albumShots.size()) : int(bgThumbs.size());
     const int sel = bgAlbum ? albumSel : bgSel;
     float& sc = bgAlbum ? albumScroll : bgScroll;
-    sc = approach(sc, follow(sc, sel, n), dt, 12);
+    if (drag == DBgStrip && dragMoved) {}                     // стрічка під пальцем (bgSwipeMove)
+    else if (bgFree) {
+        flingT = std::max(0.f, flingT - dt);
+        sc = approach(sc, bgFreeTo, dt, flingT > 0 ? 5.f : 12.f);
+    } else sc = approach(sc, follow(sc, sel, n), dt, 12);
+    const int tick = int(std::floor((sc + CW / 2) / (CW + CGAP)));
+    if (tick != bgTick) { if (bgFree) snd::play(snd::Scroll); bgTick = tick; }
     const float pa = bgPageA, slide = (1 - pa) * 22;
     nvgGlobalAlpha(vg, a * pa);
 

@@ -72,7 +72,7 @@ void App::buildSettings() {
         s.items.push_back(choice(T("Положення панелі"), cfg.dockTop ? T("Зверху") : T("Знизу"), [this](int d) {
             if (d % 2) { cfg.dockTop = !cfg.dockTop; markDirty(); } }, { T("Знизу"), T("Зверху") }, cfg.dockTop ? 1 : 0));
         s.items.push_back(toggle(T("Вібрація при навігації"), cfg.haptics, [this](int) { cfg.haptics = !cfg.haptics; markDirty(); }));
-        s.items.push_back(toggle(T("Екран блокування"), cfg.lockScreen, [this](int) { cfg.lockScreen = !cfg.lockScreen; markDirty(); }));
+        s.items.push_back(toggle(T("Екран блокування"), cfg.lockScreen, [this](int) { cfg.lockScreen = !cfg.lockScreen; sys::syncLockScreen(cfg.lockScreen); markDirty(); }));
         s.items.back().sub = T("Після ввімкнення і сну");
         if (soundsOk) s.items.push_back(toggle(T("Звуки інтерфейсу"), cfg.sounds, [this](int) { cfg.sounds = !cfg.sounds; snd::setEnabled(cfg.sounds); markDirty(); }));
         sets.push_back(std::move(s));
@@ -343,17 +343,17 @@ void App::drawSettings(float dt) {
     };
 
     // розділи
-    const float LX = EDGE, LW = 280, TOP = 96, SH = std::min(50.f, 550.f / float(sets.size()) - 4);
+    const float LX = EDGE, LW = 280, TOP = 96, SH = std::min(60.f, 554.f / float(sets.size()) - 4), DX = LX + LW + 26;
     for (int i = 0; i < int(sets.size()); i++) {
         const float y = TOP + i * (SH + 4) + slide;
         const bool sel = i == si;
         if (sel) fillRound(LX, y, LW, SH, R_S, ROWC);
         if (sel && !setInItems && zone == ZSet) focusRect(LX, y, LW, SH, R_S);
-        if (sets[i].icon >= 0) icon(sets[i].icon, LX + 28, y + SH / 2, 24, sel ? INK : INK2);
-        textMid(sets[i].name, 17, sel ? Medium : Regular, LX + 56, y + SH / 2, sel ? INK : INK2);
-        hits.push_back({ { LX, y, LW, SH }, HSetSec, i, 0 });
+        if (sets[i].icon >= 0) icon(sets[i].icon, LX + 30, y + SH / 2, 26, sel ? INK : INK2);
+        textMid(sets[i].name, 18, sel ? Medium : Regular, LX + 60, y + SH / 2, sel ? INK : INK2);
+        // зона дотику — від краю екрана до роздільника і впритул до сусідніх рядків: повз розділ не влучити
+        hits.push_back({ { 0, y - 2, DX, SH + 4 }, HSetSec, i, 0 });
     }
-    const float DX = LX + LW + 26;
     fillRect(DX, TOP, 1, 720 - TOP - 70, SEP);
 
     // пункти

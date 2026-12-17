@@ -99,7 +99,9 @@ void shutdown() {
 }
 
 static std::function<void()> g_underlay;
+static bool g_underlayHidden = false;
 void setUnderlay(std::function<void()> f) { g_underlay = std::move(f); }
+void hideUnderlay(bool on) { g_underlayHidden = on; }
 
 void beginFrame() {
     if (resizePending) {
@@ -110,17 +112,22 @@ void beginFrame() {
     glClearColor(0, 0, 0, 1);
     glDisable(GL_DITHER);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-    if (g_underlay) g_underlay();                             // шар під інтерфейсом (шейдерний фон) — до NanoVG
+    if (g_underlay && !g_underlayHidden) g_underlay();                             // шар під інтерфейсом (шейдерний фон) — до NanoVG
     nvgBeginFrame(vg, W, H, float(pixelW)/W);
 }
 
 // ---------- фон «Топографія» шейдером ----------
 // Ізолінії з шуму, що повільно змінюється в часі, і нечастий розсип крапок. Усе рахує відеокарта.
-static GLuint topoProg = 0, topoVao = 0; static GLint topoT = -1; static bool topoFailed = false;
-// Фон змінюється дуже повільно, тож шейдер (3 шари 3D-шуму на кожен піксель) малює його в текстуру лише ~12 разів
-// на секунду, а кожен кадр текстура просто копіюється на екран. На паузі час стоїть — шейдер не запускається зовсім.
-static GLuint topoFbo = 0, topoTex = 0; static float topoLastT = -1e9f;
-constexpr float TOPO_STEP = 1.f / 12;
+// Дорогий тут лише шум, а він гладкий і міняється повільно. Тому «карту висот» рахуємо рідко (раз на TOPO_STEP) і в половинній
+// роздільності, та ще й смужками по кілька рядків за кадр — без сплесків. На екран щокадру йде дешевий шейдер: дві вибірки
+// з текстур (попередня й наступна карта), плавний перехід між ними і самі лінії. Лінії рухаються з кожним кадром, а не 12 разів на секунду.
+static GLuint topoField = 0, topoProg = 0, topoVao = 0, topoFbo = 0, topoTex[3] = {};
+static GLint fieldT = -1, progT = -1, progK = -1, progA = -1, progB = -1, progScale = -1;
+static bool topoFailed = false;
+constexpr int FW = 640, FH = 360;                         // карта висот
+constexpr float TOPO_STEP = .5f;
+static int topoA = 0, topoB = 1, topoN = 2, topoRows = 0;   // показуємо перехід A → B, тим часом рядок за рядком готуємо N
+static float topoT0 = -1e9f;                              // час карти A; B — на TOPO_STEP пізніше, N — на два
 
 static GLuint compileShader(GLenum type, const char* src) {
     GLuint sh = glCreateShader(type);
@@ -131,160 +138,191 @@ static GLuint compileShader(GLenum type, const char* src) {
     return sh;
 }
 
-static bool topoProgram() {
-    if (topoFailed) return false;
-    if (!topoProg) {
-        const char* vs =
-            "#version 150 core\n"
-            "out vec2 uv;\n"
-            "void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); uv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }\n";
-        const char* fs =
-            "#version 150 core\n"
-            "in vec2 uv; out vec4 o; uniform float t;\n"
-            "float h(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }\n"
-            "float n(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);\n"
-            "  return mix(mix(mix(h(i), h(i + vec3(1,0,0)), f.x), mix(h(i + vec3(0,1,0)), h(i + vec3(1,1,0)), f.x), f.y),\n"
-            "             mix(mix(h(i + vec3(0,0,1)), h(i + vec3(1,0,1)), f.x), mix(h(i + vec3(0,1,1)), h(i + vec3(1,1,1)), f.x), f.y), f.z); }\n"
-            "void main(){\n"
-            "  vec2 px = vec2(uv.x * 1280.0, (1.0 - uv.y) * 720.0);\n"
-            "  float z = t * 0.035;\n"
-            "  float v = n(vec3(px / 330.0, z)) * 0.62 + n(vec3(px / 150.0, z * 1.3 + 5.0)) * 0.28 + n(vec3(px / 70.0, z * 1.7 + 9.0)) * 0.10;\n"
-            "  float f = v * 14.0, d = abs(fract(f - 0.5) - 0.5), w = fwidth(f);\n"
-            "  float line = (1.0 - smoothstep(0.0, 1.3 * w, d)) * 0.30;\n"
-            "  vec2 c = (px - vec2(640.0, 360.0)) / vec2(640.0, 360.0);\n"
-            "  float vig = clamp(1.0 - 0.35 * (c.x * c.x * 0.6 + c.y * c.y), 0.55, 1.0);\n"
-            "  float br = (0.92 + 0.08 * (1.0 - px.y / 720.0)) * vig;\n"
-            "  vec3 col = mix(vec3(19.0, 33.0, 45.0) / 255.0 * br, vec3(159.0, 179.0, 189.0) / 255.0, line);\n"
-            "  vec2 cell = floor(px / 90.0);\n"
-            "  if (h(vec3(cell, 3.0)) > 0.78) {\n"
-            "    vec2 dp = (cell + 0.15 + 0.7 * vec2(h(vec3(cell, 1.0)), h(vec3(cell, 2.0)))) * 90.0;\n"
-            "    float rad = 0.9 + 1.2 * h(vec3(cell, 4.0));\n"
-            "    float a = clamp(rad + 0.5 - length(px - dp), 0.0, 1.0) * (0.25 + 0.2 * sin(t * 0.8 + h(vec3(cell, 5.0)) * 6.2832));\n"
-            "    col = mix(col, vec3(200.0, 212.0, 218.0) / 255.0, a);\n"
-            "  }\n"
-            "  o = vec4(col, 1.0);\n"
-            "}\n";
-        GLuint v = compileShader(GL_VERTEX_SHADER, vs), f = compileShader(GL_FRAGMENT_SHADER, fs);
-        if (!v || !f) { topoFailed = true; return false; }
-        topoProg = glCreateProgram();
-        glAttachShader(topoProg, v); glAttachShader(topoProg, f);
-        glBindFragDataLocation(topoProg, 0, "o");
-        glLinkProgram(topoProg);
-        glDeleteShader(v); glDeleteShader(f);
-        GLint ok = 0; glGetProgramiv(topoProg, GL_LINK_STATUS, &ok);
-        if (!ok) { glDeleteProgram(topoProg); topoProg = 0; topoFailed = true; return false; }
-        topoT = glGetUniformLocation(topoProg, "t");
-        glGenVertexArrays(1, &topoVao);
+static const char* TOPO_VS =
+    "#version 150 core\n"
+    "out vec2 uv;\n"
+    "void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); uv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }\n";
+#define TOPO_HASH "float h(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }\n"
+// Карта висот, зсунута до нуля: у 16-бітному float біля нуля точність найвища
+static const char* TOPO_FIELD_FS =
+    "#version 150 core\n"
+    "in vec2 uv; out vec4 o; uniform float t;\n"
+    TOPO_HASH
+    "float n(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);\n"
+    "  return mix(mix(mix(h(i), h(i + vec3(1,0,0)), f.x), mix(h(i + vec3(0,1,0)), h(i + vec3(1,1,0)), f.x), f.y),\n"
+    "             mix(mix(h(i + vec3(0,0,1)), h(i + vec3(1,0,1)), f.x), mix(h(i + vec3(0,1,1)), h(i + vec3(1,1,1)), f.x), f.y), f.z); }\n"
+    "void main(){\n"
+    "  vec2 px = vec2(uv.x * 1280.0, (1.0 - uv.y) * 720.0);\n"
+    "  float z = t * 0.035;\n"
+    "  float v = n(vec3(px / 330.0, z)) * 0.62 + n(vec3(px / 150.0, z * 1.3 + 5.0)) * 0.28 + n(vec3(px / 70.0, z * 1.7 + 9.0)) * 0.10;\n"
+    "  o = vec4(v - 0.5, 0.0, 0.0, 1.0);\n"
+    "}\n";
+static const char* TOPO_LINES_FS =
+    "#version 150 core\n"
+    "in vec2 uv; out vec4 o; uniform float t, k, scale; uniform sampler2D a, b;\n"
+    TOPO_HASH
+    "void main(){\n"
+    "  vec2 px = vec2(uv.x * 1280.0, (1.0 - uv.y) * 720.0);\n"
+    "  float f = (mix(texture(a, uv).r, texture(b, uv).r, k) + 0.5) * 14.0, d = abs(fract(f - 0.5) - 0.5), w = fwidth(f) * scale;\n"
+    "  float line = (1.0 - smoothstep(0.0, 1.3 * w, d)) * 0.30;\n"
+    "  vec2 c = (px - vec2(640.0, 360.0)) / vec2(640.0, 360.0);\n"
+    "  float vig = clamp(1.0 - 0.35 * (c.x * c.x * 0.6 + c.y * c.y), 0.55, 1.0);\n"
+    "  float br = (0.92 + 0.08 * (1.0 - px.y / 720.0)) * vig;\n"
+    "  vec3 col = mix(vec3(19.0, 33.0, 45.0) / 255.0 * br, vec3(159.0, 179.0, 189.0) / 255.0, line);\n"
+    "  vec2 cell = floor(px / 90.0);\n"
+    "  if (h(vec3(cell, 3.0)) > 0.78) {\n"
+    "    vec2 dp = (cell + 0.15 + 0.7 * vec2(h(vec3(cell, 1.0)), h(vec3(cell, 2.0)))) * 90.0;\n"
+    "    float rad = 0.9 + 1.2 * h(vec3(cell, 4.0));\n"
+    "    float al = clamp(rad + 0.5 - length(px - dp), 0.0, 1.0) * (0.25 + 0.2 * sin(t * 0.8 + h(vec3(cell, 5.0)) * 6.2832));\n"
+    "    col = mix(col, vec3(200.0, 212.0, 218.0) / 255.0, al);\n"
+    "  }\n"
+    "  o = vec4(col, 1.0);\n"
+    "}\n";
+
+static GLuint linkTopo(const char* fs) {
+    const GLuint v = compileShader(GL_VERTEX_SHADER, TOPO_VS), f = compileShader(GL_FRAGMENT_SHADER, fs);
+    GLuint p = 0;
+    if (v && f) {
+        p = glCreateProgram();
+        glAttachShader(p, v); glAttachShader(p, f);
+        glBindFragDataLocation(p, 0, "o");
+        glLinkProgram(p);
+        GLint ok = 0; glGetProgramiv(p, GL_LINK_STATUS, &ok);
+        if (!ok) { glDeleteProgram(p); p = 0; }
     }
+    if (v) glDeleteShader(v);
+    if (f) glDeleteShader(f);
+    return p;
+}
+
+static void dropTopo() {
+    if (topoField) glDeleteProgram(topoField);
+    if (topoProg) glDeleteProgram(topoProg);
+    if (topoVao) glDeleteVertexArrays(1, &topoVao);
+    if (topoFbo) glDeleteFramebuffers(1, &topoFbo);
+    if (topoTex[0]) glDeleteTextures(3, topoTex);
+    topoField = topoProg = topoVao = topoFbo = 0;
+    topoTex[0] = topoTex[1] = topoTex[2] = 0;
+}
+
+static bool topoInit() {
+    if (topoFailed) return false;
+    if (topoProg) return true;
+    topoField = linkTopo(TOPO_FIELD_FS);
+    topoProg = linkTopo(TOPO_LINES_FS);
+    glGenVertexArrays(1, &topoVao);
+    glGenTextures(3, topoTex);
+    for (GLuint tex : topoTex) {
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, FW, FH, 0, GL_RED, GL_HALF_FLOAT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+    GLint was = 0; glGetIntegerv(GL_FRAMEBUFFER_BINDING, &was);
+    glGenFramebuffers(1, &topoFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, topoFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, topoTex[0], 0);
+    const bool ok = topoField && topoProg && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    glBindFramebuffer(GL_FRAMEBUFFER, GLuint(was));
+    if (!ok) { dropTopo(); topoFailed = true; return false; }   // фон тоді — суцільний колір (bg.cpp)
+    fieldT = glGetUniformLocation(topoField, "t");
+    progT = glGetUniformLocation(topoProg, "t"); progK = glGetUniformLocation(topoProg, "k"); progScale = glGetUniformLocation(topoProg, "scale");
+    progA = glGetUniformLocation(topoProg, "a"); progB = glGetUniformLocation(topoProg, "b");
+    topoT0 = -1e9f;
     return true;
 }
 
-void drawTopoRaw(float t) {
-    if (!topoProgram()) return;
-    glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDisable(GL_STENCIL_TEST); glDisable(GL_CULL_FACE);
+static void topoState() {
+    glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDisable(GL_STENCIL_TEST); glDisable(GL_CULL_FACE); glDisable(GL_SCISSOR_TEST);
+}
+
+// Порахувати рядки [from, to) карти висот на мить t; кадровий буфер і область малювання лишаються, як були
+static void fieldRows(int tex, float t, int from, int to) {
+    if (from >= to) return;
+    GLint was = 0, view[4]; glGetIntegerv(GL_FRAMEBUFFER_BINDING, &was); glGetIntegerv(GL_VIEWPORT, view);
+    glBindFramebuffer(GL_FRAMEBUFFER, topoFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, topoTex[tex], 0);
+    glViewport(0, 0, FW, FH);
+    glEnable(GL_SCISSOR_TEST); glScissor(0, from, FW, to - from);
+    glUseProgram(topoField);
+    glUniform1f(fieldT, t);
+    glBindVertexArray(topoVao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_FRAMEBUFFER, GLuint(was));
+    glViewport(view[0], view[1], view[2], view[3]);
+}
+
+static void topoLines(float t, float k, float scale) {
     glUseProgram(topoProg);
-    glUniform1f(topoT, t);
+    glUniform1f(progT, t); glUniform1f(progK, k); glUniform1f(progScale, scale);
+    glUniform1i(progA, 0); glUniform1i(progB, 1);
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, topoTex[topoB]);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, topoTex[topoA]);
     glBindVertexArray(topoVao);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindVertexArray(0);
+    glBindTexture(GL_TEXTURE_2D, 0);
     glUseProgram(0);
 }
 
+// Один нерухомий кадр у поточний кадровий буфер (мініатюра у виборі фону)
+void drawTopoRaw(float t) {
+    if (!topoInit()) return;
+    topoState();
+    fieldRows(topoA, t, 0, FH);
+    topoLines(t, 0, 1);
+    topoT0 = -1e9f;                                       // карту зайняли — живий фон порахує свої заново
+}
+
 void drawTopo(float t) {
-    if (!topoProgram()) return;
-    if (!topoFbo) {
-        glGenTextures(1, &topoTex);
-        glBindTexture(GL_TEXTURE_2D, topoTex);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, W, H, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glBindTexture(GL_TEXTURE_2D, 0);
-        glGenFramebuffers(1, &topoFbo);
-        glBindFramebuffer(GL_FRAMEBUFFER, topoFbo);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, topoTex, 0);
-        const bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        if (!ok) { glDeleteFramebuffers(1, &topoFbo); glDeleteTextures(1, &topoTex); topoFbo = topoTex = 0; }
-        topoLastT = -1e9f;
+    if (!topoInit()) return;
+    topoState();
+    if (t < topoT0 || t >= topoT0 + 2 * TOPO_STEP) {      // перший кадр або стрибок часу
+        topoT0 = t; topoRows = 0;
+        fieldRows(topoA, t, 0, FH);
+        fieldRows(topoB, t + TOPO_STEP, 0, FH);
+    } else if (t >= topoT0 + TOPO_STEP) {                 // дійшли до B: далі перехід B → N
+        fieldRows(topoN, topoT0 + 2 * TOPO_STEP, topoRows, FH);
+        const int free = topoA;
+        topoA = topoB; topoB = topoN; topoN = free;
+        topoT0 += TOPO_STEP; topoRows = 0;
     }
-    glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDisable(GL_STENCIL_TEST); glDisable(GL_CULL_FACE);
-    const bool redraw = !topoFbo || std::fabs(t - topoLastT) >= TOPO_STEP;
-    if (redraw) {
-        if (topoFbo) glBindFramebuffer(GL_FRAMEBUFFER, topoFbo);
-        glUseProgram(topoProg);
-        glUniform1f(topoT, t);
-        glBindVertexArray(topoVao);
-        glDrawArrays(GL_TRIANGLES, 0, 3);
-        glBindVertexArray(0);
-        glUseProgram(0);
-        topoLastT = t;
-    }
-    if (topoFbo) {                                             // готовий кадр фону — на екран
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, topoFbo);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-        glBlitFramebuffer(0, 0, W, H, 0, 0, W, H, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    }
+    const float k = std::clamp((t - topoT0) / TOPO_STEP, 0.f, 1.f);
+    const int rows = std::min(FH, int(std::ceil(k * 1.1f * FH)));   // трохи з випередженням, щоб у мить переходу нічого не дораховувати
+    fieldRows(topoN, topoT0 + 2 * TOPO_STEP, topoRows, rows);
+    topoRows = std::max(topoRows, rows);
+    topoLines(t, k, pixelH / float(H));                   // на телевізорі в 1080p лінії тієї самої товщини, що й на консолі
 }
 bool topoAvailable() { return !topoFailed; }
 
-// Перед Альбомом HOME-меню має повністю звільнити екран і GPU, як це робить uLaunch (його інтерфейс на цей час закритий):
-// з нашим вікном і контекстом на екрані Альбом чекав ~36 с і падав. Усі картинки NanoVG після цього недійсні.
-void suspend() {
-    if (vg) nvgDeleteGL3(vg);
-    vg = nullptr;
-    fonts[0] = fonts[1] = fonts[2] = -1;
-    topoProg = 0; topoVao = 0; topoT = -1;               // об'єкти шейдера зникають разом із контекстом
-    topoFbo = 0; topoTex = 0;
-    if (glctx) { SDL_GL_MakeCurrent(window, nullptr); SDL_GL_DeleteContext(glctx); }
-    glctx = nullptr;
-    if (window) SDL_DestroyWindow(window);
-    window = nullptr;
-}
-
-bool resume() { return vg ? true : initVideo(); }
 bool ready() { return vg != nullptr; }
 
-// Розмита копія картинки: зменшити до 16×16 і розтягувати з плавною інтерполяцією (для екрана запуску гри)
-Image imageBlurredFromMemory(const void* data, size_t size) {
-    SDL_RWops* rw = SDL_RWFromConstMem(data, int(size));
-    SDL_Surface* src = rw ? IMG_Load_RW(rw, 1) : nullptr;
-    if (!src) return {};
-    SDL_Surface* s = SDL_ConvertSurfaceFormat(src, SDL_PIXELFORMAT_RGBA32, 0);
-    SDL_FreeSurface(src);
-    if (!s) return {};
-    constexpr int N = 16;
-    std::vector<uint8_t> out(N * N * 4);
-    for (int by = 0; by < N; by++)
-        for (int bx = 0; bx < N; bx++) {
-            int x0 = bx * s->w / N, x1 = std::max(x0 + 1, (bx + 1) * s->w / N), y0 = by * s->h / N, y1 = std::max(y0 + 1, (by + 1) * s->h / N);
-            unsigned long acc[3] = {}; unsigned long cnt = 0;
-            for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
-                const uint8_t* p = (const uint8_t*)s->pixels + y * s->pitch + x * 4;
-                acc[0] += p[0]; acc[1] += p[1]; acc[2] += p[2]; cnt++;
-            }
-            uint8_t* o = &out[(by * N + bx) * 4];
-            o[0] = uint8_t(acc[0] / cnt); o[1] = uint8_t(acc[1] / cnt); o[2] = uint8_t(acc[2] / cnt); o[3] = 255;
-        }
-    SDL_FreeSurface(s);
-    return imageRGBA(N, N, out.data(), false);
+static void readFrame(uint8_t* out) {
+    if (pixelW==W && pixelH==H) { glReadPixels(0,0,W,H,GL_RGBA,GL_UNSIGNED_BYTE,out); return; }
+    std::vector<uint8_t> frame(size_t(pixelW)*pixelH*4);
+    glReadPixels(0,0,pixelW,pixelH,GL_RGBA,GL_UNSIGNED_BYTE,frame.data());
+    for (int y=0;y<H;++y) {
+        auto row=frame.data()+4*pixelW*((2*y+1)*pixelH/(2*H));
+        for (int x=0;x<W;++x)
+            memcpy(out+4*(y*W+x),row+4*((2*x+1)*pixelW/(2*W)),4);
+    }
+}
+
+void endHidden(std::vector<uint8_t>& rgba) {
+    nvgEndFrame(vg);
+    rgba.resize(size_t(W)*H*4);
+    readFrame(rgba.data());
 }
 
 void endFrame(bool capture) {
     nvgEndFrame(vg);
     if (capture) {
         bridge::Bytes pixels(W * H * 4);
-        // Bridge expects a fixed-size bottom-up RGBA image.
-        if (pixelW==W && pixelH==H) glReadPixels(0,0,W,H,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
-        else {
-            bridge::Bytes frame(pixelW*pixelH*4);
-            glReadPixels(0,0,pixelW,pixelH,GL_RGBA,GL_UNSIGNED_BYTE,frame.data());
-            for (int y=0;y<H;++y) {
-                auto row=frame.data()+4*pixelW*((2*y+1)*pixelH/(2*H));
-                for (int x=0;x<W;++x)
-                    memcpy(pixels.data()+4*(y*W+x),row+4*((2*x+1)*pixelW/(2*W)),4);
-            }
-        }
+        readFrame(pixels.data());                 // Bridge expects a fixed-size bottom-up RGBA image.
         bridge::screenshot(std::move(pixels));
     }
     SDL_GL_SwapWindow(window);
@@ -304,15 +342,16 @@ int textWidth(const std::string& s, int size, Weight w) {
 
 static std::string ellipsizeRaw(const std::string& s, int size, Weight w, int maxw) {
     if (maxw <= 0 || textWidth(s, size, w) <= maxw) return s;
-    std::string t = s;
-    while (!t.empty()) {
-        size_t i = t.size() - 1;
-        while (i > 0 && (Uint8(t[i]) & 0xC0) == 0x80) i--;
-        t.erase(i);
-        while (!t.empty() && t.back() == ' ') t.pop_back();
-        if (textWidth(t + "…", size, w) <= maxw) return t + "…";
+    // Найдовший початок, що вміщається разом із трикрапкою: двійковий пошук за межами символів UTF-8
+    std::vector<size_t> ends;
+    for (size_t i = 1; i < s.size(); i++) if ((Uint8(s[i]) & 0xC0) != 0x80) ends.push_back(i);
+    auto cut = [&](size_t end) { while (end > 0 && s[end - 1] == ' ') end--; return s.substr(0, end) + "…"; };
+    size_t lo = 0, hi = ends.size();                          // lo початків точно вміщаються
+    while (lo < hi) {
+        const size_t mid = (lo + hi + 1) / 2;
+        if (textWidth(cut(ends[mid - 1]), size, w) <= maxw) lo = mid; else hi = mid - 1;
     }
-    return "…";
+    return lo ? cut(ends[lo - 1]) : "…";
 }
 
 // Підписи з обмеженням ширини малюються щокадру: результат запам'ятовуємо (рядок, розмір, вага, ширина → що малювати),
@@ -465,6 +504,20 @@ static Image fromSurface(SDL_Surface* src, bool nearest) {
     return img;
 }
 
+bool decodeCover(const void* data, size_t size, int& w, int& h, std::vector<uint8_t>& px, uint32_t& tone) {
+    SDL_RWops* rw = SDL_RWFromConstMem(data, int(size));
+    SDL_Surface* src = rw ? IMG_Load_RW(rw, 1) : nullptr;
+    SDL_Surface* s = src ? SDL_ConvertSurfaceFormat(src, SDL_PIXELFORMAT_RGBA32, 0) : nullptr;
+    if (src) SDL_FreeSurface(src);
+    if (!s) return false;
+    w = s->w; h = s->h;
+    px.resize(size_t(w) * h * 4);
+    for (int y = 0; y < h; y++) memcpy(&px[size_t(y) * w * 4], (const uint8_t*)s->pixels + size_t(y) * s->pitch, size_t(w) * 4);
+    SDL_FreeSurface(s);
+    tone = vividTone(px.data(), w, h);
+    return true;
+}
+
 Image imageFromMemory(const void* data, size_t size, bool nearest) {
     SDL_RWops* rw = SDL_RWFromConstMem(data, int(size));
     return rw ? fromSurface(IMG_Load_RW(rw, 1), nearest) : Image{};
@@ -478,13 +531,6 @@ void image(const Image& img, float x, float y, float w, float h, float radius, f
     nvgBeginPath(vg);
     if (radius > 0) nvgRoundedRect(vg, x, y, w, h, radius); else nvgRect(vg, x, y, w, h);
     nvgFillPaint(vg, p); nvgFill(vg);
-}
-
-void imageTint(const Image& img, float x, float y, float w, float h, Color tint) {
-    if (!img.id) return;
-    NVGpaint p = nvgImagePattern(vg, x, y, w, h, 0, img.id, 1.f);
-    p.innerColor = p.outerColor = C(tint);
-    nvgBeginPath(vg); nvgRect(vg, x, y, w, h); nvgFillPaint(vg, p); nvgFill(vg);
 }
 
 void imageFill(const Image& img, float x, float y, float w, float h, float radius, float alpha) {

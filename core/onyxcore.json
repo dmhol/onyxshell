@@ -22,7 +22,10 @@
   "onyx:set",
   "onyx:pad",
   "onyx:off",
-  "onyx:rbt"
+  "onyx:rbt",
+  "onyx:zz",
+  "onyx:ul",
+  "onyx:cd"
  ],
  "kernel_capabilities": [
   {

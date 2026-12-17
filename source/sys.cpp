@@ -1,7 +1,10 @@
 #include "sys.hpp"
 #include "haptics.hpp"
+#include "theme.hpp"
+#include "ports.hpp"
 #include "i18n.hpp"
 #include <thread>
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <cstring>
@@ -22,7 +25,7 @@
 namespace sys {
 // обмін з ядром onyxcore (реалізація — нижче, біля game)
 static std::vector<homeipc::Msg> g_inbox;
-static u64 g_flags = 0;
+static u64 g_flags = 0, g_arg = 0;
 static bool g_quit = false;
 static bool ipcSend(const homeipc::Msg& m);
 static void ipcDrain();
@@ -31,8 +34,84 @@ static void homeStart();
 
 static bool okNs, okPdm, okAcc, okPsm, okNifm, okSetsys, okSpl, okBpc, okCaps, okSet, okSetcal;
 
-static Event recordsEvent{}, cardFailure{};
-static bool cardPresent, cardKnown;
+static Event recordsEvent{}, cardFailure{}, cardUpdate{};
+
+// Картридж питаємо не в головному циклі, а у фоновому потоці — і лише коли система сповістила про зміну
+// (та раз на старті). Після сну з призупиненою грою nsIsGameCardInserted може довго не повертатися:
+// коли його кликали щосекунди з головного циклу, на ньому зависало все меню (екран блокування після сну).
+static std::atomic<int> g_card{ -1 };                    // -1 — ще не знаємо, 0 — немає, 1 — вставлено
+static std::atomic<bool> g_cardQuit{ false };
+static UEvent g_quitEv;                                  // закриваємось: будить фонові потоки одразу, а не за їхнім тайм-аутом
+static Thread g_cardThread;
+static bool g_cardLive = false;
+static void cardLoop(void*) {
+    bool ask = true;
+    while (!g_cardQuit.load(std::memory_order_relaxed)) {
+        if (ask) {
+            bool in = false;
+            if (R_SUCCEEDED(nsIsGameCardInserted(&in))) g_card.store(in ? 1 : 0, std::memory_order_relaxed);
+            ask = false;
+        }
+        s32 idx = 0;
+        if (!eventActive(&cardUpdate)) { waitSingle(waiterForUEvent(&g_quitEv), 2'000'000'000ULL); ask = true; }   // без події — раз на 2 с
+        else if (R_SUCCEEDED(waitMulti(&idx, UINT64_MAX, waiterForUEvent(&g_quitEv), waiterForEvent(&cardUpdate))) && idx == 1) { eventClear(&cardUpdate); ask = true; }
+    }
+}
+static void startCardWatch() {
+    if (R_SUCCEEDED(threadCreate(&g_cardThread, cardLoop, nullptr, nullptr, 0x4000, 0x3B, -2))) {
+        if (R_SUCCEEDED(threadStart(&g_cardThread))) { g_cardLive = true; return; }
+        threadClose(&g_cardThread);
+    }
+    log("card watch: thread failed");
+}
+static void stopCardWatch() {
+    if (!g_cardLive) return;
+    g_cardQuit = true;
+    // Чекаємо до кінця: код інтерфейсу зніме з пам'яті onyxloader, живий потік тоді впав би. Застряг у службі — вікно закриє ядро.
+    threadWaitForExit(&g_cardThread); threadClose(&g_cardThread);
+    g_cardLive = false;
+}
+
+// Заряд і мережа для рядка статусу — так само у фоновому потоці (раз на секунду): після сну з призупиненою грою
+// служби psm / nifm якийсь час не відповідають, і запит з головного циклу зупиняв усе меню.
+static Mutex g_statMx;
+static Power g_statPower;
+static Net g_statNet;
+static std::atomic<bool> g_statQuit{ false };
+static Thread g_statThread;
+static bool g_statLive = false;
+// Колір рамки для onyxoverlay: пише фоновий потік. З «кольором від гри» він міняється майже на кожен рух по ряду,
+// а запис на SD у головному потоці — це пропущені кадри.
+static std::atomic<s64> g_accentWant{ -1 };
+static void flushAccent() { const s64 v = g_accentWant.exchange(-1); if (v >= 0) theme::writeAccent(unsigned(v)); }
+void saveAccent(unsigned rgb) { g_accentWant = rgb; }
+static void statusLoop(void*) {
+    while (!g_statQuit.load(std::memory_order_relaxed)) {
+        const Power p = power();
+        const Net n = net();
+        mutexLock(&g_statMx); g_statPower = p; g_statNet = n; mutexUnlock(&g_statMx);
+        flushAccent();
+        waitSingle(waiterForUEvent(&g_quitEv), 1'000'000'000ULL);
+    }
+}
+static void startStatusWatch() {
+    g_statPower = power(); g_statNet = net();            // на старті служби відповідають — перший знімок одразу
+    if (R_SUCCEEDED(threadCreate(&g_statThread, statusLoop, nullptr, nullptr, 0x4000, 0x3B, -2))) {
+        if (R_SUCCEEDED(threadStart(&g_statThread))) { g_statLive = true; return; }
+        threadClose(&g_statThread);
+    }
+    log("status watch: thread failed");
+}
+static void stopStatusWatch() {
+    if (!g_statLive) return;
+    g_statQuit = true;
+    threadWaitForExit(&g_statThread); threadClose(&g_statThread);
+    flushAccent();
+    g_statLive = false;
+}
+Power powerNow() { mutexLock(&g_statMx); const Power p = g_statPower; mutexUnlock(&g_statMx); return p; }
+Net netNow() { mutexLock(&g_statMx); const Net n = g_statNet; mutexUnlock(&g_statMx); return n; }
+
 bool pollLibrary(CardChange& change) {
     change = CardChange::None;
     if (!okNs) return false;
@@ -40,14 +119,14 @@ bool pollLibrary(CardChange& change) {
     if (changed && !recordsEvent.autoclear) eventClear(&recordsEvent);
     static int fallback = 0;
     if (!eventActive(&recordsEvent) && ++fallback >= 30) { changed = true; fallback = 0; }
-    bool inserted = false;
-    if (R_SUCCEEDED(nsIsGameCardInserted(&inserted))) {
-        if (cardKnown && inserted != cardPresent) {
+    static int lastCard = -1;
+    const int card = g_card.load(std::memory_order_relaxed);
+    if (card >= 0) {
+        if (lastCard >= 0 && card != lastCard) {
             changed = true;
-            change = inserted ? CardChange::Inserted : CardChange::Removed;
+            change = card ? CardChange::Inserted : CardChange::Removed;
         }
-        cardKnown = true;
-        cardPresent = inserted;
+        lastCard = card;
     }
     if (eventActive(&cardFailure) && R_SUCCEEDED(eventWait(&cardFailure, 0))) {
         if (!cardFailure.autoclear) eventClear(&cardFailure);
@@ -58,6 +137,8 @@ bool pollLibrary(CardChange& change) {
 }
 
 void init() {
+    startupMark("");
+    ueventCreate(&g_quitEv, false);
     okNs     = R_SUCCEEDED(nsInitialize());
     okPdm    = R_SUCCEEDED(pdmqryInitialize());
     okAcc    = R_SUCCEEDED(accountInitialize(AccountServiceType_System));
@@ -72,8 +153,10 @@ void init() {
     if (okNs) {
         nsGetApplicationRecordUpdateSystemEvent(&recordsEvent);
         nsGetGameCardMountFailureEvent(&cardFailure);
-        cardKnown = R_SUCCEEDED(nsIsGameCardInserted(&cardPresent));
+        nsGetGameCardUpdateDetectionEvent(&cardUpdate);
+        startCardWatch();
     }
+    startStatusWatch();
     homeStart();
 }
 
@@ -84,7 +167,13 @@ static bool snapshotValid;
 static std::atomic<bool> ready{ false };
 
 static void nroJoin();
+static void stopWatchdog();
+static std::atomic<bool> g_cancel{ false };            // інтерфейс закривається: сканування ігор і .nro — обірвати
+void cancelLoading() { g_cancel = g_cardQuit = g_statQuit = true; ueventSignal(&g_quitEv); }
 void exit() {
+    cancelLoading();
+    stopCardWatch();                                       // фонові потоки — до закриття служб, якими вони користуються
+    stopStatusWatch();
     if (loader.joinable()) loader.join();
     nroJoin();
     if (okSetcal) setcalExit();
@@ -99,7 +188,9 @@ void exit() {
     if (okPdm) pdmqryExit();
     if (eventActive(&recordsEvent)) eventClose(&recordsEvent);
     if (eventActive(&cardFailure)) eventClose(&cardFailure);
+    if (eventActive(&cardUpdate)) eventClose(&cardUpdate);
     if (okNs) nsExit();
+    stopWatchdog();
 }
 
 static void fillStats(Game& g, AccountUid user) {
@@ -115,19 +206,6 @@ static void fillStats(Game& g, AccountUid user) {
 }
 
 void refreshStats(std::vector<Game>& games, AccountUid user) { for (auto& g : games) fillStats(g, user); }
-
-// Порядок, як у стоковому меню: час останньої події запису програми в ns (запуск, nsTouchApplication перед стартом —
-// і для програм без профілю, яких немає в статистиці користувача).
-void refreshRecordTimes(std::vector<Game*>& games) {
-    if (!okNs || games.empty()) return;
-    std::vector<NsApplicationRecord> recs(64);
-    s32 offset = 0, count = 0;
-    while (R_SUCCEEDED(nsListApplicationRecord(recs.data(), s32(recs.size()), offset, &count)) && count > 0) {
-        for (s32 i = 0; i < count; i++)
-            for (Game* g : games) if (g->id == recs[i].application_id) g->recordTime = recs[i].last_updated;
-        offset += count;
-    }
-}
 
 // Колишній кеш логотипів заставки (напис видавця й анімація з гри): заставка їх більше не показує — прибрати теку з SD
 static void removeOldLogoCache() {
@@ -147,6 +225,7 @@ void startLoadingGames(AccountUid user, std::vector<GameStamp> known) {
     if (loader.joinable()) loader.join();
     ready = false;
     loader = std::thread([user,known=std::move(known)] {
+        onCore(2);
         std::vector<Game> out;
         bool valid = false;
         if (okNs) {
@@ -196,15 +275,16 @@ void startLoadingGames(AccountUid user, std::vector<GameStamp> known) {
             countCard = std::clamp(countCard,0,64);
             for (;;) {
                 if (R_FAILED(nsListApplicationRecord(recs.data(),s32(recs.size()),offset,&count))) break;
+                if (g_cancel) break;
                 if (!count) { valid=true; break; }
-                for (int i=0; i<count; ++i) {
+                for (int i=0; i<count && !g_cancel; ++i) {
                     const auto& r=recs[i];
                     append(r.application_id,r.last_updated,
                            std::find(card,card+countCard,r.application_id)!=card+countCard);
                 }
                 offset+=count;
             }
-            for (int j=0; j<countCard; ++j) {
+            for (int j=0; j<countCard && !g_cancel; ++j) {
                 if (std::none_of(out.begin(),out.end(),[&](const Game& g){return g.id==card[j];}))
                     append(card[j],0,true);
             }
@@ -691,13 +771,6 @@ void log(const char* fmt, ...) {
     fclose(f);
 }
 
-u64 albumCount() {
-    if (!okCaps) return 0;
-    u64 a = 0, b = 0;
-    capsaGetAlbumFileCount(CapsAlbumStorage_Sd, &a);
-    capsaGetAlbumFileCount(CapsAlbumStorage_Nand, &b);
-    return a + b;
-}
 
 // ---------- HOME-режим під ядром onyxcore: усе, що вміє лише HOME-меню, робить ядро ----------
 namespace game {
@@ -718,12 +791,17 @@ int start(u64 appId, u8 startupUser, AccountUid uid) {
     u64 r = 0;
     if (!waitReply(r, 15000)) { log("start: no reply from core"); return -2; }
     const int res = int(s64(r));
-    if (res > 0) { curId = appId; exitPending = false; }
+    if (res > 0) { curId = appId; exitPending = false; }   // стартує, коли інтерфейс закриється (подія 1013)
     return res;
 }
 bool active() { return curId != 0; }
 u64 id() { return curId; }
-void toForeground() { homeipc::Msg m; m.kind = homeipc::ResumeGame; ipcSend(m); }
+bool resume() {                                                     // закриємось за подією 1013, коли екран накрито
+    homeipc::Msg m; m.kind = homeipc::ResumeGame;
+    const bool ok = ipcSend(m);
+    log("resume game: asked core %d", int(ok));
+    return ok;
+}
 void close() {
     if (!curId) return;
     homeipc::Msg m; m.kind = homeipc::CloseGame; ipcSend(m);
@@ -751,8 +829,64 @@ bool powerSequence(bool off) {
     return false;
 }
 
-void menuToForeground() { homeipc::Msg m; m.kind = homeipc::MenuFront; ipcSend(m); }
-void sleepNow() { homeipc::Msg m; m.kind = homeipc::Sleep; ipcSend(m); log("sleep: asked core"); }
+void sleepNow(bool viaGame) { homeipc::Msg m; m.kind = homeipc::Sleep; m.a = viaGame ? 1 : 0; ipcSend(m); log("sleep: asked core"); }
+// Сторож: головний цикл позначає, де він зараз (stage), окремий потік пише в журнал, якщо позначка стоїть понад 2 с.
+static std::atomic<const char*> g_stage{ "" };
+static std::atomic<u64> g_stageTick{ 0 };
+static Thread g_dog;
+static std::atomic<bool> g_dogQuit{ false };
+static bool g_dogLive = false;
+void stage(const char* where) { g_stage.store(where, std::memory_order_relaxed); g_stageTick.store(armGetSystemTick(), std::memory_order_relaxed); }
+static void watchdog(void*) {
+    bool stuck = false;
+    while (!g_dogQuit) {
+        svcSleepThread(100'000'000ULL);
+        const u64 at = g_stageTick.load(std::memory_order_relaxed);
+        if (!at) continue;
+        const u64 ms = armTicksToNs(armGetSystemTick() - at) / 1'000'000ULL;
+        if (ms > 2000 && !stuck) { stuck = true; log("watchdog: main loop stuck %lu ms at \"%s\"", (unsigned long)ms, g_stage.load()); }
+        else if (ms <= 2000 && stuck) { stuck = false; log("watchdog: main loop moving again"); }
+    }
+}
+// На іншому ядрі процесора й з вищим пріоритетом, ніж головний потік: якщо той крутиться в циклі, а не чекає,
+// сторож на тому ж ядрі не отримав би часу (так і було — після сну він мовчав).
+void startWatchdog() {
+    for (int core : { 1, 2, -2 }) {
+        if (R_FAILED(threadCreate(&g_dog, watchdog, nullptr, nullptr, 0x4000, 0x20, core))) continue;
+        if (R_SUCCEEDED(threadStart(&g_dog))) { g_dogLive = true; log("watchdog: core %d", core); return; }
+        threadClose(&g_dog);
+    }
+    log("watchdog: not started");
+}
+
+static void stopWatchdog() {
+    if (!g_dogLive) return;
+    g_dogQuit = true; threadWaitForExit(&g_dog); threadClose(&g_dog); g_dogLive = false;
+}
+
+void onCore(int core) { svcSetThreadCoreMask(CUR_THREAD_HANDLE, core, 1u << core); }   // не дозволено — лишається, де був
+
+static std::string g_marks;
+static u64 g_markAt = 0;
+void startupMark(const char* step) {
+    const u64 now = armGetSystemTick();
+    if (g_markAt) {
+        char b[64]; snprintf(b, sizeof b, " %s %lu", step, (unsigned long)(armTicksToNs(now - g_markAt) / 1'000'000ULL));
+        g_marks += b;
+    }
+    g_markAt = now;
+}
+void startupDone() { startupMark("present"); log("startup, ms:%s", g_marks.c_str()); g_marks.clear(); }
+
+// Системний прапорець екрана блокування = наш перемикач: за ним ядро вирішує, чи показати блокування після сну з гри.
+void syncLockScreen(bool on) {
+    if (!okSetsys) return;
+    bool cur = false;
+    const Result rg = setsysGetLockScreenFlag(&cur);
+    Result rs = 0;
+    if (R_FAILED(rg) || cur != on) rs = setsysSetLockScreenFlag(on);
+    log("lock screen flag: was %d (0x%X), want %d, set 0x%X", int(cur), rg, int(on), rs);
+}
 
 static bool ipcSend(const homeipc::Msg& m) {
     AppletStorage st;
@@ -797,7 +931,7 @@ static void homeStart() {
     AppletStorage st;
     while (R_SUCCEEDED(appletPopInData(&st))) {
         homeipc::Msg m;
-        if (readMsg(st, m) && m.kind == homeipc::Init) { g_flags = m.b; game::setInitial(m.a); log("core init: game %016lX, flags %lu", m.a, (unsigned long)m.b); }
+        if (readMsg(st, m) && m.kind == homeipc::Init) { g_flags = m.b; g_arg = m.c; game::setInitial(m.a); log("core init: game %016lX, flags %lu", m.a, (unsigned long)m.b); }
     }
 }
 
@@ -806,6 +940,7 @@ void homeReady() {
 }
 
 u64 homeFlags() { return g_flags; }
+u64 homeArg() { return g_arg; }
 bool quitRequested() { return g_quit; }
 bool popEvent(u32& ev) {
     ipcDrain();
@@ -909,10 +1044,12 @@ void startScanNros(const std::vector<Nro>& prev) {
     old.reserve(prev.size());
     for (const auto& p : prev) { Nro k; k.path = p.path; k.name = p.name; k.size = p.size; old.push_back(std::move(k)); }
     nroThread = std::thread([old = std::move(old)]() mutable {
+        onCore(2);
         std::vector<Nro> out;
         int reread = 0;
         auto isNro = [](const char* n) { const size_t l = strlen(n); return l > 4 && strcasecmp(n + l - 4, ".nro") == 0 && n[0] != '.'; };
         auto addFile = [&](const std::string& p) {
+            if (g_cancel) return;
             struct stat st;
             if (stat(p.c_str(), &st) != 0) return;
             for (auto& o : old)                       // не змінився — беремо готове
@@ -984,29 +1121,11 @@ void openLoader() {
     g_quit = true;
 }
 
-// Служба onyxoverlay (фонова, поруч з Ultrahand) слухає «onyx:ov»: саме підключення до неї — сигнал показати панель.
-// Чи зареєстрована служба (Atmosphère: sm 65100 AtmosphereHasService). Звичайний smGetService на службу, якої немає,
-// не повертає помилку, а чекає, поки вона з'явиться, — вічно (наприклад, служб onyxoverlay, коли стоїть стандартний оверлей).
-Result checkService(const char* name, bool& present) {
-    u8 has = 0;
-    const SmServiceName n = smEncodeName(name);
-    Result rc = hosversionAtLeast(12, 0, 0)
-        ? tipcDispatchInOut(smGetServiceSessionTipc(), 65100, n, has)
-        : serviceDispatchInOut(smGetServiceSession(), 65100, n, has);
-    present = R_SUCCEEDED(rc) && has;
-    return rc;
-}
-
-bool serviceExists(const char* name) {
-    bool present = false;
-    return R_SUCCEEDED(checkService(name,present)) && present;
-}
-
 bool deleteProfile(AccountUid uid) {
     // acc:su DeleteUser. Не видаляємо збереження окремими командами файлової системи.
     s32 count=0;
     if (!okAcc || game::active() || !accountUidIsValid(&uid) || R_FAILED(accountGetUserCount(&count))
-        || count<2 || !serviceExists("acc:su")) return false;
+        || count<2 || !ports::exists("acc:su")) return false;
     Service admin{};
     Result rc=smGetService(&admin,"acc:su");
     if (R_FAILED(rc)) return false;
@@ -1018,35 +1137,9 @@ bool deleteProfile(AccountUid uid) {
     return R_SUCCEEDED(rc) && !exists;
 }
 
-bool showOverlay() {
-    Service s;
-    Result rc = serviceExists("onyx:ov") ? smGetService(&s, "onyx:ov") : MAKERESULT(Module_Libnx, LibnxError_NotFound);
-    log("overlay signal: 0x%X", rc);
-    if (R_FAILED(rc)) return false;
-    serviceClose(&s);
-    return true;
-}
-// Вікно живлення — теж лише в onyxoverlay (служба «onyx:pw»); лаунчер його тільки відкриває.
-bool showOverlayPower() {
-    Service s;
-    Result rc = serviceExists("onyx:pw") ? smGetService(&s, "onyx:pw") : MAKERESULT(Module_Libnx, LibnxError_NotFound);
-    log("overlay power: 0x%X", rc);
-    if (R_FAILED(rc)) return false;
-    serviceClose(&s);
-    return true;
-}
-// Коротка плашка (текст уже в toast.txt): показує onyxoverlay — служба «onyx:nt».
-bool showOverlayNotif() {
-    Service s;
-    if (R_FAILED(serviceExists("onyx:nt") ? smGetService(&s, "onyx:nt") : MAKERESULT(Module_Libnx, LibnxError_NotFound))) return false;
-    serviceClose(&s);
-    return true;
-}
-// Передача файла через Bridge почалась (стан — у transfer.txt): onyxoverlay показує прогрес, служба «onyx:cp».
-bool showOverlayTransfer() {
-    Service s;
-    if (R_FAILED(serviceExists("onyx:cp") ? smGetService(&s, "onyx:cp") : MAKERESULT(Module_Libnx, LibnxError_NotFound))) return false;
-    serviceClose(&s);
-    return true;
-}
+// Панель, вікно живлення, плашки й передачу показує onyxoverlay — меню лише подає сигнал
+bool showOverlay()         { const bool ok = ports::knock(ports::PANEL); log("overlay panel: %d", int(ok)); return ok; }
+bool showOverlayPower()    { const bool ok = ports::knock(ports::POWER); log("overlay power: %d", int(ok)); return ok; }
+bool showOverlayNotif()    { return ports::knock(ports::TOAST); }   // текст уже в toast.txt
+bool showOverlayTransfer() { return ports::knock(ports::TRANSFER); }   // стан — у transfer.txt
 } // namespace sys

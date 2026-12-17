@@ -39,5 +39,14 @@ inline bool next(RawMessage& m) {
     return R_SUCCEEDED(serviceDispatchOut(&g_rcv, 3, m));                              // Receive
 }
 
+inline Event* event() { return g_ok ? &g_ev : nullptr; }
 inline bool pending() { return g_ok && R_SUCCEEDED(eventWait(&g_ev, 0)); }
+
+inline void exit() {
+    if (!g_ok) return;
+    eventClose(&g_ev);
+    serviceClose(&g_rcv);
+    serviceClose(&g_srv);
+    g_ok = false;
+}
 }  // namespace ovln

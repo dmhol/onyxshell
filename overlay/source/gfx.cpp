@@ -1,4 +1,5 @@
 #include "gfx.hpp"
+#include "../../source/lock_bg.hpp"
 #include <cmath>
 #include <cstring>
 #include <cstdlib>
@@ -16,6 +17,7 @@ extern "C" u64 __nx_vi_layer_id;
 namespace gfx {
 namespace {
 ViDisplay g_display;
+Event g_vsync{};
 ViLayer g_layer;
 NWindow g_win;
 Framebuffer g_fb;
@@ -260,6 +262,35 @@ static void blitRow16(u16* drow, int y, u32 bgA4, const u8* src, int w, int h, i
 
 static u32 itemK(float a) { return a <= .001f ? 0 : u32(std::clamp(a, 0.f, 1.f) * 256.f + .5f); }
 
+void partsFrame(float bgAlpha, const u8* bg, const Part* parts, int n, int first, int last) {
+    if (!g_ok) return;
+    if (first == 0 && last == H) ++generation;              // інакше буфер, який уже має цей екран, допишемо лише на [first, last)
+    dirtyTop = first; dirtyBottom = last;
+    const u32 a8 = u32(std::clamp(bgAlpha, 0.f, 1.f) * 255.f + .5f);
+    static u32 line[FW];
+    emitFrame([&](int y, u8* p) {
+        if (bg && a8) lockbg::row(bg, y, line); else std::fill_n(line, int(FW), 0u);
+        for (int i = 0; i < n && a8; i++) {
+            const Part& q = parts[i];
+            if (y < q.y || y >= q.y + q.h) continue;
+            const u8* s = q.rgba + size_t(y - q.y) * q.w * 4;
+            for (int x = q.x; x < q.x + q.w; x++, s += 4) {
+                const u32 a = s[3];
+                if (!a || x < 0 || x >= FW) continue;
+                const u32 d = line[x], k = 255 - a;
+                auto mix = [&](u32 c, int sh) { return ((c * a + ((d >> sh) & 255) * k + 127) / 255) << sh; };
+                line[x] = mix(s[0], 0) | mix(s[1], 8) | mix(s[2], 16);
+            }
+        }
+        if (!g_fullLayer) { u32* o = (u32*)p; for (int x = 0; x < FW; x++) o[x] = line[x] | a8 << 24; }
+        else {
+            u16* o = (u16*)p;
+            for (int x = 0; x < FW; x++) o[x] = u16((line[x] >> 4 & 15) | (line[x] >> 12 & 15) << 4 | (line[x] >> 20 & 15) << 8 | (a8 >> 4) << 12);
+        }
+    });
+    unpark();
+}
+
 void splashFrame(float bgAlpha,
                  const u8* logo, int lw, int lh, int lx, int ly, float logoItemAlpha,
                  const u8* movie, int mw, int mh, int mx, int my, float movieItemAlpha) {
@@ -318,8 +349,16 @@ bool init() {
         if (!initAppletLayer()) return false;
     }
     g_ok = true;
+    if (R_FAILED(viGetDisplayVsyncEvent(&g_display, &g_vsync))) g_vsync = {};
     clearShown();
     return true;
+}
+
+// Подія накопичується, поки її ніхто не чекає: скидаємо перед очікуванням, щоб не взяти вчорашній кадр
+void waitVsync() {
+    if (!eventActive(&g_vsync)) { svcSleepThread(16'000'000); return; }
+    eventClear(&g_vsync);
+    eventWait(&g_vsync, 34'000'000ULL);                     // екран вимкнено — кадрів немає, далі за тайм-аутом
 }
 
 void exit() {
@@ -328,6 +367,7 @@ void exit() {
         nwindowClose(&g_win);
         if (g_fullLayer) viCloseLayer(&g_layer);
         else closeManagedLayer(g_layer);
+        eventClose(&g_vsync);
         viCloseDisplay(&g_display);
     }
     viExit();
@@ -341,11 +381,11 @@ void setActiveRows(int rows) { g_rows = std::clamp(rows, 1, int(H)); }
 void begin() { memset(g_px, 0, size_t(W) * g_rows * 4); }
 
 // Лівий верхній прямокутник робочої смуги w×h → RGBA з прямою прозорістю (для полотна анімації заставки)
-void stripToRgba(u8* dst, int w, int h) {
-    w = std::min(w, int(W)); h = std::min(h, int(H));
+void stripToRgba(u8* dst, int w, int h, int y0) {
+    w = std::min(w, int(W)); h = std::min(h, int(H) - y0);
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
-            const u8* s = g_px + (size_t(y) * W + x) * 4; u8* d = dst + (size_t(y) * w + x) * 4;
+            const u8* s = g_px + (size_t(y0 + y) * W + x) * 4; u8* d = dst + (size_t(y) * w + x) * 4;
             const u32 a = s[3];
             if (!a) { d[0] = d[1] = d[2] = d[3] = 0; continue; }
             d[0] = u8(std::min<u32>(255, (s[0] * 255u + a / 2) / a)); d[1] = u8(std::min<u32>(255, (s[1] * 255u + a / 2) / a));
@@ -669,6 +709,11 @@ void text(const std::string& s, int size, Font f, float x, float cy, Col c, Alig
             }
         px += g.adv;
     }
+}
+
+float centerOfTop(float y, int size, Font f) {
+    const float base = y + g_ascent[f] / (g_ascent[f] - g_descent[f]) * size;
+    return base - (g_ascent[f] + g_descent[f]) * size / 2;
 }
 
 void textToRgba(u8* dst, int dw, int dh, const char* s, int size, Font f, float cx, float cy) {

@@ -1,3 +1,4 @@
+#include "ports.hpp"
 #include "app.hpp"
 #include "bridge.hpp"
 #include <charconv>
@@ -48,7 +49,7 @@ struct Observer {
     bool open() {
         if (!sys::game::active()) return failed("no_game");
         bool registered=false;
-        Result rc=sys::checkService("dmnt:cht",registered);
+        Result rc=ports::check("dmnt:cht",registered);
         if (R_FAILED(rc)) return failed("service_check_failed",rc);
         if (!registered) return failed("dmnt_unavailable");
         rc=smGetService(&service,"dmnt:cht");
@@ -111,7 +112,6 @@ bool App::bridgeDiagnostics(const std::string& op) {
         for (auto& image:nroIcon) inspect(image);
         if (clear) {
             std::fill(nroTried.begin(),nroTried.end(),0);
-            std::fill(libFreeRow.begin(),libFreeRow.end(),-1);
         }
         const auto after=mallinfo();
         u64 used=0,limit=0;

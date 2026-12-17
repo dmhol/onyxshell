@@ -2,6 +2,7 @@
 #include <switch.h>
 #include "gfx.hpp"
 #include "sys.hpp"
+#include "sound.hpp"
 
 extern "C" { TimeServiceType __nx_time_service_type = TimeServiceType_Menu; }
 int runApp();
@@ -9,12 +10,14 @@ int runApp();
 int main(int, char**) {
     romfsInit();                 // шрифти й іконки — у romfs самої .nro
     sys::init();                 // служби консолі + зв'язок з ядром
-    int rc = 1;
-    if (gfx::init()) rc = runApp();
+    sys::startupMark("services");
+    const int rc = runApp();     // графіку піднімає сам інтерфейс — паралельно зі звуками й списком ігор
     sys::log("exit: graphics");
     gfx::shutdown();
     sys::log("exit: services");
     sys::exit();
+    snd::drain();                // звук запуску чи повернення в гру: більшість його вже дограла, поки все закривалось
+    snd::shutdown();
     romfsExit();
     return rc;
 }

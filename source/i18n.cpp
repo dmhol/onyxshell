@@ -105,7 +105,7 @@ static const char* const EN[][2] = {
     // кольори, фони
     { "Синій", "Blue" }, { "Бірюзовий", "Teal" }, { "Бурштин", "Amber" }, { "Корал", "Coral" }, { "Білий", "White" }, { "Від гри", "From game" }, { "Червоний", "Red" }, { "Системне вікно вибору мережі", "System network window" }, { "Коли на консолі один профіль", "When the console has one profile" },
     { "Для ігор і системних вікон, після перезавантаження", "For games and system windows, after a restart" }, { "Може заважати бездротовим контролерам", "May interfere with wireless controllers" },
-    { "Там є всі системні налаштування; повернення — програмою Onyx Shell у hbmenu", "It has all system settings; come back with the Onyx Shell app in hbmenu" }, { "Рожевий", "Pink" }, { "Топографія", "Topography" },
+    { "Там є всі системні налаштування; повернення — програмою Onyx Shell у hbmenu", "It has all system settings; come back with the Onyx Shell app in hbmenu" }, { "Рожевий", "Pink" }, { "Топографія", "Topography" }, { "Обкладинка гри", "Game cover" },
     { "Чорний", "Black" }, { "Контури", "Contours" }, { "Хвилі", "Waves" }, { "Зорі", "Stars" }, { "Туман", "Fog" },
     // час
     { "%u хв", "%u min" }, { "%u год %u хв", "%u h %u min" }, { "%u год", "%u h" },

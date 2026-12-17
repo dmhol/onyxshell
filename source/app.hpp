@@ -1,4 +1,5 @@
 #pragma once
+#include "bridge_saves.hpp"
 // Інтерфейс onyxshell: спільні типи, константи й клас App. Реалізація — app.cpp, home.cpp, modal.cpp, settings.cpp.
 #include "gfx.hpp"
 #include "sys.hpp"
@@ -57,6 +58,7 @@ struct Spring {
     float x = 0, v = 0;
     void step(float target, float dt, float freq = 5.f, float damping = .7f) {
         const float w = 2 * float(M_PI) * freq;
+        if (std::fabs(x - target) < .0005f && std::fabs(v) < .001f) { x = target; v = 0; return; }   // вже стоїть
         int n = std::max(1, int(std::ceil(dt / .004f)));       // дрібні кроки — стабільно на будь-якому dt
         float h = dt / n;
         for (int i = 0; i < n; i++) { v += (-w * w * (x - target) - 2 * damping * w * v) * h; x += v * h; }
@@ -67,14 +69,6 @@ inline float nowSec() { return float(armTicksToNs(armGetSystemTick()) / 1000000U
 
 inline float approach(float cur, float target, float dt, float speed = 14.f) {
     return cur + (target - cur) * (1.f - std::exp(-dt * speed));
-}
-
-inline std::string fmtPlay(u64 m) {
-    char b[48];
-    if (m < 60) snprintf(b, sizeof b, T("%u хв"), unsigned(m));
-    else if (m % 60) snprintf(b, sizeof b, T("%u год %u хв"), unsigned(m / 60), unsigned(m % 60));
-    else snprintf(b, sizeof b, T("%u год"), unsigned(m / 60));
-    return b;
 }
 
 inline std::string lowerAscii(std::string s) { for (auto& c : s) if (c >= 'A' && c <= 'Z') c += 32; return s; }
@@ -89,7 +83,7 @@ inline std::string firstLetter(const std::string& s) {
 // Назва під плиткою бібліотеки рахується один раз: ширина повної назви і коротка версія з трикрапкою.
 struct LibName { std::string shortName; int width = -1; };
 // nro — не порожній у плитки .nro, доданої на головну (кнопка X у бібліотеці): у g — назва, значок і порядок.
-struct Tile { sys::Game g; Image icon; bool tried = false; float scale = 1.f; Spring sp{ 1.f, 0.f }; Color tint{}; LibName ln; std::string nro; u64 nroSize = 0; };
+struct Tile { sys::Game g; Image icon; bool tried = false; u32 seen = 0; Spring sp{ 1.f, 0.f }; Color tint{}; LibName ln; std::string nro; u64 nroSize = 0; };
 // Значки пунктів і круглого значка вгорі вікна
 enum MIcon { MINone, MISleep, MIRestart, MIPower, MIPen, MIFace, MIPlus, MIPlay, MITrash, MIInfo, MIAlbum, MIKefir, MISwap, MIClose };
 struct Opt { std::string label, hint; bool danger = false; std::function<void()> fn; int icon = MINone; Image img{}; std::string glyph; };
@@ -257,10 +251,9 @@ private:
         nvgFillColor(vg, nvgRGBA(0, 0, 0, Uint8(255 * std::clamp(alpha, 0.f, 1.f)))); nvgFill(vg);
         shimmerStroke(alpha, ex, ey, ew, eh, [&] { nvgRoundedRect(vg, ex + t / 2, ey + t / 2, ew - t, eh - t, std::max(0.f, rr - t / 2)); });
     }   // прямокутники плиток у ряду (для екрана запуску) і рамка фокуса
-    float scroll = 0, ringX = 0, ringA = 0, capA = 0, modalA = 0;
+    float scroll = 0, ringA = 0, modalA = 0;
     float nameA = 1; int nameGi = -1;          // назва гри над рядом: проявляється при зміні фокуса
     bool ringInit = false;
-    Spring ringSp;
     std::string lastFocusSig;
     float time = 0;
 
@@ -276,6 +269,7 @@ private:
     std::vector<sys::User> users;
     std::vector<Image> avatars;
     int curUser = -1;
+    static std::string userKey(const AccountUid& u) { char b[40]; snprintf(b, sizeof b, "%016llx%016llx", (unsigned long long)u.uid[0], (unsigned long long)u.uid[1]); return b; }
 
     // натискання: елемент коротко «присідає», а дія виконується після цього (як у системному меню)
     std::string pressKey; float pressT = 1;
@@ -302,7 +296,6 @@ private:
     void later(std::function<void()> f, float d = .13f) { pending = std::move(f); pendingT = d; }
     std::vector<bg::Option> bgs;
     int bgIndex = 0;
-    std::string infoFw, infoAms; s64 nandFree = 0, nandTotal = 0;
 
     // ресурси
     bool kefir = false;                                   // sdmc:/hbmenu.nro — це Kefir Hub: на кнопці hbmenu значок Kefir
@@ -320,7 +313,9 @@ private:
     PadState pad;
     u64 heldDir = 0, stickPrev = 0, stickLatch[2] = {}; float repeatT = 0;
     bool touching = false; float tx0 = 0, ty0 = 0, tx = 0, ty = 0;
-    enum Drag { DNone, DRow, DLib, DLibBar, DSettings, DSettingsList } drag = DNone;
+    enum Drag { DNone, DRow, DLib, DLibBar, DSettings, DSettingsList, DSetNav, DBgStrip } drag = DNone;
+    int sectionAt(float x, float y) const { for (auto& q : hits) if (q.kind == HSetSec && x >= q.r.x && x < q.r.x + q.r.w && y >= q.r.y && y < q.r.y + q.r.h) return q.idx; return -1; }
+    void openSection(int i) { if (i != si) { si = i; sj = 0; setScroll = 0; buildSettings(); snd::play(snd::Touch); } setInItems = false; }
     struct SwipeList {
         Rect area{};
         float limit = 0, start = 0;
@@ -345,7 +340,7 @@ private:
         accCur = mix(accCur, tgt, 1.f - std::exp(-dt * 7.f));
         // той самий колір — оверлею (рамка фокуса в панелі керування); пишемо лише коли ціль змінилась, не частіше ніж раз на 0,4 с
         const unsigned want = (unsigned(tgt.r) << 16) | (unsigned(tgt.g) << 8) | tgt.b;
-        if (want != accWritten && armTicksToNs(armGetSystemTick() - accWrittenAt) > 400000000ULL) { theme::writeAccent(want); accWritten = want; accWrittenAt = armGetSystemTick(); }
+        if (want != accWritten && armTicksToNs(armGetSystemTick() - accWrittenAt) > 400000000ULL) { sys::saveAccent(want); accWritten = want; accWrittenAt = armGetSystemTick(); }
     }
     unsigned accWritten = 0xFFFFFFFF; u64 accWrittenAt = 0;
     Color ground() const { return rgb(bgs.empty() ? 0x000000 : bgs[bgIndex].ground); }
@@ -355,8 +350,6 @@ private:
     void rebuildView(u64 keepId = 0);
     void updateStatus();
     void notify(const std::string& m, const Color* c = nullptr);
-    bool soundsOk = false;
-    u64 lastAlbum = 0;
     // екран блокування (режим HOME-меню)
     u64 lockKey = 0; int lockN = 0; bool resumeAfterUnlock = false;
     Spring lockSp[3];
@@ -410,7 +403,6 @@ private:
     uint64_t bridgePrompt = 0;
     bool bridgeTools(const std::string& op);
     std::string bridgeResult = "idle";
-    std::string updateShown;                            // про яку нову версію вже сповістили
     float updateCheckAt = 0;
     int updateState = -1;
     bool captureFrame = false;
@@ -419,32 +411,36 @@ private:
     float setA = 0, setScroll = 0, setRing = 0;
     std::vector<float> setKnob;
     // сумісність з утилітами на SD
-    bool gameShown = false;
     // Сон: перед ним малювання повністю зупиняється — інакше програма може застрягти на виводі кадру,
     // коли система вимикає екран, і консоль не прокинеться. Знову малюємо після «прокинулись» (26) або першого вводу.
     bool asleep = false;
-    // Чи меню зараз на екрані. Системному меню am надсилає 1 («на передній план») і 2 («у фон»),
-    // а стан фокусу libnx для нього не оновлюється — через це меню малювало у фоні і зависало на виводі кадру.
-    bool inFront = true;
-    // Віддати екран призупиненій грі. Одразу вважаємо себе у фоні: якщо почати кадр між тим, як гра забрала екран,
-    // і повідомленням 2 «у фоні», вивід кадру блокується назавжди — меню зависає і не чує HOME.
-    void giveScreenToGame() {
-        sys::game::toForeground();
-        inFront = false;
-    }
-    bool onScreen() const {
-        return inFront || !sys::game::active();          // без гри на екрані може бути лише меню
-    }
+    std::atomic<bool> soundsOk{ false };
+    std::thread soundThread;
+    void soundsReady() { if (soundThread.joinable()) soundThread.join(); }
     void goSleep() {
-        asleep = true; sys::log("sleep requested"); sys::sleepNow();
-    }    // гра вже побувала на екрані: до того — «Запуск…», після — «Призупинено»
+        if (asleep || resuming) return;                   // друге натискання живлення поспіль; або вже йдемо в гру
+        // За меню — призупинена гра: засинати так система не вміє (див. g_viaGame у ядрі). Закриваємось, якщо є що не обірвати.
+        if (sys::game::active() && !contentWorker.joinable() && !bridge::saveBusy()) { sys::sleepNow(true); resuming = true; running = false; return; }
+        soundsReady();
+        snd::suspend();                                   // на час сну аудіовихід закритий
+        asleep = true; sys::log("sleep requested"); sys::sleepNow(false);
+    }
+    void wakeUp(const char* why) {
+        asleep = false; sys::log("wake: %s", why);
+        snd::resume();
+    }
+    void loadState();                                     // до графіки: налаштування, профілі, запуск списку ігор у фоні
+    void openStart(u64 flags);                            // з чого починаємо: блокування, гра, налаштування, помилка
+    void showLock() { zone = ZLock; lockN = 0; lockKey = 0; for (auto& s : lockSp) s = {}; snd::play(snd::LockIn); }
+    std::string failedGame;                               // гра впала, поки інтерфейсу не було: назвати її, щойно завантажиться список
+    u64 failedId = 0;
     float homeAt = -10;        // час останньої дії HOME: повідомлення системи й подія hid можуть прийти обидва   // HOME-меню: запобіжник від циклу падінь уже скинуто
     u64 ovlCombo = 0; sys::HblKey hbl;
     bool keyHeld(u64 k) { return k && (padGetButtons(&pad) & k); }
     void openSettings();
     // бібліотека: сітка всіх ігор, як у SteamOS
     Spring libSp;   // перехід головна ↔ бібліотека: 0 — головна, 1 — бібліотека (з легким перельотом)
-    int li = 0; float libA = 0, libScroll = 0, libDragStart = 0; Spring libRing[4]; bool libRingInit = false;
+    int li = 0; float libA = 0, libScroll = 0, libDragStart = 0; bool libRingInit = false;
     float libBarTime = 0, libBarAlpha = 0;
     bool draggingLibrary() const { return drag == DLib || drag == DLibBar; }
     struct CardRef { bool hb; int index; };
@@ -481,8 +477,20 @@ private:
     int libGrowFor = -1; float libMarq = 0;               // біжучий рядок назви вибраної плитки
     Spring libTabSp;                                      // підкладка вибраної вкладки їде між вкладками
     int libPrevTab = 0; float libSwitch = 1, libSwitchDir = 1;   // анімація перемикання сіток між вкладками
-    std::vector<sys::Nro> nros; std::vector<Image> nroIcon; std::vector<u8> nroTried; std::vector<LibName> nroName; bool nrosLoaded = false;
-    std::vector<int> libFreeRow{-1,-1};                      // ряд, для якого востаннє звільняли далекі значки
+    std::vector<sys::Nro> nros; std::vector<Image> nroIcon; std::vector<u8> nroTried; std::vector<u32> nroSeen; std::vector<LibName> nroName; bool nrosLoaded = false;
+    // Обкладинки: розпаковка — у covers.cpp, тут — замовити потрібні, прийняти готові, звільнити давно не потрібні
+    u32 frameNo = 0;
+    static u64 nroKey(const std::string& path) { return 0xE000000000000000ULL | (std::hash<std::string>{}(path) & 0x0FFFFFFFFFFFFFFFULL); }
+    void wantCover(Tile& t);
+    void wantNroCover(int i);
+    void pumpCovers();
+    void writeLockBg();                                   // кадр вибраного фону — туди ж
+    bool resuming = false;                                // ідемо в гру (запуск чи повернення): чекаємо, поки оверлей накриє екран
+    void resumeGame();
+    void writeLockCard();                                 // обкладинка й назва гри — для екрана блокування в onyxoverlay
+    u64 bgCoverFor = 0, bgCoverGame = 0; bool bgCoverAsked = false; float bgCoverAt = 0;   // фон «Обкладинка гри»
+    void countFrame(float ms, float work);
+    int slowFrames = 0, allFrames = 0; float worstFrame = 0, worstWork = 0, sumWork = 0, framesAt = 0;
     void setLibTab(int t) {
         if (t == libTab || t < 0 || t >= tabCount()) return;
         libBarTime = 1.15f;
@@ -531,6 +539,11 @@ private:
     // --- вибір фону (bg_picker.cpp): живе прев'ю на весь екран, стрічка мініатюр, знімки з Альбому ---
     struct Thumb { Image img; bool asked = false; };
     bool bgOpen = false, bgBack = false, bgAlbum = false, bgInfo = false, bgBuiltins = false;
+    // Стрічку можна тягнути пальцем: вибір при цьому не міняється, доки не торкнулись картки чи не натиснули кнопку
+    bool bgFree = false; float bgFreeTo = 0, bgDragFrom = 0; int bgTick = 0;
+    bool bgSwipeStart(float y);
+    void bgSwipeMove(float dx);
+    void bgSwipeEnd(float velocity);
     int bgSel = 0, bgWas = 0, bgGen = 0, albumSel = 0, albumFullFor = -1;
     float bgA = 0, bgInfoA = 0, bgScroll = 0, albumScroll = 0, bgDip = 0, bgPageA = 1, bgApplyAt = -1, albumFullAt = -1;
     std::vector<Thumb> bgThumbs, albumThumbs;               // bgThumbs[0] — картка «З Альбому», далі — bgs
