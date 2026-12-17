@@ -108,8 +108,8 @@ struct Modal {
     uint64_t promptId = 0;
     bool gamePanel = false, partConfirm = false;
 };
-enum Zone { ZRow, ZDock, ZTop, ZModal, ZLock, ZSet, ZLib };
-enum HitKind { HTile, HDock, HAvatar, HOpt, HShade, HBlock, HSetSec, HSetItem, HTopIcon, HLib, HLibTab, HGameSection, HGameCycle };
+enum Zone { ZRow, ZDock, ZTop, ZModal, ZLock, ZSet, ZLib, ZBg };
+enum HitKind { HTile, HDock, HAvatar, HOpt, HShade, HBlock, HSetSec, HSetItem, HTopIcon, HLib, HLibTab, HGameSection, HGameCycle, HBgCard, HBgInfo };
 
 // Налаштування: розділи ліворуч, пункти праворуч.
 enum SetKind { SToggle, SChoice, SAction, SInfo, SVersion, SPair, SCommand };
@@ -121,6 +121,9 @@ struct SetItem {
     std::vector<std::string> opts; int cur = 0; // варіанти вибору: A відкриває їх списком
     int pct = -1;                               // ≥ 0 — вибір показано повзунком (відсотки)
     bool swatch = false; Color swatchC{};       // кружечок кольору біля значення (колір акценту)
+    std::function<void()> open;                 // A відкриває власний екран замість списку (вибір фону)
+    int glyph = -1;                             // дія: значок праворуч замість стрілки (icons::Id)
+    std::vector<std::string> subWrap;           // sub, перенесений по словах (рахується при першому малюванні)
 };
 struct SetSection { std::string name, note; std::vector<SetItem> items; int icon = -1; };
 struct Rect { float x, y, w, h; };
@@ -519,6 +522,30 @@ private:
     void tvItems(SetSection& section);
     void historyItems(SetSection& section);
     void settingsChange(int dir);
+
+    // --- вибір фону (bg_picker.cpp): живе прев'ю на весь екран, стрічка мініатюр, знімки з Альбому ---
+    struct Thumb { Image img; bool asked = false; };
+    bool bgOpen = false, bgBack = false, bgAlbum = false, bgInfo = false, bgBuiltins = false;
+    int bgSel = 0, bgWas = 0, bgGen = 0, albumSel = 0, albumFullFor = -1;
+    float bgA = 0, bgInfoA = 0, bgScroll = 0, albumScroll = 0, bgDip = 0, bgPageA = 1, bgApplyAt = -1, albumFullAt = -1;
+    std::vector<Thumb> bgThumbs, albumThumbs;               // bgThumbs[0] — картка «З Альбому», далі — bgs
+    std::vector<CapsAlbumEntry> albumShots;
+    Image albumFull;
+    void openBgPicker();
+    void closeBgPicker(bool keep);
+    void bgPickerPress(u64 k);
+    void bgFocus(int i);                                    // фокус на картці i сторінки фонів: прев'ю
+    void bgPrepare();                                       // перед кадром: мініатюри вбудованих фонів
+    void bgPoll();                                          // готові мініатюри з потоку, відкладене прев'ю
+    bool drawBgScreen(float dt);                            // кадр вибору фону; false — не зараз
+    void drawBgPicker(float dt);
+    void leaveBgPicker(bool keep);
+    void openAlbumPage();
+    void closeAlbumPage();
+    void importShot(int i);
+    void deleteBg(int i);
+    void rescanBgs(const std::string& previewId, const std::string& savedId);
+    void freeBgThumbs();
     void reloadUsers();
     void confirmHomeSwitch(bool toOriginal);
     void drawSettings(float dt);

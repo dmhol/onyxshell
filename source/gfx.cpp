@@ -131,8 +131,8 @@ static GLuint compileShader(GLenum type, const char* src) {
     return sh;
 }
 
-void drawTopo(float t) {
-    if (topoFailed) return;
+static bool topoProgram() {
+    if (topoFailed) return false;
     if (!topoProg) {
         const char* vs =
             "#version 150 core\n"
@@ -165,17 +165,33 @@ void drawTopo(float t) {
             "  o = vec4(col, 1.0);\n"
             "}\n";
         GLuint v = compileShader(GL_VERTEX_SHADER, vs), f = compileShader(GL_FRAGMENT_SHADER, fs);
-        if (!v || !f) { topoFailed = true; return; }
+        if (!v || !f) { topoFailed = true; return false; }
         topoProg = glCreateProgram();
         glAttachShader(topoProg, v); glAttachShader(topoProg, f);
         glBindFragDataLocation(topoProg, 0, "o");
         glLinkProgram(topoProg);
         glDeleteShader(v); glDeleteShader(f);
         GLint ok = 0; glGetProgramiv(topoProg, GL_LINK_STATUS, &ok);
-        if (!ok) { glDeleteProgram(topoProg); topoProg = 0; topoFailed = true; return; }
+        if (!ok) { glDeleteProgram(topoProg); topoProg = 0; topoFailed = true; return false; }
         topoT = glGetUniformLocation(topoProg, "t");
         glGenVertexArrays(1, &topoVao);
     }
+    return true;
+}
+
+void drawTopoRaw(float t) {
+    if (!topoProgram()) return;
+    glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDisable(GL_STENCIL_TEST); glDisable(GL_CULL_FACE);
+    glUseProgram(topoProg);
+    glUniform1f(topoT, t);
+    glBindVertexArray(topoVao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+    glUseProgram(0);
+}
+
+void drawTopo(float t) {
+    if (!topoProgram()) return;
     if (!topoFbo) {
         glGenTextures(1, &topoTex);
         glBindTexture(GL_TEXTURE_2D, topoTex);
@@ -469,6 +485,61 @@ void imageTint(const Image& img, float x, float y, float w, float h, Color tint)
     NVGpaint p = nvgImagePattern(vg, x, y, w, h, 0, img.id, 1.f);
     p.innerColor = p.outerColor = C(tint);
     nvgBeginPath(vg); nvgRect(vg, x, y, w, h); nvgFillPaint(vg, p); nvgFill(vg);
+}
+
+void imageFill(const Image& img, float x, float y, float w, float h, float radius, float alpha) {
+    if (!img.id || img.w <= 0 || img.h <= 0 || w <= 0 || h <= 0) return;
+    const float s = std::max(w / img.w, h / img.h), dw = img.w * s, dh = img.h * s;
+    NVGpaint p = nvgImagePattern(vg, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh, 0, img.id, std::clamp(alpha, 0.f, 1.f));
+    nvgBeginPath(vg);
+    if (radius > 0) nvgRoundedRect(vg, x, y, w, h, radius); else nvgRect(vg, x, y, w, h);
+    nvgFillPaint(vg, p); nvgFill(vg);
+}
+
+Image renderThumb(int tw, int th, const std::function<void()>& under, const std::function<void()>& draw) {
+    if (!vg || tw <= 0 || th <= 0) return {};
+    GLuint tex = 0, rb = 0, fbo = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, tw, th, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glGenRenderbuffers(1, &rb);                                // трафарет — NanoVG без нього не заповнить складні контури
+    glBindRenderbuffer(GL_RENDERBUFFER, rb);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, tw, th);
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, rb);
+    const bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    if (ok) {
+        glViewport(0, 0, tw, th);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+        if (under) under();
+        nvgBeginFrame(vg, float(tw), float(th), 1.f);
+        nvgScale(vg, float(tw) / W, float(th) / H);
+        if (draw) draw();
+        nvgEndFrame(vg);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteRenderbuffers(1, &rb);
+    glViewport(0, 0, pixelW, pixelH);
+    if (!ok) { glDeleteTextures(1, &tex); return {}; }
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    Image img;
+    img.id = nvglCreateImageFromHandleGL3(vg, tex, tw, th, NVG_IMAGE_FLIPY);   // кадровий буфер лежить «догори дном»
+    img.w = tw; img.h = th;
+    if (!img.id) { glDeleteTextures(1, &tex); return {}; }
+    return img;
 }
 
 void imageCover(const Image& img, float alpha) {

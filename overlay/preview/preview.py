@@ -29,7 +29,7 @@ def build():
     os.makedirs(os.path.join(HERE, "out"), exist_ok=True)
     src = os.path.join(HERE, "preview.cpp")
     exe = os.path.join(HERE, "out", "preview.exe")
-    inc = [os.path.join(HERE, "host"), os.path.join(ROOT, "..", "source", "nanovg")]
+    inc = [os.path.join(HERE, "host"), os.path.join(ROOT, "..", "source", "nanovg"), os.path.join(ROOT, "build")]
     cmd = (f'call "{VCVARS}" >nul && cl /nologo /std:c++20 /O2 /EHsc /utf-8 /W0 /D_USE_MATH_DEFINES /D_CRT_SECURE_NO_WARNINGS '
            + " ".join(f'/I"{i}"' for i in inc) + f' "{src}" /Fe"{exe}" /Fo"{os.path.join(HERE, "out")}\\\\"')
     r = subprocess.run(cmd, shell=True, capture_output=True, text=True, errors="replace")

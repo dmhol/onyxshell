@@ -1,4 +1,4 @@
-// Інтерфейс onyxshell: головний цикл, повідомлення ядра, кнопки й дотики, ігри та вікна-дії.
+// Інтерфейс Onyx Shell: головний цикл, повідомлення ядра, кнопки й дотики, ігри та вікна-дії.
 #include "app.hpp"
 #include "bridge.hpp"
 #include "update.hpp"
@@ -683,6 +683,7 @@ void App::press(u64 k) {
         if ((k & HidNpadButton_A) && n) { auto fn = modal.opts[mi].fn; pressFx("opt" + std::to_string(mi)); if (fn) later(fn, .1f); }
         return;
     }
+    if (zone == ZBg) { bgPickerPress(k); return; }
     if (zone == ZSet) {
         const int ns = int(sets.size()), ni = int(sets[si].items.size());
         auto pickSection = [&](int n) { if (n == si) return; si = n; sj = 0; setScroll = 0; buildSettings(); };
@@ -945,7 +946,16 @@ void App::handleTap(float x, float y) {
         case HGameCycle: if (!pending && modal.gamePanel && zone==ZModal) gamePanelPress(h.idx<0 ? HidNpadButton_L : HidNpadButton_R); return;
         case HOpt: if (zone != ZModal || pending || h.idx >= int(modal.opts.size())) return; if (modal.gamePanel) panel.right=true; mi = h.idx; pressFx("opt" + std::to_string(mi)); if (modal.opts[mi].fn) later(modal.opts[mi].fn, .1f); return;
         case HShade: if (!pending) { if (modal.partConfirm) cancelPart(); else closeModal(); } return;
-        case HBlock: return;                 // торкання поверхні (вікно, бібліотека) — нічого не робить
+        case HBlock: if (zone == ZBg) bgInfo = false; return;   // торкання поверхні (вікно, бібліотека) — нічого не робить
+        case HBgCard:
+            if (zone != ZBg || pending) return;
+            if (h.idx != (bgAlbum ? albumSel : bgSel)) {          // перше торкання вибирає, друге — як A
+                if (bgAlbum) { albumSel = h.idx; albumFullAt = nowSec() + .2f; } else bgFocus(h.idx);
+                return;
+            }
+            bgPickerPress(HidNpadButton_A);
+            return;
+        case HBgInfo: if (zone == ZBg && !pending) bgPickerPress(HidNpadButton_Y); return;
         case HTopIcon: {
             int k = h.idx;
             pressFx("topicon" + std::to_string(k));
@@ -1198,12 +1208,13 @@ int App::run() {
             const std::string v = update::available();
             if (!v.empty() && v != updateShown) {
                 updateShown = v;
-                notify(i18n::fmt("Доступне оновлення onyxshell %s", v.c_str()));
+                notify(i18n::fmt("Доступне оновлення Onyx Shell %s", v.c_str()));
             }
         }
         if (int us = update::status(); us != updateState) { updateState = us; if (zone == ZSet) buildSettings(); }
 
         if (!running) break;                                  // система закриває інтерфейс (вимкнення) — без зайвого кадру
+        bgPrepare();                                          // мініатюри вбудованих фонів — у свої текстури, до кадру
         beginFrame();
         draw(dt);
         endFrame(captureFrame);
@@ -1211,6 +1222,7 @@ int App::run() {
         captureFrame = false;
     }
 
+    if (bgOpen) closeBgPicker(false);                     // зупинити потік мініатюр
     update::stop();
     bridge::finishSave(true);
     bridge::stop();

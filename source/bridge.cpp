@@ -129,9 +129,10 @@ bool validBuild(const u8* data, size_t size) {
     memcpy(rom, data+off+40, 16);
     if (!memmem(data,off,keyPath,sizeof(keyPath)-1)) return false;
     size -= off;
+    // назва в NACP: «Onyx Shell» (з 1.0.217) або «onyxshell» (старіші збірки), з нулем у кінці
     return nacp[0] >= 56 && nacp[0] <= size && nacp[1] == 16384 && nacp[1] <= size-nacp[0] &&
            rom[0] >= nacp[0]+nacp[1] && rom[0] < size && rom[1] && rom[1] == size-rom[0] &&
-           !memcmp(data+off+nacp[0], "onyxshell", 10);
+           (!memcmp(data+off+nacp[0], "Onyx Shell", 11) || !memcmp(data+off+nacp[0], "onyxshell", 10));
 }
 bool saveBuild(const u8* data, size_t size, std::string& digest) {
     if (!validBuild(data,size) || access(staged,F_OK)==0) return false;

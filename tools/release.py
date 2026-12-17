@@ -47,7 +47,7 @@ def main():
             z.write(Path(ROOT, src), name)
         for name in ("install.bat", "install.ps1"):
             z.write(Path(ROOT, "install", name), name)
-        for name in ("README.md", "LICENSE", "docs/home.png", "docs/library.png", "third_party/hbl32/LICENSE.md"):
+        for name in ("README.md", "README.uk.md", "LICENSE", "docs/home.png", "docs/library.png", "third_party/hbl32/LICENSE.md"):
             z.write(Path(ROOT, name), name)
     with zipfile.ZipFile(archive) as z:
         if z.testzip():

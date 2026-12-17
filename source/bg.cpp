@@ -8,8 +8,11 @@
 #include <dirent.h>
 #include <algorithm>
 #include <cstdio>
+#include <functional>
+#include <SDL_image.h>
 #include <webp/decode.h>
 #include <webp/demux.h>
+#include "i18n.hpp"
 
 namespace bg {
 
@@ -22,6 +25,23 @@ static bool hasExt(const std::string& n, std::initializer_list<const char*> exts
     std::transform(l.begin(), l.end(), l.begin(), ::tolower);
     for (auto e : exts) { size_t k = strlen(e); if (l.size() > k && l.compare(l.size() - k, k, e) == 0) return true; }
     return false;
+}
+
+std::string albumFileName(const CapsAlbumFileDateTime& d) {
+    char b[48];
+    snprintf(b, sizeof b, "album-%04u%02u%02u-%02u%02u%02u-%u.jpg", d.year, d.month, d.day, d.hour, d.minute, d.second, d.id);
+    return b;
+}
+
+// Імпортований знімок «album-20261217-140312-0.jpg» показується як «Знімок 17.12.2026, 14:03»; інші файли — без розширення
+std::string displayName(const std::string& file) {
+    unsigned y, mo, d, h, mi, s;
+    if (sscanf(file.c_str(), "album-%4u%2u%2u-%2u%2u%2u", &y, &mo, &d, &h, &mi, &s) == 6) {
+        char b[64]; snprintf(b, sizeof b, "%s %02u.%02u.%04u, %02u:%02u", T("Знімок"), d, mo, y, h, mi);
+        return b;
+    }
+    const size_t dot = file.rfind('.');
+    return dot == std::string::npos || dot == 0 ? file : file.substr(0, dot);
 }
 
 std::vector<Option> scan() {
@@ -43,13 +63,29 @@ std::vector<Option> scan() {
             Kind k = hasExt(n, { ".png", ".jpg", ".jpeg", ".bmp" }) ? Image
                    : hasExt(n, { ".webp" }) ? Video : Solid;          // .webp — анімований (або звичайний) WebP
             if (k == Solid) continue;
-            files.push_back({ "file:" + n, n, k, 0x000000, std::string(kDir) + "/" + n });
+            files.push_back({ "file:" + n, displayName(n), k, 0x000000, std::string(kDir) + "/" + n });
         }
         closedir(d);
     }
-    std::sort(files.begin(), files.end(), [](auto& a, auto& b) { return a.name < b.name; });
+    // знімки з Альбому — за часом, новіші першими; решта — за назвою
+    std::sort(files.begin(), files.end(), [](auto& a, auto& b) {
+        const bool sa = a.id.rfind("file:album-", 0) == 0, sb = b.id.rfind("file:album-", 0) == 0;
+        if (sa != sb) return sa;
+        return sa ? a.id > b.id : a.name < b.name;
+    });
     v.insert(v.end(), files.begin(), files.end());
     return v;
+}
+
+// Файл фону цілком у пам'ять (не більше 96 МБ)
+static std::vector<uint8_t> readFile(const std::string& path) {
+    std::vector<uint8_t> file;
+    if (FILE* f = fopen(path.c_str(), "rb")) {
+        fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+        if (n > 0 && n < (96l << 20)) { file.resize(size_t(n)); if (fread(file.data(), 1, file.size(), f) != file.size()) file.clear(); }
+        fclose(f);
+    }
+    return file;
 }
 
 // ---------------- анімований WebP ----------------
@@ -66,12 +102,7 @@ namespace video {
     // замість ~35 МБ FFmpeg — ця пам'ять дістається Альбому та іншим системним вікнам.
     static void run(std::string path) {
         using clock = std::chrono::steady_clock;
-        std::vector<uint8_t> file;
-        if (FILE* f = fopen(path.c_str(), "rb")) {
-            fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
-            if (n > 0 && n < (96l << 20)) { file.resize(size_t(n)); if (fread(file.data(), 1, file.size(), f) != file.size()) file.clear(); }
-            fclose(f);
-        }
+        std::vector<uint8_t> file = readFile(path);
         if (file.empty()) return;
         WebPData data{ file.data(), file.size() };
         WebPAnimDecoderOptions opt;
@@ -143,6 +174,7 @@ struct Star { float x, y, r, s, p; };
 static std::vector<Star> stars;
 
 static float frozenT = 0, lastT = 0;
+static void initStars();
 
 void apply(const Option& o) {
     gfx::setUnderlay(nullptr);
@@ -157,23 +189,22 @@ void apply(const Option& o) {
         video::open(o.path);
     } else if (kind == Topo) {
         gfx::setUnderlay([] { gfx::drawTopo(frozenT); });
-    } else if (kind == Stars && stars.empty()) {
-        for (int i = 0; i < 150; i++)
-            stars.push_back({ float(rand() % 1280), float(rand() % 720), (rand() % 100) / 70.f + .3f, (rand() % 100) / 16.f + 2, (rand() % 628) / 100.f });
+    } else if (kind == Stars) {
+        initStars();
     }
 }
 
 bool active() { return kind != Solid; }
 bool dimmable() { return kind != Solid && kind != Topo && kind != Contours; }   // «Топографія» й «Контури» вже темні — затемнення їх не чіпає
 
-void draw(float t, Color ground, Color accent, Color ink, bool paused) {
-    video::paused = paused;
-    // на паузі анімація завмирає, а не стрибає вперед після повернення
-    if (paused) frozenT += 0; else frozenT += t - lastT;
-    lastT = t;
-    float a = frozenT;
+static void initStars() {
+    if (!stars.empty()) return;
+    for (int i = 0; i < 150; i++)
+        stars.push_back({ float(rand() % 1280), float(rand() % 720), (rand() % 100) / 70.f + .3f, (rand() % 100) / 16.f + 2, (rand() % 628) / 100.f });
+}
 
-    if (kind != Contours && (kind != Topo || !gfx::topoAvailable())) gfx::fillRect(0, 0, gfx::W, gfx::H, ground);   // «Топографія» й «Контури» криють увесь екран самі
+// Вбудовані анімації в координатах 1280×720 — і для екрана, і для мініатюр у виборі фону
+static void drawKind(Kind kind, float a, Color accent, Color ink) {
     switch (kind) {
     case Contours: {
         // Таблиця гармонік по X рахується один раз (81 точка), у кадрі — лише 42 тригонометрії замість 3402 і один спільний nvgStroke
@@ -237,10 +268,87 @@ void draw(float t, Color ground, Color accent, Color ink, bool paused) {
         }
         break;
     }
-    case Image: gfx::imageCover(image); break;
-    case Video: video::draw(1.f); break;
     default: break;
     }
+}
+
+void draw(float t, Color ground, Color accent, Color ink, bool paused) {
+    video::paused = paused;
+    // на паузі анімація завмирає, а не стрибає вперед після повернення
+    if (paused) frozenT += 0; else frozenT += t - lastT;
+    lastT = t;
+
+    if (kind != Contours && (kind != Topo || !gfx::topoAvailable())) gfx::fillRect(0, 0, gfx::W, gfx::H, ground);   // «Топографія» й «Контури» криють увесь екран самі
+    if (kind == Image) gfx::imageCover(image);
+    else if (kind == Video) video::draw(1.f);
+    else drawKind(kind, frozenT, accent, ink);
+}
+
+gfx::Image builtinThumb(const Option& o, int w, int h, Color accent, Color ink) {
+    if (o.kind == Image || o.kind == Video) return {};
+    if (o.kind == Stars) initStars();
+    const float a = 14.f;                                    // мить анімації, на якій усе вже «розійшлося»
+    std::function<void()> under;
+    if (o.kind == Topo) under = [a] { gfx::drawTopoRaw(a); };
+    return gfx::renderThumb(w, h, under, [&] {
+        if (o.kind != Contours && o.kind != Topo) gfx::fillRect(0, 0, gfx::W, gfx::H, rgb(o.ground));
+        drawKind(o.kind, a, accent, ink);
+    });
+}
+
+// Зменшити RGBA так, щоб покривало tw×th (середнє по блоках — без «зерна»)
+static void shrink(int& w, int& h, std::vector<uint8_t>& px, int tw, int th) {
+    const float s = std::max(float(tw) / w, float(th) / h);
+    if (s >= 1.f) return;
+    const int nw = std::max(1, int(w * s + .5f)), nh = std::max(1, int(h * s + .5f));
+    std::vector<uint8_t> out(size_t(nw) * nh * 4);
+    for (int y = 0; y < nh; y++) {
+        const int y0 = y * h / nh, y1 = std::max(y0 + 1, (y + 1) * h / nh);
+        for (int x = 0; x < nw; x++) {
+            const int x0 = x * w / nw, x1 = std::max(x0 + 1, (x + 1) * w / nw);
+            unsigned acc[4] = {}, n = 0;
+            for (int yy = y0; yy < y1; yy++) {
+                const uint8_t* p = px.data() + (size_t(yy) * w + x0) * 4;
+                for (int xx = x0; xx < x1; xx++, p += 4) { acc[0] += p[0]; acc[1] += p[1]; acc[2] += p[2]; acc[3] += p[3]; n++; }
+            }
+            uint8_t* o = &out[(size_t(y) * nw + x) * 4];
+            for (int c = 0; c < 4; c++) o[c] = uint8_t(acc[c] / n);
+        }
+    }
+    w = nw; h = nh; px.swap(out);
+}
+
+bool filePixels(const Option& o, int tw, int th, int& w, int& h, std::vector<uint8_t>& px) {
+    w = h = 0; px.clear();
+    if (o.kind == Video) {                                   // WebP: перший кадр (звичайний WebP — він же єдиний)
+        const std::vector<uint8_t> file = readFile(o.path);
+        if (file.empty()) return false;
+        WebPData data{ file.data(), file.size() };
+        WebPAnimDecoderOptions opt;
+        if (!WebPAnimDecoderOptionsInit(&opt)) return false;
+        opt.color_mode = MODE_RGBA;
+        WebPAnimDecoder* dec = WebPAnimDecoderNew(&data, &opt);
+        if (!dec) return false;
+        WebPAnimInfo info; WebPAnimDecoderGetInfo(dec, &info);
+        uint8_t* buf = nullptr; int ts = 0;
+        if (WebPAnimDecoderGetNext(dec, &buf, &ts)) {
+            w = int(info.canvas_width); h = int(info.canvas_height);
+            px.assign(buf, buf + size_t(w) * h * 4);
+        }
+        WebPAnimDecoderDelete(dec);
+    } else if (o.kind == Image) {
+        SDL_Surface* src = IMG_Load(o.path.c_str());
+        if (!src) return false;
+        SDL_Surface* s = SDL_ConvertSurfaceFormat(src, SDL_PIXELFORMAT_RGBA32, 0);
+        SDL_FreeSurface(src);
+        if (!s) return false;
+        w = s->w; h = s->h; px.resize(size_t(w) * h * 4);
+        for (int y = 0; y < h; y++) memcpy(&px[size_t(y) * w * 4], (uint8_t*)s->pixels + y * s->pitch, size_t(w) * 4);
+        SDL_FreeSurface(s);
+    }
+    if (px.empty()) return false;
+    shrink(w, h, px, tw, th);
+    return true;
 }
 
 // після gfx::suspend() картинки недійсні — просто забуваємо їх (контекст, що їх мав, уже знищено)

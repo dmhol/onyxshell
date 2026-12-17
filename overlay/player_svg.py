@@ -26,13 +26,9 @@ for path in root:
                 paths[-1].append((u*u*a+2*u*t*x+t*t*c,u*u*b+2*u*t*y+t*t*d))
         else:
             raise ValueError(cmd)
-    if name != "wave":
-        out.append(f"inline void {name}(OvPen& pen,float cx,float cy,float size,float flip=1) {{")
-    for i,points in enumerate(paths):
+    out.append(f"inline void {name}(OvPen& pen,float cx,float cy,float size,float flip=1) {{")
+    for points in paths:
         coords = ",".join(f"{v-12:.4f}f" for p in points for v in p)
-        if name == "wave":
-            out.append("inline constexpr float wave[]={"+coords+"};")
-            continue
         n = len(points)
         width = path.get("stroke-width",root.get("stroke-width"))
         out.append("    { constexpr float src[]={"+coords+"};")
@@ -41,8 +37,7 @@ for path in root:
             out.append(f"      pen.fill(pts,{n}); }}")
         else:
             out.append(f"      pen.poly(pts,{n},size*{width}/24,false); }}")
-    if name != "wave":
-        out.append("}")
+    out.append("}")
 out.append("}")
 target = Path("build/player_svg.hpp")
 data = "\n".join(out)+"\n"

@@ -25,10 +25,10 @@ void App::reloadUsers() {
 
 void App::confirmHomeSwitch(bool toOriginal) {
     bool payload = sys::rebootGoesToPayload();
-    std::string sub = toOriginal ? T("Щоб повернути onyxshell, відкрий у hbmenu програму onyxshell і натисни A.") : "";
+    std::string sub = toOriginal ? T("Щоб повернути Onyx Shell, відкрий у hbmenu програму Onyx Shell і натисни A.") : "";
     if (sys::game::active()) sub += std::string(sub.empty() ? "" : " ") + T("Запущену гру буде закрито.");
     if (payload) sub += std::string(sub.empty() ? "" : " ") + T("У Hekate знову вибери Atmosphère.");
-    Modal m{ toOriginal ? T("Перезавантажити в оригінальне меню?") : T("Повернути onyxshell?"), sub, {} };
+    Modal m{ toOriginal ? T("Перезавантажити в оригінальне меню?") : T("Повернути Onyx Shell?"), sub, {} };
     m.badge = MISwap; m.pair = true;
     m.opts = {
         { T("Ні"), "", false, [this] { closeModal(); } },
@@ -48,7 +48,7 @@ void App::buildSettings() {
     auto action = [](std::string label, std::string v, std::function<void(int)> fn, bool danger = false) { SetItem it{ SAction, std::move(label), std::move(v) }; it.danger = danger; it.change = std::move(fn); return it; };
     auto info = [](std::string label, std::string v) { return SetItem{ SInfo, std::move(label), std::move(v) }; };
 
-    // Оболонка: вигляд і відгук onyxshell (фон видно позаду, поки цей розділ відкритий)
+    // Оболонка: вигляд і відгук Onyx Shell (фон видно позаду, поки цей розділ відкритий)
     {
         SetSection s{ T("Оболонка"), "", {}, icons::Joycons };
         std::vector<std::string> langs; for (int k = 0; k < i18n::Count; k++) langs.push_back(i18n::name(k));
@@ -64,6 +64,7 @@ void App::buildSettings() {
         if (!bgs.empty()) {
             std::vector<std::string> names; for (auto& b : bgs) names.push_back(T(b.name.c_str()));
             s.items.push_back(choice(T("Фон"), T(bgs[bgIndex].name.c_str()), [this](int d) { bgIndex = ((bgIndex + d) % int(bgs.size()) + int(bgs.size())) % int(bgs.size()); applyBg(); }, names, bgIndex));
+            s.items.back().open = [this] { openBgPicker(); };   // A — екран з прев'ю, ← → — як і раніше, по черзі
         }
         SetItem dim = choice(T("Затемнення фону"), std::to_string(cfg.dim) + "%", [this](int d) { cfg.dim = std::clamp(cfg.dim + 10 * d, 0, 90); markDirty(); });
         dim.pct = cfg.dim;
@@ -186,7 +187,7 @@ void App::buildSettings() {
         s.items.push_back(info("Atmosphère", sys::atmosphere()));
         s.items.push_back(info(T("Регіон"), sys::region()));
         s.items.push_back(info(T("Серійний номер"), sys::serial()));
-        s.items.push_back({ SVersion, T("Оболонка"), "onyxshell " NXS_VERSION });
+        s.items.push_back({ SVersion, T("Оболонка"), "Onyx Shell " NXS_VERSION });
         {   // ручна перевірка оновлень (сама — раз на добу)
             const auto st = update::status();
             const std::string v = update::available();
@@ -202,15 +203,17 @@ void App::buildSettings() {
     {
         SetSection s{ T("HOME-меню"), "", {}, icons::HomeScreen };
         auto st = sys::homeState();
-        s.items.push_back(info(T("Після перезавантаження"), st == sys::Home::Shell ? "onyxshell" : T("оригінальне меню")));
+        s.items.push_back(info(T("Після перезавантаження"), st == sys::Home::Shell ? "Onyx Shell" : T("оригінальне меню")));
         if (st == sys::Home::Shell) {
             s.items.push_back(action(T("Перезавантажити в оригінальне меню"), "", [this](int) { confirmHomeSwitch(true); }));
-            s.items.back().sub = T("Там є всі системні налаштування; повернення — програмою onyxshell у hbmenu");
+            s.items.back().sub = T("Там є всі системні налаштування; повернення — програмою Onyx Shell у hbmenu");
+            s.items.back().glyph = icons::Restart;
         } else if (st == sys::Home::Original) {
-            s.items.push_back(action(T("Повернути onyxshell"), "", [this](int) { confirmHomeSwitch(false); }));
+            s.items.push_back(action(T("Повернути Onyx Shell"), "", [this](int) { confirmHomeSwitch(false); }));
+            s.items.back().glyph = icons::Restart;
             s.note = T("Зараз вимкнено: після перезавантаження стартує стандартне меню.");
         } else {
-            s.note = T("onyxshell ще не встановлено як HOME-меню (немає atmosphere/contents/0100000000001000/exefs.nsp).");
+            s.note = T("Onyx Shell ще не встановлено як HOME-меню (немає atmosphere/contents/0100000000001000/exefs.nsp).");
         }
         sets.push_back(std::move(s));
     }
@@ -267,6 +270,7 @@ void App::buildSettings() {
 }
 
 void App::openSettings() {
+    if (bgOpen) closeBgPicker(false);
     settingsSwipe = {};
     versionTaps = 0;
     // нові файли в папці фонів підхоплюються при кожному відкритті
@@ -298,6 +302,7 @@ void App::settingsChange(int dir) {
         return;
     }
     if (it.kind == SInfo || !it.change) return;
+    if (it.kind == SChoice && !dir && it.open) { it.open(); return; }
     if (it.kind == SChoice && !dir && !it.opts.empty()) {        // A — список варіантів (як у Switch)
         Modal m{ it.label, "", {} };
         for (int k = 0; k < int(it.opts.size()); k++)
@@ -350,12 +355,32 @@ void App::drawSettings(float dt) {
     fillRect(DX, TOP, 1, 720 - TOP - 70, SEP);
 
     // пункти
-    const SetSection& sec = sets[si];
+    SetSection& sec = sets[si];                       // не const: перенесені підписи пунктів запам'ятовуються в них
     if (versionTaps && (zone != ZSet || !setInItems || sec.items.empty() ||
                         sec.items[sj].kind != SVersion || nowSec() >= versionDeadline))
         versionTaps = 0;
     const float RX = DX + 26, RW = 1280 - EDGE - RX;
-    auto rowH = [&](const SetItem& it) { return it.sub.empty() ? 62.f : 78.f; };
+    // Підпис під пунктом переноситься по словах (не більше двох рядків), а не обрізається трикрапкою.
+    // Рядки рахуються один раз — при першому малюванні пункту (buildSettings створює пункти заново).
+    const int subW = int(RW * .66f);
+    auto subLines = [&](SetItem& it) -> const std::vector<std::string>& {
+        if (!it.subWrap.empty() || it.sub.empty()) return it.subWrap;
+        std::string cur, word;
+        auto flush = [&] {
+            if (word.empty()) return;
+            const std::string t = cur.empty() ? word : cur + " " + word;
+            if (!cur.empty() && textWidth(t, 14, Regular) > subW) { it.subWrap.push_back(cur); cur = word; } else cur = t;
+            word.clear();
+        };
+        for (char c : it.sub) { if (c == ' ') flush(); else word += c; }
+        flush(); if (!cur.empty()) it.subWrap.push_back(cur);
+        if (it.subWrap.size() > 2) {                           // третій і далі — у другий рядок, його обріже трикрапка
+            for (size_t k = 2; k < it.subWrap.size(); k++) it.subWrap[1] += " " + it.subWrap[k];
+            it.subWrap.resize(2);
+        }
+        return it.subWrap;
+    };
+    auto rowH = [&](SetItem& it) { return it.sub.empty() ? 62.f : subLines(it).size() > 1 ? 98.f : 78.f; };
     std::vector<float> ys(sec.items.size());
     float acc = 0;
     for (int i = 0; i < int(sec.items.size()); i++) { ys[i] = acc; acc += rowH(sec.items[i]) + 2; }
@@ -379,7 +404,7 @@ void App::drawSettings(float dt) {
     if (setKnob.size() != sec.items.size()) setKnob.assign(sec.items.size(), 0.f);
     float y = TOP - setScroll + slide;
     for (int i = 0; i < int(sec.items.size()); i++) {
-        const SetItem& it = sec.items[i];
+        SetItem& it = sec.items[i];
         y = TOP - setScroll + slide + ys[i];
         const float h = rowH(it);
         if (y + h < TOP - 16 || y > TOP + viewH + 16) continue;          // прокручено за межі — не малюємо
@@ -388,10 +413,12 @@ void App::drawSettings(float dt) {
         const float dw = RW * (1 - ps) / 2, dh = h * (1 - ps) / 2;
         if (f) { fillRound(RX + dw, y + dh, RW - 2 * dw, h - 2 * dh, R_S, ROWC); if (zone == ZSet) focusRect(RX + dw, y + dh, RW - 2 * dw, h - 2 * dh, R_S); }
         const float lx = RX + 18, rx = RX + RW - 18;
-        const float ly = it.sub.empty() ? y + h / 2 : y + h / 2 - 11;
+        const auto& wrap = subLines(it);
+        const int nSub = int(wrap.size());
+        const float ly = y + h / 2 - (nSub == 0 ? 0.f : nSub == 1 ? 11.f : 21.f);
         const Color lc = it.danger ? DANGER : (it.kind == SInfo || it.kind == SVersion) ? INK2 : INK;
         textMid(it.label, 17, Regular, lx, ly, lc, Left, int(RW * .58f));
-        if (!it.sub.empty()) textMid(it.sub, 14, Regular, lx, ly + 23, INK3, Left, int(RW * .62f));
+        for (int k = 0; k < nSub; k++) textMid(wrap[k], 14, Regular, lx, ly + 23 + k * 20, INK3, Left, subW);
         const float cy = y + h / 2;
         const int room = int(RW * .4f);
         switch (it.kind) {
@@ -411,7 +438,7 @@ void App::drawSettings(float dt) {
                 textMid(std::to_string(it.pct) + "%", 15, Regular, rx, cy, INK2, Right);
             } else {                                          // значення й шевронка «⌄»: A відкриває список
                 const Color cc = f ? INK : INK3;
-                icon(icons::ChevronDown, rx - 7, cy, 18, cc);
+                icon(it.open ? icons::ChevronRight : icons::ChevronDown, rx - 7, cy, 18, cc);   // «›» — відкриває окремий екран
                 const int vw = std::min(textWidth(it.value, 17, Regular), room - 30);
                 textMid(it.value, 17, Regular, rx - 22, cy, INK2, Right, room - 30);
                 if (it.swatch) fillCircle(rx - 22 - vw - 16, cy, 9, it.swatchC);
@@ -427,6 +454,7 @@ void App::drawSettings(float dt) {
         }
         case SCommand: break;
         case SAction:
+            if (it.glyph >= 0) { icon(it.glyph, rx - 11, cy, 22, f ? INK : INK2); break; }   // дія зі своїм значком — без стрілки
             if (!it.value.empty()) textMid(it.value, 16, Regular, rx - 22, cy, INK2, Right, room - 22);
             icon(icons::ChevronRight, rx - 7, cy, 18, f ? INK : INK3);
             break;

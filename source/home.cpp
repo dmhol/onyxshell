@@ -298,11 +298,19 @@ void App::drawHints() {
         } else if (libTab >= 2) add("A",T("Змінити склад"));
         break;
     case ZLock: break;
+    case ZBg:
+        add("B", T("Назад"));
+        if (bgAlbum) { if (!albumShots.empty()) add("A", T("Зробити фоном")); }
+        else {
+            if (bgSel > 0 && bgSel - 1 < int(bgs.size()) && !bgs[bgSel - 1].path.empty()) add("X", T("Видалити"));
+            add("A", bgSel == 0 ? T("Відкрити") : T("Вибрати"));
+        }
+        break;
     }
     const float cy = 720 - 32, gy = cy - 13;
 
     // Зліва внизу (як на Switch 2): індикатор активних контролерів (портатив, пара Joy-Con, геймпад або 1 Joy-Con)
-    if (zone != ZLock && zone != ZSet && setA < .5f) {
+    if (zone != ZLock && zone != ZSet && !bgOpen && setA < .5f) {
         const NVGcolor inkC = nvgRGBA(INK.r, INK.g, INK.b, INK.a);
         const NVGcolor okC = nvgRGBA(0x5c, 0xcf, 0x5a, 255), lowC = nvgRGBA(0xe5, 0x53, 0x4b, 255);
         const NVGcolor dimC = nvgRGBA(INK3.r, INK3.g, INK3.b, Uint8(INK3.a * .42f));
@@ -595,6 +603,7 @@ void App::drawLibGrid(int tab, float dx, float alpha, bool live, float dt) {
 void App::draw(float dt) {
     hits.clear();
     updateAccent(dt);
+    if (drawBgScreen(dt)) return;                             // вибір фону (bg_picker.cpp)
     if (setA > .99f && (zone == ZSet || zone == ZModal)) {   // налаштування закривають усе — ні ряду, ні фону не малюємо
         // (живий фон тут малювався під непрозорим сірим фоном налаштувань — шейдер на весь екран без жодного видимого пікселя)
         drawSettings(dt);

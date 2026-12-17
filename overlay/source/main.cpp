@@ -563,9 +563,19 @@ struct Player {
     bool open=false, unavailable=false, tick=false;
     int row=1,col=1,first=0;
     unsigned revision=0;
-    float preview=-1;
+    float preview=-1, amp=0, level=0, knob=0, volKnob=0;
     u64 waveTick=0;
 } player;
+
+// Розкладка плеєра: одна картка (назва, хвиля-перемотка, кнопки), під нею гучність і список
+namespace pl {
+constexpr float CARD_Y=72, TITLE_Y=100, ARTIST_Y=124, SEEK_Y=166, TIME_Y=192, CTRL_Y=236, CARD_H=207;
+constexpr float VOL_Y=CARD_Y+CARD_H+10, VOL_H=52, LIST_Y=VOL_Y+VOL_H+16, ROW_H=44, ROW_STEP=46;
+constexpr int ROWS=7;
+constexpr float WAVE_TOP=SEEK_Y-26, WAVE_BOT=TIME_Y+14;          // смуга, що перемальовується під час відтворення
+constexpr float SEEK_X0=22, SEEK_PAD=44;                          // доріжка перемотки: від x+22 до x+MW-22
+constexpr float VOL_X0=56, VOL_PAD=116;                           // доріжка гучності: від x+56 завширшки MW-116
+}
 
 void musicTab(bool open) {
     if (open==player.open) return;
@@ -595,30 +605,52 @@ std::string musicClock(u64 frames) {
     return time;
 }
 
-// A short history of the actual PCM peaks shapes two interlaced waves.
-void drawWave(float x,const music::View& v) {
-    rect(x+12,122,MW-24,105,CARD);
-    const auto& path=playerSvg::wave;
-    float level=0,prevX=x+22,prevY=154,prevEcho=154;
-    auto echo=alpha(ACCENT,.38f);
-    for (size_t i=0;i<std::size(path);i+=2) {
-        float t=(path[i]+12)/24;
-        float px=x+22+(MW-44)*t;
-        level+=(v.envelope[std::min(47,int(48*t))]-level)*.38f;
-        float y=154+path[i+1]*4.1f*std::sqrt(level);
-        float reflected=154-(y-154)*.65f;
-        if (i) {
-            line(prevX,prevEcho,px,reflected,1.6f,echo);
-            line(prevX,prevY,px,y,2.6f,ACCENT);
-        }
-        prevX=px; prevY=y; prevEcho=reflected;
+// «Виконавець — Пісня» (або через « - ») → пісня крупно, виконавець під нею
+void splitTitle(const std::string& s,std::string& song,std::string& artist) {
+    for (const char* sep : { " — ", " – ", " - " }) {
+        const size_t p=s.find(sep);
+        if (p!=std::string::npos && p>0 && p+strlen(sep)<s.size()) { artist=s.substr(0,p); song=s.substr(p+strlen(sep)); return; }
     }
-    float f=player.preview>=0 ? player.preview : v.length ? std::min(1.f,float(v.frame)/v.length) : 0;
-    round(x+22,190,MW-44,4,2,TRACK);
-    if (f>0) round(x+22,190,std::max(4.f,(MW-44)*f),4,2,ACCENT);
-    circle(x+22+(MW-44)*f,192,5,INK);
-    text(musicClock(player.preview>=0 ? u64(f*v.length) : v.frame),13,Medium,x+22,213,INK2);
-    text(v.length ? musicClock(v.length) : "–:––",13,Medium,x+MW-22,213,INK2,Right);
+    song=s; artist.clear();
+}
+
+// Перемотка-хвиля, як у плеєрі Samsung: пройдене — синусоїда, що біжить, поки грає (розмах трохи дихає з гучністю треку),
+// решта — рівна доріжка, на межі кружечок. На паузі хвиля плавно випрямляється. Фокус — кільце навколо кружечка, як у панелі.
+void drawSeek(float x,const music::View& v,float rt[5]) {
+    using namespace pl;
+    const u64 now=armGetSystemTick();
+    const float dt=player.waveTick ? std::min(.1f,float(armTicksToNs(now-player.waveTick))/1e9f) : .016f;
+    player.waveTick=now;
+    player.amp+=((v.playing && player.preview<0 ? 1.f : 0.f)-player.amp)*std::min(1.f,dt*5);
+    float lv=0;
+    for (int i=40;i<48;++i) lv+=v.envelope[i];
+    player.level+=(std::clamp(lv/8,0.f,1.f)-player.level)*std::min(1.f,dt*8);
+    const bool focus=player.row==0;
+    player.knob+=((focus ? 1.f : 0.f)-player.knob)*std::min(1.f,dt*14);
+
+    rect(x,WAVE_TOP,MW,WAVE_BOT-WAVE_TOP,CARD);
+    const float x0=x+SEEK_X0, w=MW-SEEK_PAD, cy=SEEK_Y;
+    const float f=player.preview>=0 ? player.preview : v.length ? std::min(1.f,float(v.frame)/v.length) : 0;
+    const float xk=x0+w*f;
+    if (xk<x0+w-2) round(xk,cy-2,x0+w-xk,4,2,TRACK);
+    const float A=player.amp*(2.5f+4.5f*std::sqrt(player.level));
+    if (A<.05f) { if (xk>x0) round(x0,cy-2,xk-x0,4,2,ACCENT); }  // хвиля випрямилась — одна смужка замість відрізків
+    else {
+        const float phase=float(armTicksToNs(now)%120'000'000'000ULL)/1e9f*5.f, k=2*float(M_PI)/32;
+        float px=x0, py=cy;
+        for (float sx=x0+3;;sx+=3) {
+            const float xx=std::min(sx,xk);
+            const float e=std::min(std::clamp((xx-x0)/12,0.f,1.f),std::clamp((xk-xx)/16,0.f,1.f));   // хвиля сходить нанівець на кінцях
+            const float yy=cy+A*e*std::sin(k*(xx-x0)-phase);
+            if (xx>px) line(px,py,xx,yy,4,ACCENT);
+            px=xx; py=yy;
+            if (xx>=xk) break;
+        }
+    }
+    circle(xk,cy,8+2*player.knob,INK);
+    if (focus) { const float kr=15; rt[0]=xk-kr-6; rt[1]=cy-kr-6; rt[2]=rt[3]=2*kr+12; rt[4]=kr+6; }
+    text(musicClock(player.preview>=0 ? u64(f*v.length) : v.frame),13,Medium,x0,TIME_Y,INK2);
+    text(v.length ? musicClock(v.length) : "–:––",13,Medium,x0+w,TIME_Y,INK2,Right);
 }
 
 void musicAction(int row,int col) {
@@ -645,10 +677,12 @@ void musicKeys(u64 down) {
 }
 
 void drawMusic(float dt,const music::View& v,bool partial) {
-    player.waveTick=armGetSystemTick();
-    if (partial) {
-        drawWave(MX0,v);
-        end(120,232);
+    using namespace pl;
+    if (partial) {                                               // відтворення: лише смуга з хвилею (і кільцем, якщо фокус на ній)
+        float rt[5]{};
+        drawSeek(MX0,v,rt);
+        if (rt[2]>0) focusRing(rt,true,dt);
+        end(int(WAVE_TOP),int(WAVE_BOT));
         return;
     }
     player.revision=v.revision;
@@ -662,6 +696,7 @@ void drawMusic(float dt,const music::View& v,bool partial) {
     drawTabs(ox);
     if (!v.count) {
         ui.ringInit=false;
+        player.waveTick=armGetSystemTick();
         text(player.unavailable ? T("Плеєр недоступний") : v.scanning ? T("Пошук…") : T("Додай MP3 до /music"),
              17,Medium,x+MW/2,360,INK2,Center);
         end();
@@ -675,51 +710,63 @@ void drawMusic(float dt,const music::View& v,bool partial) {
             rt[0]=bx-5; rt[1]=by-5; rt[2]=w+10; rt[3]=h+10; rt[4]=radius+5;
         }
     };
-    round(x,72,MW,166,R_M,CARD);
-    std::string track=player.unavailable ? T("Плеєр недоступний") : v.error ? T("Не вдалося відтворити MP3") :
+
+    // картка: назва, перемотка-хвиля, кнопки
+    round(x,CARD_Y,MW,CARD_H,R_M,CARD);
+    const std::string track=player.unavailable ? T("Плеєр недоступний") : v.error ? T("Не вдалося відтворити MP3") :
         v.index>=0 ? v.title : music::title(0);
-    text(track,19,Semi,x+22,100,INK,Left,MW-44);
-    drawWave(x,v);
-    item(0,1,x,72,MW,166,R_M);
-    const float cy=280;
-    for (int i=0;i<4;++i) {
-        float cx=x+MW/2+82*(i-1),r=i==1 ? 30:24;
-        OvPen pen(i==1 ? DARK : i==3 && v.mode!=music::Ordered ? ACCENT : INK);
+    std::string song,artist;
+    splitTitle(track,song,artist);
+    text(song,19,Semi,x+22,artist.empty() ? (TITLE_Y+ARTIST_Y)/2 : TITLE_Y,INK,Left,MW-44);
+    if (!artist.empty()) text(artist,15,Medium,x+22,ARTIST_Y,INK2,Left,MW-44);
+    drawSeek(x,v,rt);
+    ui.hits.push_back({x,WAVE_TOP,MW,WAVE_BOT-WAVE_TOP,4,0,1});
+    for (int i=0;i<4;++i) {                                       // ⏮ ⏯ ⏭ по центру, порядок відтворення — праворуч
+        const float cx=i<3 ? x+MW/2+84*(i-1) : x+MW-46, cy=CTRL_Y, r=i==1 ? 27:22;
+        OvPen pen(i==1 ? DARK : i==3 && v.mode!=music::Ordered ? ACCENT : i==3 ? INK2 : INK);
         if (i==1) {
             circle(cx,cy,r,INK);
-            if (v.playing) playerSvg::pause(pen,cx,cy,29);
-            else playerSvg::play(pen,cx,cy,29);
+            if (v.playing) playerSvg::pause(pen,cx,cy,26);
+            else playerSvg::play(pen,cx+1,cy,26);
         } else if (i==3) {
-            if (v.mode==music::Ordered) playerSvg::ordered(pen,cx,cy,26);
-            else if (v.mode==music::Shuffle) playerSvg::shuffle(pen,cx,cy,26);
-            else playerSvg::repeatOne(pen,cx,cy,26);
-        } else playerSvg::skip(pen,cx,cy,29,i==0 ? -1:1);
+            if (v.mode==music::Ordered) playerSvg::ordered(pen,cx,cy,23);
+            else if (v.mode==music::Shuffle) playerSvg::shuffle(pen,cx,cy,23);
+            else playerSvg::repeatOne(pen,cx,cy,23);
+        } else playerSvg::skip(pen,cx,cy,26,i==0 ? -1:1);
         item(1,i,cx-r,cy-r,r*2,r*2,r);
     }
-    round(x,324,MW,50,R_S,CARD);
-    iconSpeaker(x+28,349,INK2,.88f);
-    float width=MW-116,f=v.volume*.01f;
-    round(x+56,346,width,6,3,TRACK);
-    if (f>0) round(x+56,346,std::max(6.f,width*f),6,3,INK);
-    circle(x+56+width*f,349,8,INK);
-    text(std::to_string(v.volume)+"%",15,Semi,x+MW-14,349,INK2,Right);
-    item(2,1,x,324,MW,50,R_S);
-    constexpr int rows=6;
-    int maxFirst=std::max(0,v.count-rows);
-    if (player.row>=3) player.first=std::clamp(player.first,player.row-3-rows+1,player.row-3);
+
+    // гучність — той самий повзунок, що в панелі: у фокусі кружечок більшає і стає в кільце
+    round(x,VOL_Y,MW,VOL_H,R_S,CARD);
+    const float vy=VOL_Y+VOL_H/2, tx0=x+VOL_X0, tw=MW-VOL_PAD, fv=std::clamp(v.volume*.01f,0.f,1.f);
+    player.volKnob+=((player.row==2 ? 1.f : 0.f)-player.volKnob)*std::min(1.f,dt*14);
+    iconSpeaker(x+28,vy,INK2,.92f);
+    round(tx0,vy-3,tw,6,3,TRACK);
+    if (fv>0) round(tx0,vy-3,std::max(6.f,tw*fv),6,3,INK);
+    circle(tx0+tw*fv,vy,10+2*player.volKnob,INK);
+    text(std::to_string(v.volume)+"%",15,Medium,x+MW-18,vy,INK2,Right);
+    ui.hits.push_back({x,VOL_Y,MW,VOL_H,4,2,1});
+    if (player.row==2) { const float kr=15, kx=tx0+tw*fv; rt[0]=kx-kr-6; rt[1]=vy-kr-6; rt[2]=rt[3]=2*kr+12; rt[4]=kr+6; }
+
+    // список
+    const int maxFirst=std::max(0,v.count-ROWS);
+    if (player.row>=3) player.first=std::clamp(player.first,player.row-3-ROWS+1,player.row-3);
     player.first=std::clamp(player.first,0,maxFirst);
-    for (int i=0;i<rows && i+player.first<v.count;++i) {
-        int id=i+player.first;
-        float y=399+i*50;
-        bool current=id==v.index;
-        if (current || player.row==id+3) round(x,y,MW,40,R_S,CARD);
-        if (current) circle(x+16,y+20,4,ACCENT);
-        text(music::title(id),16,Medium,x+(current ? 30:16),y+20,current ? ACCENT:INK,Left,MW-50);
-        item(id+3,1,x,y,MW,40,R_S);
+    for (int i=0;i<ROWS && i+player.first<v.count;++i) {
+        const int id=i+player.first;
+        const float y=LIST_Y+i*ROW_STEP, cy=y+ROW_H/2;
+        const bool current=id==v.index;
+        if (player.row==id+3) round(x,y,MW,ROW_H,R_S,CARD);
+        if (current) {                                           // зараз грає — три смужки еквалайзера; на паузі вони рівні
+            const float hs[3]={ 7,13,9 };
+            for (int b=0;b<3;++b) { const float h=v.playing ? hs[b] : 4; round(x+12+b*5,cy-h/2,3,h,1.5f,ACCENT); }
+        }
+        text(music::title(id),16,Medium,x+(current ? 34:16),cy,current ? ACCENT : INK,Left,MW-(current ? 52:32));
+        item(id+3,1,x,y,MW,ROW_H,R_S);
     }
     if (maxFirst) {
-        float h=std::max(20.f,290.f*rows/v.count);
-        round(x+MW+10,399+(290-h)*player.first/maxFirst,4,h,2,alpha(INK,.45f));
+        const float trackH=ROWS*ROW_STEP-(ROW_STEP-ROW_H), h=std::max(20.f,trackH*ROWS/v.count);
+        round(x+MW+10,LIST_Y+(trackH-h)*player.first/maxFirst,4,h,2,alpha(INK,.45f));
     }
     focusRing(rt,rt[2]>0,dt);
     end();
@@ -1285,9 +1332,9 @@ int main(int argc, char** argv) {
                 touching = true; t0x = tx; t0y = ty; touchStart = now; ui.dragRow = -1;
                 edgeSwipe = !visible && t0x > 1280 - 24;
                 if (visible && player.open && !ui.power && !ui.copy && tx>=LX+MX0 && tx<=LX+MX1) {
-                    if (ty>=174 && ty<225) ui.dragRow=20;
-                    if (ty>=324 && ty<=374) ui.dragRow=21;
-                    if (ty>=396) listOrigin=player.first;
+                    if (ty>=pl::WAVE_TOP && ty<pl::WAVE_BOT) ui.dragRow=20;
+                    if (ty>=pl::VOL_Y && ty<=pl::VOL_Y+pl::VOL_H) ui.dragRow=21;
+                    if (ty>=pl::LIST_Y) listOrigin=player.first;
                 }
                 if (visible && !ui.power)
                     for (auto& h : ui.hits)
@@ -1295,22 +1342,22 @@ int main(int argc, char** argv) {
             }
             if (edgeSwipe && t0x - tx > 70 && armTicksToNs(now - touchStart) < 800'000'000ULL) { edgeSwipe = false; show(0); continue; }
             if (visible && ui.dragRow < 0 && t0x > LX && tx - t0x > 90 && std::fabs(ty - t0y) < 120) { hide(); touching = false; continue; }
-            if (visible && player.open && !ui.copy && !ui.power && t0x>=LX && t0y>=396 && std::fabs(ty-t0y)>14) {
+            if (visible && player.open && !ui.copy && !ui.power && t0x>=LX && t0y>=pl::LIST_Y && std::fabs(ty-t0y)>14) {
                 auto v=music::view();
-                if (v.count>6) {
+                if (v.count>pl::ROWS) {
                     ui.dragRow=22;
-                    player.first=std::clamp(listOrigin+int((t0y-ty)/50),0,v.count-6);
-                    player.row=std::clamp(player.row,3+player.first,8+player.first);
+                    player.first=std::clamp(listOrigin+int((t0y-ty)/pl::ROW_STEP),0,v.count-pl::ROWS);
+                    player.row=std::clamp(player.row,3+player.first,2+pl::ROWS+player.first);
                     dirty=true;
                 }
             }
             if (visible && ui.dragRow==20) {
                 player.row=0;
-                player.preview=std::clamp((tx-LX-MX0-22)/(MW-44),0.f,1.f);
+                player.preview=std::clamp((tx-LX-MX0-pl::SEEK_X0)/(MW-pl::SEEK_PAD),0.f,1.f);
                 dirty=true;
             } else if (visible && ui.dragRow==21) {
                 player.row=2;
-                music::volume(int((tx-LX-MX0-56)*100/(MW-116)+.5f));
+                music::volume(int((tx-LX-MX0-pl::VOL_X0)*100/(MW-pl::VOL_PAD)+.5f));
                 dirty=true;
             } else if (visible && ui.dragRow >= 0 && ui.dragRow<20) {
                 for (auto& h : ui.hits)
@@ -1410,7 +1457,7 @@ int main(int argc, char** argv) {
         else if (player.open && !ui.power && !ui.copy && armTicksToNs(now-player.waveTick)>=50'000'000ULL) {
             auto v=music::view();
             if (v.revision!=player.revision) drawMusic(dt,v,false);
-            else if (v.playing) drawMusic(dt,v,true);
+            else if (v.playing || player.amp>.01f) drawMusic(dt,v,true);   // після паузи хвиля ще випрямляється
             else { player.waveTick=now; svcSleepThread(16'000'000); }
         } else svcSleepThread(16'000'000);
     }

@@ -19,6 +19,24 @@ inline void* framebufferBegin(Framebuffer* fb, u32* stride) {
 
 extern "C" { u64 __nx_vi_layer_id = 0; char* fake_heap_start = nullptr; char* fake_heap_end = nullptr; }
 
+// Плеєр без MP3: кілька назв, трек на 1:15 з 3:50, хвиля — з умовної гучності
+namespace music {
+static View fake = [] {
+    View v; v.count = 9; v.index = 2; v.playing = true; v.frame = 75 * 48000ULL; v.length = 230 * 48000ULL; v.volume = 45;
+    v.title = "Night Drive — Neon Coast";
+    for (int i = 0; i < 48; i++) v.envelope[i] = .35f + .45f * std::fabs(std::sin(i * .45f)) * (.6f + .4f * std::sin(i * .13f));
+    return v;
+}();
+static const char* names[] = { "Low Tide — Paper Moons", "Glass Harbor — Afterglow", "Night Drive — Neon Coast", "Static Bloom — Signal",
+                               "Velvet Hours — Slow Orbit", "North Pines — Long Way Home", "Mirror Lake — Quiet Rooms", "Amber Line — Rain Study", "Cold Arcade — Last Level" };
+bool scan() { return true; }
+View view() { return fake; }
+std::string title(int i) { return i >= 0 && i < 9 ? names[i] : ""; }
+void toggle() { fake.playing = !fake.playing; } void play(int i) { fake.index = i; } void step(int) {} void cycle() {}
+void volume(int p) { fake.volume = std::clamp(p, 0, 100); } void seek(u64 f) { fake.frame = f; }
+void mix(s16*, int) {} void pause() {}
+}
+
 // Шар на консолі блочно-лінійний (так само пише gfx.cpp): розгортаємо в звичайні рядки перед збереженням.
 // Повертає розгорнуту копію кадру (сам буфер не чіпає: оверлей дописує в нього лише смугу панелі)
 static const u8* unswizzle(u32 bpp) {
@@ -97,6 +115,14 @@ int main(int argc, char** argv) {
     host::pct = 9;   open(); settle([](float dt) { draw(dt); }, 20); dump("12_battery_low");
     host::pct = 64; host::charger = true; open(); settle([](float dt) { draw(dt); }, 20); dump("13_battery_charging");
     host::pct = 100; open(); settle([](float dt) { draw(dt); }, 20); dump("14_battery_full");
+    gfx::setLayerX(LX);                                                      // плеєр: фокус на кнопці відтворення, потім на гучності
+    host::pct = 64; host::charger = false; open(); musicTab(true); player.row = 1; player.col = 1;
+    settle([](float dt) { drawMusic(dt, music::view(), false); }); dump("15_music");
+    player.row = 2; settle([](float dt) { drawMusic(dt, music::view(), false); }); dump("16_music_volume");
+    player.row = 0; settle([](float dt) { drawMusic(dt, music::view(), false); }); dump("17_music_seek");
+    music::fake.playing = false; player.row = 4; player.amp = 0;
+    settle([](float dt) { drawMusic(dt, music::view(), false); }); dump("18_music_paused_list");
+    music::fake.playing = true;
     printf("ok\n");
     return 0;
 }

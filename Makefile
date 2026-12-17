@@ -39,9 +39,9 @@ include $(DEVKITPRO)/libnx/switch_rules
 #   NACP building is skipped as well.
 #---------------------------------------------------------------------------------
 TARGET		:=	onyxshell
-APP_TITLE	:=	onyxshell
+APP_TITLE	:=	Onyx Shell
 APP_AUTHOR	:=	onyxshell
-APP_VERSION	:=	1.0.216
+APP_VERSION	:=	1.0.217
 BUILD		:=	build
 SOURCES		:=	source source/nanovg
 DATA		:=	data

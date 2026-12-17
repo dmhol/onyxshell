@@ -1,9 +1,10 @@
 #pragma once
 #include "gfx.hpp"
+#include <switch.h>
 #include <string>
 #include <vector>
 
-// Фони: кольори, вбудовані анімації і свої файли з SD (картинки, GIF, відео).
+// Фони: кольори, вбудовані анімації і свої файли з SD (картинки й анімовані WebP).
 namespace bg {
 
 enum Kind { Solid, Waves, Contours, Stars, Fog, Topo, Image, Video };
@@ -25,4 +26,11 @@ bool active();                       // чи є під інтерфейсом щ
 bool dimmable();                     // чи накладати затемнення фону з налаштувань
 void dropGpu();
 void shutdown();
+
+// вибір фону
+std::string albumFileName(const CapsAlbumFileDateTime& d);   // ім'я файлу для знімка з Альбому
+std::string displayName(const std::string& file);
+gfx::Image builtinThumb(const Option& o, int w, int h, Color accent, Color ink);   // лише перед кадром (своя текстура)
+// Пікселі свого файлу, зменшені так, щоб покривати tw×th. Можна з іншого потоку.
+bool filePixels(const Option& o, int tw, int th, int& w, int& h, std::vector<uint8_t>& px);
 }

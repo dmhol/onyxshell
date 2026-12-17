@@ -1,71 +1,52 @@
-<h1 align="center">onyxshell</h1>
+<h1 align="center">Onyx Shell</h1>
 
 <p align="center">A clean, dark home screen for the Nintendo Switch.</p>
 
-onyxshell replaces the Switch HOME menu with something quieter: true black for OLED panels, thin lines, one accent color and springy motion. Your games, a control panel and the settings you actually use, nothing else.
+<p align="center"><b>English</b> · <a href="README.uk.md">Українська</a></p>
+
+Onyx Shell replaces the Switch HOME menu. It looks calm: true black for OLED screens, thin lines, one accent color and smooth motion. You get your games, a control panel and the settings people actually use. Nothing else.
 
 ![Onyx Shell home screen](docs/home.png)
 
 ![Library and navigation tabs](docs/library.png)
 
-*Edited screenshots. The covers, titles and profile icon are fictional.*
+*Edited screenshots. The covers, titles and profile icon are made up.*
 
-## Highlights
+## What you get
 
-The HOME interface renders at 1280×720 in handheld mode and 1920×1080 in TV mode. The HDMI output setting and game resolution stay unchanged.
-
-- **Your library, front and center.** The game you're playing comes first, then the ones you played last. Use L and R to move between Home, All games, Homebrew and your collections. Press − in the library to create or edit a collection. Press + on a game or homebrew app to add it. Removing a collection leaves its contents installed. The library refreshes when you install a game or change game cards. Press X on the running game or app to close it.
-- **Control panel over anything.** Hold HOME, press `−` or swipe in from the right edge. It slides in from the right over the menu and over a running game, which keeps running: Wi-Fi, Bluetooth, airplane mode, controllers, volume, brightness with auto-brightness, temperature and free space. Hold the power button for sleep, restart and power off.
-- **Save backups.** Close the game, press + in the library and choose Actions → Save data. Select the profile and create a backup or choose a dated copy to restore. The shell uses the DBI ZIP layout under `sd:/dumps` used by Kefir Hub. It checks the title and account IDs and backs up existing progress before a restore. This covers existing account saves in the default folder. Device saves and custom backup locations are outside this feature.
-- **Music during games.** Put MP3 files in `/music` on the SD card or one folder below it. Hold HOME and press R to open Music. Press L to return to the panel or B to close it while playback continues. Select the timeline to seek in 10-second steps, or drag it. The player has its own volume, shuffle and single-track repeat. The playlist holds up to 512 files or 64 KiB of paths. Reopen the tab to refresh it.
-- **Replaces the system overlay.** Volume and brightness indicators, short notifications (screenshot saved, charging, low battery) and the game launch screen are drawn by onyxshell too, in the same style.
-- **Settings in one place.** Pair Bluetooth headphones, check game sizes on internal storage and microSD, set the clock and adjust TV output. Settings also keeps the last 32 notifications on the SD card. You can clear them under Notifications.
-- **Backgrounds.** Black, animated waves, stars or fog, or your own pictures and animated WebP.
-- **Touch and buttons.** Everything works with both, including the hints at the bottom of the screen.
+- **Your games first.** The game you are playing is first in the row, then the ones you played recently. L and R switch between Home, All games, Homebrew and your own collections.
+- **Collections.** In the library, press − to create or edit a collection. Press + on a game or app to add it. Deleting a collection does not delete any games.
+- **Closing games.** Press X on the running game or app.
+- **A control panel over anything.** Hold HOME, press − or swipe in from the right edge. It opens over the menu and over a running game, and the game keeps running. Inside: Wi-Fi, Bluetooth, airplane mode, controllers, volume, brightness and auto-brightness, temperature and free space.
+- **Power menu.** Hold the power button for sleep, restart and power off.
+- **Music while you play.** Put MP3 files in `sd:/music` (or one folder deeper). Hold HOME and press R. The player has its own volume, shuffle and repeat. A wave runs along the timeline while the track plays. Press B to close the panel, and the music keeps going.
+- **Save backups.** Close the game, press + on it in the library and choose Actions → Save data. Backups go to `sd:/dumps` in the same ZIP format DBI and Kefir Hub use. Before a restore, the current save is backed up first.
+- **Game storage.** Move games between console memory and microSD, manage updates and DLC, and pick a language per game.
+- **Backgrounds.** Settings → Shell → Background opens a full-screen preview. Pick one of the animated backgrounds, one of your own pictures, or any screenshot from the Album. Your own files go in `sd:/config/onyxshell/backgrounds`: PNG, JPG or WebP. Animated WebP works too.
+- **New look for system pop-ups.** The volume and brightness bars, short notifications (screenshot saved, charging, low battery) and the game launch screen use the same style.
+- **TV mode.** The menu draws at 1280×720 in handheld mode and 1920×1080 on a TV. Games keep their own resolution.
+- **Touch or buttons.** Everything works both ways, including the button hints at the bottom.
 - **English and Ukrainian.**
-- **System sounds.** UI sounds come from your console's firmware, so nothing copyrighted ships with the app.
-
-## How it fits together
-
-onyxshell replaces the system HOME menu and the system overlay. It is four small pieces:
-
-| Piece | Where it goes on the SD card | What it does |
-| --- | --- | --- |
-| `onyxcore` | `atmosphere/contents/0100000000001000/exefs.nsp` | Runs in place of the HOME menu. Draws nothing: handles the HOME and power buttons, sleep, games and the Album, and starts the interface. |
-| `onyxshell.nro` | `config/onyxshell/onyxshell.nro` | The interface you see. |
-| `onyxloader` | `atmosphere/contents/0100000000001009/exefs.nsp` | Starts the interface and homebrew (hbmenu) in the Mii editor's slot. The Mii editor itself is unavailable while it's installed. |
-| `onyxoverlay` | `atmosphere/contents/010000000000100C/exefs.nsp` | Runs in place of the system overlay: the control panel, power window, volume and brightness indicators, notifications and the game launch screen, drawn over whatever is on screen. |
-
-On first start, the shell automatically installs **Onyx Box** (`05A79C42B6E82000`) to microSD for running homebrew with application memory. It uses an embedded template and the console’s system services. Launching the unsigned application requires compatible signature patches. No key file is needed. The running homebrew app appears first on Home and has a green dot in Homebrew. Press A to resume or X to close. Its Home tile disappears on exit unless pinned. Onyx Box itself only appears in the stock menu. The Kefir Hub dock button uses its own installed title.
-
-When migrating, onyxshell backs up a recognized legacy Kefir override in `config/onyxshell` after Onyx Box maps its first NRO. Unrecognized files are left alone.
-
-Use emuMMC and keep a way back. Removing the three overrides above restores the stock menu. Remove Onyx Box separately in the stock Data Management menu after disabling onyxshell. If the interface fails to start twice in a row, onyxcore switches back to the stock menu by itself; onyxoverlay does the same for the system overlay.
-
-Custom backgrounds go in `sd:/config/onyxshell/backgrounds`: PNG or JPG pictures, or WebP (animated works too). To turn a video or GIF into an animated WebP on your PC:
-
-```sh
-ffmpeg -i input.mp4 -vf "fps=30,scale=1280:-2" -loop 0 -c:v libwebp_anim -quality 80 background.webp
-```
+- **No copyrighted sounds.** The menu sounds are read from your own console's firmware.
 
 ## Installation
 
-You need a Switch running [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere) on emuMMC. onyxshell is tested on firmware 23.6 with Atmosphère 1.12.3 (Kefir). Running homebrew through Onyx Box also needs signature patches.
+You need a Switch with [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere) on emuMMC. Onyx Shell is tested on firmware 23.6 with Atmosphère 1.12.3 (Kefir). To run homebrew as a full application through Onyx Box, you also need signature patches.
 
 ### One click (Windows)
 
-1. Download `onyxshell-<version>.zip` from the [latest release](https://github.com/dmhol/onyxshell/releases/latest) and extract it into an empty folder.
-2. On the Switch, start an FTP server: Sphaira with FTP turned on, or ftpd. Note the IP address it shows.
-3. Run `install.bat` and enter that IP address. The installer remembers it in `switch-ip.txt` for next time.
+1. Download `onyxshell-<version>.zip` from the [latest release](https://github.com/dmhol/onyxshell/releases/latest). Extract it into an empty folder.
+2. On the Switch, start an FTP server: Sphaira with FTP turned on, or ftpd. Write down the IP address it shows.
+3. Run `install.bat` and type that IP address. It is saved in `switch-ip.txt` for next time.
 4. Restart the Switch.
 
-`install.bat` uploads each file under a temporary name and renames it once the upload is complete, so a dropped connection never leaves a broken file behind. If the files are missing from the folder, it downloads the latest release itself. The default FTP port is 5000; for another one run `install.bat -Port 21`.
+The installer uploads every file under a temporary name and renames it only when the upload is complete. A dropped connection never leaves a broken file. If the files are not next to it, it downloads the latest release by itself. It uses FTP port 5000. For another port, run `install.bat -Port 21`.
 
-### Manual
+### By hand
 
-Copy the files with a card reader, Hekate's USB mass storage mode or any FTP client. Create the folders that don't exist yet.
+Copy the files with a card reader, Hekate's USB mode or any FTP client. Create any folders that do not exist yet.
 
-| Release file | Copy to |
+| File from the release | Copy it to |
 | --- | --- |
 | `onyxcore.nsp` | `sd:/atmosphere/contents/0100000000001000/exefs.nsp` |
 | `onyxoverlay.nsp` | `sd:/atmosphere/contents/010000000000100C/exefs.nsp` |
@@ -73,48 +54,75 @@ Copy the files with a card reader, Hekate's USB mass storage mode or any FTP cli
 | `onyxshell.nro` | `sd:/config/onyxshell/onyxshell.nro` |
 | `onyxshell-switcher.nro` | `sd:/switch/onyxshell/onyxshell.nro` |
 
-In `atmosphere/contents` every file is named `exefs.nsp`. If one of those folders already has `exefs.nsp.off`, delete it. Restart the Switch.
+Every file in `atmosphere/contents` is called `exefs.nsp`. If a folder already has `exefs.nsp.off`, delete it. Then restart the Switch.
 
 ### Updating
 
-Settings › System › Check for updates shows when a new release is out. onyxshell also checks once a day on its own when the console is online. To update, extract the new release ZIP into an empty folder and run `install.bat` again. If the interface is open during the upload, it saves the new version as `onyxshell.nro.new` and picks it up at the next start.
+Onyx Shell checks GitHub once a day when the console is online and tells you when a new version is out. You can also check in Settings → System → Check for updates. It never downloads or installs anything by itself.
+
+To update, extract the new ZIP into an empty folder and run `install.bat` again. If the menu is open during the upload, the new version is saved as `onyxshell.nro.new` and used on the next start.
 
 ### Going back to the stock menu
 
-Settings › HOME menu › Restart to the original menu. This turns off every part and restarts. To come back, open hbmenu, start the onyxshell app and press A. To remove onyxshell completely, delete the three `atmosphere/contents` folders from the table above and `sd:/config/onyxshell`.
+Settings → HOME menu → Restart to the original menu. This turns everything off and restarts the console. To come back, open hbmenu, start the Onyx Shell app and press A.
+
+To remove Onyx Shell completely, delete the three `atmosphere/contents` folders from the table above and the `sd:/config/onyxshell` folder.
 
 ## FAQ
 
-**The console shows the stock menu again after an update or a crash.**
-If the interface fails to start twice in a row, onyxcore switches back to the stock menu so the console stays usable; the system overlay does the same. Start the onyxshell app in hbmenu to turn it back on, and keep the logs from `sd:/config/onyxshell` if you want to report the problem.
+**After an update or a crash, the stock menu is back.**
+If the menu fails to start twice in a row, onyxcore switches back to the stock menu so the console stays usable. The control panel does the same. Start the Onyx Shell app in hbmenu to turn it back on. If you want to report the problem, keep the logs from `sd:/config/onyxshell`.
 
-**What if a firmware update removes the HOME override?**
-
-Check firmware compatibility, then open Onyx Shell in hbmenu and press A to restore missing components and restart.
+**A firmware update removed Onyx Shell.**
+Check that the new firmware is supported, then open the Onyx Shell app in hbmenu and press A. It puts the missing parts back and restarts.
 
 **Does it work with Kefir, Ultrahand and Tesla?**
-Yes. onyxshell doesn't touch their files. Ultrahand and Tesla overlays keep working next to the onyxshell control panel.
+Yes. Onyx Shell does not touch their files. Ultrahand and Tesla keep working next to the Onyx Shell control panel.
 
 **Where is the Mii editor?**
-onyxloader lives in the Mii editor's slot, so the editor isn't available while onyxshell is installed.
+Onyx Shell uses the Mii editor's slot to start its menu, so the editor is not available while Onyx Shell is installed.
 
-**Why doesn't a homebrew app start as a full application?**
-Onyx Box, which runs homebrew with application memory, is an unsigned title and needs signature patches. Without them, choose **As applet** for the app instead: it runs with less memory, the way hbmenu runs it.
+**A homebrew app does not start as a full application.**
+Full-application mode goes through Onyx Box, which is not signed by Nintendo and needs signature patches. Without them, choose **As applet**. The app then runs with less memory, the same way hbmenu runs it.
 
 **Can I use it on sysMMC?**
-The files in `atmosphere/contents` apply to whatever boots with Atmosphère. Use emuMMC and keep your sysMMC stock.
+The files in `atmosphere/contents` affect whatever boots with Atmosphère. Use emuMMC and keep your sysMMC stock.
 
-**Does onyxshell download or install updates by itself?**
-No. It only asks GitHub for the latest version number once a day and tells you. You install updates yourself with `install.bat` or by hand.
+**My USB-C to HDMI cable does not show anything on the TV.**
+The Switch only sends video to a TV when the adapter also gives it power, the way the dock does. Use an adapter with a USB-C power input and plug the Switch charger into it. A plain cable that works with a laptop is not enough. This is decided by the console itself, not by the menu.
+
+**How do I turn a video or GIF into a background?**
+Convert it to animated WebP on your PC, for example with ffmpeg:
+
+```sh
+ffmpeg -i input.mp4 -vf "fps=30,scale=1280:-2" -loop 0 -c:v libwebp_anim -quality 80 background.webp
+```
 
 **Do I need a PC?**
-Only to install. With a card reader or Hekate's USB mode you can copy the files from any computer, including a Mac or Linux machine.
+Only to install. With a card reader or Hekate's USB mode, any computer works, including Mac and Linux.
+
+## How it works
+
+Onyx Shell replaces the system HOME menu and the system overlay. It has four parts:
+
+| Part | Where it lives on the SD card | What it does |
+| --- | --- | --- |
+| `onyxcore` | `atmosphere/contents/0100000000001000/exefs.nsp` | Runs in place of the HOME menu. It draws nothing. It handles the HOME and power buttons, sleep, games and the Album, and starts the menu you see. |
+| `onyxshell.nro` | `config/onyxshell/onyxshell.nro` | The menu you see. |
+| `onyxloader` | `atmosphere/contents/0100000000001009/exefs.nsp` | Starts the menu and hbmenu in the Mii editor's slot. |
+| `onyxoverlay` | `atmosphere/contents/010000000000100C/exefs.nsp` | Runs in place of the system overlay: control panel, music player, power menu, volume and brightness bars, notifications and the game launch screen. |
+
+On first start, Onyx Shell installs **Onyx Box** (`05A79C42B6E82000`) to the microSD card. Onyx Box runs homebrew with full application memory. It is built on the console from a template, so no key files are needed, but it needs signature patches to start. The running homebrew app shows first on Home and has a green dot in the Homebrew tab. Press A to go back to it or X to close it. Onyx Box itself only appears in the stock menu.
+
+If you had an old Kefir override, Onyx Shell recognizes it and saves a copy in `config/onyxshell` before replacing it. Files it does not recognize are left alone.
+
+Use emuMMC and keep a way back. Deleting the three overrides above brings back the stock menu. After that, delete Onyx Box in the stock menu under Data Management.
 
 ## Onyx Bridge
 
-Use a Windows PC to inspect the running shell, take screenshots, test navigation, manage SD files, check RAM usage and send a new UI build over the local network. The bridge is off by default. See the [MCP setup and tool reference](docs/mcp.md) for pairing, permissions and recovery.
+Onyx Bridge connects a Windows PC to the running menu over your local network. You can take screenshots, test navigation, manage SD files, check memory use and send a new build of the menu. It is off by default. See the [setup and tool reference](docs/mcp.md).
 
-## Build
+## Building
 
 Install Python 3 and [devkitPro](https://devkitpro.org/wiki/Getting_Started) with the Switch toolchain, then:
 
@@ -124,19 +132,19 @@ make                      # onyxshell.nro
 make -C core              # onyxcore.nsp
 make -C loader            # onyxloader.nsp
 make -C overlay           # onyxoverlay.nsp
-make -C switcher          # recovery NRO, built after the four components above
+make -C switcher          # recovery app, build it after the four parts above
 ```
 
-Copy the four files to the places in the table above. Put `switcher/onyxshell.nro` in `sd:/switch/onyxshell/` for recovery from hbmenu. `tools/home.py install` builds everything and copies it over FTP.
+Copy the files to the places in the table above. Put `switcher/onyxshell.nro` in `sd:/switch/onyxshell/` so you can recover from hbmenu. `tools/home.py install` builds everything and copies it over FTP.
 
 ### 32-bit homebrew
 
-Standard builds include hbl32. The two files in `third_party/hbl32` came from [Kefir Hub](https://github.com/rashevskyv/kefir-hub/tree/fc35891e1ec333c96a36bfc2389314bbd16b9bf1/assets/embed/hbl32) and match [Sphaira's binaries](https://github.com/ITotalJustice/sphaira/tree/a0cbc42b85fd47c59b349ee720a50c134260de2d/assets/embed/hbl32). The build checks both SHA-256 hashes, sets the Onyx Box title ID in a copy of the metadata and includes the [hbl32 license](third_party/hbl32/LICENSE.md) in RomFS.
+Builds include hbl32. Its two files in `third_party/hbl32` come from [Kefir Hub](https://github.com/rashevskyv/kefir-hub/tree/fc35891e1ec333c96a36bfc2389314bbd16b9bf1/assets/embed/hbl32) and match [Sphaira's](https://github.com/ITotalJustice/sphaira/tree/a0cbc42b85fd47c59b349ee720a50c134260de2d/assets/embed/hbl32). The build checks both SHA-256 hashes, writes the Onyx Box title ID into a copy of the metadata and adds the [hbl32 license](third_party/hbl32/LICENSE.md) to RomFS.
 
-ARM32 homebrew runs in application mode through a temporary Onyx Box ExeFS override. The shell checks file hashes before removing the override. Existing third-party overrides block the launch.
+32-bit homebrew runs as a full application through a temporary override of Onyx Box. Onyx Shell checks the file hashes before it removes the override. If a third-party override is already there, the launch is blocked.
 
 ## License
 
 [GPLv3](LICENSE).
 
-Uses [NanoVG](https://github.com/memononen/nanovg) (zlib), [stb](https://github.com/nothings/stb) (public domain / MIT) and the Onest font (SIL Open Font License). The overlay uses [libmpg123](https://www.mpg123.de/) (LGPL 2.1) to decode MP3 audio. libnx, SDL2, libwebp and Mesa are provided by devkitPro under their own licenses.
+Uses [NanoVG](https://github.com/memononen/nanovg) (zlib), [stb](https://github.com/nothings/stb) (public domain / MIT) and the Onest font (SIL Open Font License). The overlay uses [libmpg123](https://www.mpg123.de/) (LGPL 2.1) to play MP3 files. libnx, SDL2, libwebp and Mesa come from devkitPro under their own licenses.

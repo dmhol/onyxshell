@@ -116,6 +116,7 @@ enum { HidNpadStyleSet_NpadStandard = 0x1F };
 typedef struct { u64 x; } PadState;
 inline void padConfigureInput(u32, u32) {} inline void padInitializeAny(PadState*) {} inline void padUpdate(PadState*) {}
 inline u64 padGetButtonsDown(PadState*) { u64 d = host::fakeDown; host::fakeDown = 0; return d; }
+inline u64 padGetButtons(PadState*) { return 0; }
 typedef struct { u64 delta_time; u32 attributes, finger_id, x, y, diameter_x, diameter_y, rotation_angle, reserved; } HidTouchState;
 typedef struct { u64 sampling_number; s32 count; u32 reserved; HidTouchState touches[16]; } HidTouchScreenState;
 inline Result hidInitialize() { return 0; } inline void hidExit() {}
@@ -165,7 +166,7 @@ inline Result audctlSetTargetVolume(AudioTarget, s32 v) { host::vol = v / 15.f; 
 inline Result audctlIsTargetMute(bool* m, AudioTarget) { *m = false; return 0; }
 typedef struct { void* next; void* buffer; u64 buffer_size, data_size, data_offset; } AudioOutBuffer;
 inline Result audoutInitialize() { return 1; } inline void audoutExit() {}
-inline Result audoutStartAudioOut() { return 1; }
+inline Result audoutStartAudioOut() { return 1; } inline Result audoutStopAudioOut() { return 1; }
 inline Result audoutAppendAudioOutBuffer(AudioOutBuffer*) { return 1; }
 inline Result audoutWaitPlayFinish(AudioOutBuffer**, u32*, u64) { return 1; }
 inline Result lblInitialize() { return 0; } inline void lblExit() {}
@@ -190,7 +191,7 @@ inline Result tsOpenSession(TsSession*, u32) { return 0; }
 inline Result tsSessionGetTemperature(TsSession*, float* t) { *t = 41.f; return 0; }
 inline void tsSessionClose(TsSession*) {}
 inline Result tsGetTemperature(u32, s32* t) { *t = 41; return 0; }
-enum TimeType { TimeType_LocalSystemClock = 1 };
+enum TimeType { TimeType_UserSystemClock = 0, TimeType_LocalSystemClock = 1 };
 typedef struct { u16 year; u8 month, day, hour, minute, second, pad; } TimeCalendarTime;
 typedef struct { u32 wday, yday; char tz[8]; u32 dst; s32 offset; } TimeCalendarAdditionalInfo;
 inline Result timeInitialize() { return 0; } inline void timeExit() {}
