@@ -536,7 +536,8 @@ void App::drawLibRow(int tab, float dx, float a0, bool live, float dt) {
     }
     if (live) for (int i = 0; i < n; i++) libRowSp[i].step(i == cur && zone == ZLib ? 1.f : 0.f, dt, 4.2f, .74f);
     const L bar(n);
-    if (live && !draggingLibrary()) scroll = approach(scroll, std::min(cur * (S + gap), bar.limit), dt, 9);
+    if (live) flingT = std::max(0.f, flingT - dt);
+    if (live && !draggingLibrary()) scroll = approach(scroll, std::min(cur * (S + gap), bar.limit), dt, flingT > 0 ? 5.f : 9.f);
     scroll = std::clamp(scroll, 0.f, bar.limit);
     // реальні (анімовані) розміри й місця
     std::vector<Rect> rc(n);

@@ -82,15 +82,20 @@ struct LibraryScroll {
         if (limit <= 0) return 0;
         return limit * std::clamp((y - top - grip) / (track - thumb), 0.f, 1.f);
     }
-    // Після свайпа фокус лишається в тому самому рядку (стовпці) на видимій картці.
+    // Яку картку вибрати після свайпа, що зупиниться на offset. Горизонтальна прокрутка сама стає за вибраною карткою, тож
+    // вибираємо ту, з якою вона зупиниться найближче; вертикальна лишає фокус у тому самому стовпці на видимій картці.
     int visibleIndex(int index, float offset) const {
         if (count <= 0) return 0;
         if (horizontal) {
-            const int lo = std::max(0, int(std::ceil(offset / step)));
-            const int hi = std::max(lo, int(std::floor((offset + right - left - tile) / step)));
-            const int c = std::clamp(colOf(index), lo, hi);
-            for (int r = rowOf(index); r >= 0; r--) if (at(c, r) < count) return at(c, r);
-            return count - 1;
+            if (rows == 1) {
+                const int last = std::min(count - 1, int(std::ceil(limit / step)));   // з нею (і всіма правіше) ряд стоїть у самому кінці
+                const int c = std::clamp(int(std::lround(offset / step)), 0, last);
+                if (std::fabs(limit - offset) <= std::fabs(c * step - offset)) return std::max(index, last);
+                return c;
+            }
+            const int page = std::clamp(int(std::lround(offset / (pageCols * step))), std::max(0, pageOf(index) - 1),
+                                        std::min(pageOf(count - 1), pageOf(index) + 1));   // за один свайп — щонайбільше сусідній екран
+            return std::min(count - 1, page * perPage() + index % perPage());
         }
         const int lo = std::max(0, int(std::ceil((offset + top + 12 - first) / step)));
         const int hi = std::max(lo, int(std::floor((offset + bottom - 10 - first - step) / step)));

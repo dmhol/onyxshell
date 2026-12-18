@@ -628,6 +628,7 @@ void App::topAction(int item) {
 // ---------- ввід ----------
 void App::press(u64 k) {
     if (dragMoved && (drag == DSettings || drag == DSettingsList)) return;
+    flingT = 0;                                               // кнопка перебиває інерцію свайпа
     if (zone == ZModal) {
         if (modal.lookSheet) { lookSheetPress(k); return; }
         if (modal.partConfirm && (k & HidNpadButton_B)) { cancelPart(); return; }
@@ -880,7 +881,9 @@ void App::input(float dt) {
         if (draggingLibrary() && dragMoved && zone == ZLib) {
             const LibraryScroll bar(libraryCount());
             int& cur = cursorFor(libTab);
-            cur = bar.visibleIndex(cur, std::clamp(libScroll, 0.f, bar.limit));
+            float stop = libScroll;
+            if (LibraryScroll::horizontal && std::fabs(velX) > 300) { stop -= velX * .45f; flingT = .9f; }   // інерція — як у стрічці фонів
+            cur = bar.visibleIndex(cur, std::clamp(stop, 0.f, bar.limit));
             syncSelection();
         } else if (drag == DBgStrip && dragMoved) {
             bgSwipeEnd(velX);
