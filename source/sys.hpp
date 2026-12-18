@@ -130,7 +130,7 @@ void exit();
 void log(const char* fmt, ...);
 std::string nroTitle(const char* path);
 // Homebrew для бібліотеки: усі .nro у sdmc:/switch і на рівень глибше (як hbmenu / Kefir Hub). Шукаються у фоновому потоці.
-struct Nro { std::string path, name; std::vector<u8> iconJpg; u64 size = 0; bool same = false; };
+struct Nro { std::string path, name; std::vector<u8> iconJpg; u64 size = 0, mtime = 0; bool same = false; };   // mtime — дата файлу (для сортування ще не запущених)
 // Пошук іде у фоні. Файли з тим самим шляхом і розміром, що в prev, не перечитуються: такий запис повертається
 // з same = true і без значка — значок (і вже готову текстуру) інтерфейс бере зі свого старого списку.
 // У потік ідуть лише шлях, назва й розмір, без даних значків.
@@ -151,7 +151,6 @@ bool setAppRequest(const std::string& path, bool* slotConflict=nullptr);
 void openLoader();
 bool showOverlay();
 bool showOverlayPower();
-bool showOverlayNotif();                  // коротка плашка в onyxoverlay (текст — toast.txt)
 bool showOverlayTransfer();               // почалась передача Bridge: onyxoverlay читає transfer.txt
 
 // ---- режим заміни HOME-меню (системний аплет) ----

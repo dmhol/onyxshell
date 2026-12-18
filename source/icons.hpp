@@ -9,7 +9,7 @@
 namespace icons {
 
 enum Id { Album, Search, Controller, Settings, Homebrew, Power, Wifi, Bluetooth, Plane, Speaker, Sun, Moon, Restart, Kefir,
-          Joycons, Person, Amiibo, HomeScreen, LibGames, LibHomebrew, Clock, Screen, Storage, History, Card, Developer, ChevronRight, ChevronDown, COUNT };
+          Joycons, Person, Amiibo, HomeScreen, LibGames, LibHomebrew, LibLayout, Clock, Screen, Storage, History, Card, Developer, ChevronRight, ChevronDown, COUNT };
 
 constexpr float W = 2.4f;                 // товщина лінії в сітці 24×24
 
@@ -324,6 +324,16 @@ inline void draw(Pen& pen, Id id, float cx, float cy, float size) {
         // гайковий ключ: контур (голова з пащею вгору-вправо, ручка вниз-вліво)
         static const float wr[] = { 20.20f, 12.60f, 20.36f, 13.33f, 20.35f, 14.09f, 20.18f, 14.82f, 19.85f, 15.49f, 19.38f, 16.08f, 18.79f, 16.55f, 18.12f, 16.88f, 17.39f, 17.05f, 16.63f, 17.06f, 15.90f, 16.90f, 12.60f, 20.20f, 11.95f, 20.48f, 11.24f, 20.43f, 10.64f, 20.06f, 10.27f, 19.46f, 10.22f, 18.75f, 10.50f, 18.10f, 13.80f, 14.80f, 13.64f, 14.07f, 13.65f, 13.31f, 13.82f, 12.58f, 14.15f, 11.91f, 14.62f, 11.32f, 15.21f, 10.85f, 15.88f, 10.52f, 16.61f, 10.35f, 17.37f, 10.34f, 18.10f, 10.50f, 16.40f, 12.20f, 16.80f, 13.90f, 18.50f, 14.30f };
         t.polyv(wr, int(sizeof wr / sizeof wr[0]) / 2, true, 2.2f);
+        break;
+    }
+    case LibLayout: {                      // розділ «Бібліотека»: дві картки, задня виглядає з-під передньої зліва знизу
+        float v[2 * 32];
+        const int n = rrect(t.X(6.6f), t.Y(3), 13.8f * t.k, 12.6f * t.k, 2.7f * t.k, v);
+        pen.poly(v, n, 2.2f * t.k, true);
+        t.poly({ 16.8f, 16.4f, 16.8f, 18.3f }, false, 2.2f); t.arc(14.1f, 18.3f, 2.7f, 0, 90, 2.2f);
+        t.poly({ 14.1f, 21, 5.7f, 21 }, false, 2.2f); t.arc(5.7f, 18.3f, 2.7f, 90, 180, 2.2f);
+        t.poly({ 3, 18.3f, 3, 11.1f }, false, 2.2f); t.arc(5.7f, 11.1f, 2.7f, 180, 270, 2.2f);
+        t.poly({ 5.7f, 8.4f, 6.6f, 8.4f }, false, 2.2f);
         break;
     }
     case Kefir:                            // літера K (Kefir Hub замість hbmenu)

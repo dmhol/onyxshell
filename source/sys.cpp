@@ -1167,8 +1167,8 @@ void startScanNros(const std::vector<Nro>& prev) {
             struct stat st;
             if (stat(p.c_str(), &st) != 0) return;
             for (auto& o : old)                       // не змінився — беремо готове
-                if (o.size == u64(st.st_size) && o.path == p) { o.same = true; out.push_back(std::move(o)); o.path.clear(); return; }
-            Nro r; r.path = p; r.size = u64(st.st_size);
+                if (o.size == u64(st.st_size) && o.path == p) { o.same = true; o.mtime = u64(st.st_mtime); out.push_back(std::move(o)); o.path.clear(); return; }
+            Nro r; r.path = p; r.size = u64(st.st_size); r.mtime = u64(st.st_mtime);
             if (readNro(p.c_str(), r)) { out.push_back(std::move(r)); reread++; }
         };
         if (DIR* d = opendir("sdmc:/switch")) {
@@ -1254,6 +1254,5 @@ bool deleteProfile(AccountUid uid) {
 // Панель, вікно живлення, плашки й передачу показує onyxoverlay — меню лише подає сигнал
 bool showOverlay()         { const bool ok = ports::knock(ports::PANEL); log("overlay panel: %d", int(ok)); return ok; }
 bool showOverlayPower()    { const bool ok = ports::knock(ports::POWER); log("overlay power: %d", int(ok)); return ok; }
-bool showOverlayNotif()    { return ports::knock(ports::TOAST); }   // текст уже в toast.txt
 bool showOverlayTransfer() { return ports::knock(ports::TRANSFER); }   // стан — у transfer.txt
 } // namespace sys

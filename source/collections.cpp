@@ -1,5 +1,6 @@
 #include "app.hpp"
 #include <unordered_map>
+#include <ctime>
 
 namespace ui {
 namespace {
@@ -9,15 +10,311 @@ constexpr auto staged = "sdmc:/config/onyxshell/collections.tmp";
 }
 
 std::string App::tabName(int tab) const {
-    if (!tab) return T("Всі ігри");
-    if (tab == 1) return "Homebrew";
-    return collections[tab-2].name;
+    if (tab == TabAll) return T("Усі ігри");
+    if (tab == TabHb) return "Homebrew";
+    return collections[tab-TabFixed].name;
 }
 
+// Поточна картка вкладки -> li (гра) / hi (.nro): ними користуються запуск, опції, підказки
 void App::syncSelection() {
-    if (libTab < 2 || !libraryCount()) return;
-    auto ref = cardAt(libTab,cursorFor(libTab));
+    if (!libraryCount()) return;
+    int& cur = cursorFor(libTab);
+    cur = std::clamp(cur, 0, libraryCount() - 1);
+    const auto ref = cardAt(libTab, cur);
     (ref.hb ? hi : li) = ref.index;
+}
+
+// Головна вкладка зберігається за назвою, не за номером: колекції можна додавати, видаляти й переставляти
+std::string App::tabKey(int tab) const {
+    if (tab == TabHb) return "homebrew";
+    if (collOf(tab) >= 0) return "c:" + collections[collOf(tab)].name;
+    return "all";
+}
+
+int App::tabFromKey(const std::string& key) const {
+    if (key == "homebrew") return TabHb;
+    if (key.rfind("c:", 0) == 0)
+        for (int i = 0; i < int(collections.size()); i++) if (collections[i].name == key.substr(2)) return TabFixed + i;
+    return TabAll;
+}
+
+// Розкладка сітки з налаштувань; позиції прокрутки скидаються — у новій розкладці вони інші
+void App::applyLibraryLayout() {
+    useLayout(libTab);
+    startMorph();
+    libScroll = 0; std::fill(libScrollTab.begin(), libScrollTab.end(), 0.f);
+    libRingInit = false;
+}
+
+int App::lookOf(int tab) const {
+    const std::string key = tabKey(tab);
+    for (const auto& [k, code] : cfg.looks) if (k == key) return code;
+    return -1;
+}
+
+void App::useLayout(int tab) {
+    const int code = tab >= 0 && tab < tabCount() ? lookOf(tab) : -1;
+    if (code < 0) LibraryScroll::configure(cfg.libHoriz, cfg.libRows, cfg.libSize);
+    else LibraryScroll::configure(code / 100 != 0, code / 10 % 10, code % 10);
+}
+
+void App::setLook(int tab, int code) {
+    const std::string key = tabKey(tab);
+    std::erase_if(cfg.looks, [&](const auto& e) { return e.first == key; });
+    if (code >= 0) cfg.looks.push_back({ key, code });
+    markDirty();
+    startMorph();
+    if (tab < int(libScrollTab.size())) libScrollTab[tab] = 0;
+    if (tab == libTab) { libScroll = 0; libRingInit = false; }
+    useLayout(libTab);
+}
+
+// Вигляд вкладки — панель знизу: сітку над нею видно, і вона міняється одразу. Рядки: вмикач «Свій» (вимкнений —
+// вигляд із налаштувань), розкладка (1 · 2 · 3 ряди · сітка), плитки (малі · звичайні · великі). ↑↓ — рядок, ←→ — значення.
+// opts — для дотику: 0 вмикач, 1–4 розкладка, 5–7 розмір.
+int App::lookCode(int tab) const {
+    const int c = lookOf(tab);
+    return c >= 0 ? c : (cfg.libHoriz ? 100 : 0) + cfg.libRows * 10 + cfg.libSize;
+}
+
+void App::tabLookMenu() {
+    const int tab = libTab;
+    Modal m{ i18n::fmt("Вигляд вкладки «%s»", tabName(tab).c_str()), "", {} };
+    m.lookSheet = true;
+    m.opts.push_back({ "", "", false, [this, tab] { setLook(tab, lookOf(tab) >= 0 ? -1 : lookCode(tab)); lookRow = 0; } });
+    for (int k = 0; k < 4; k++)
+        m.opts.push_back({ "", "", false, [this, tab, k] {
+            const int size = lookCode(tab) % 10;
+            setLook(tab, (k < 3 ? 100 + (k + 1) * 10 : 10) + size); lookRow = 1;
+        } });
+    for (int k = 0; k < 3; k++)
+        m.opts.push_back({ "", "", false, [this, tab, k] { setLook(tab, lookCode(tab) / 10 * 10 + k); lookRow = 2; } });
+    lookRow = 1;
+    openModal(std::move(m));
+}
+
+void App::lookSheetPress(u64 k) {
+    const int tab = libTab, c = lookCode(tab);
+    if (k & (HidNpadButton_B | HidNpadButton_Minus)) { snd::play(snd::Back); closeModal(); return; }
+    const int row = lookRow;
+    if (k & HidNpadButton_AnyUp) lookRow = std::max(0, lookRow - 1);
+    if (k & HidNpadButton_AnyDown) lookRow = std::min(2, lookRow + 1);
+    if (lookRow != row) { snd::play(snd::AccFocus); return; }
+    const int dir = (k & HidNpadButton_AnyRight) ? 1 : (k & HidNpadButton_AnyLeft) ? -1 : 0;
+    if (lookRow == 0) { if (dir || (k & HidNpadButton_A)) { modal.opts[0].fn(); snd::play(snd::Decide); } return; }
+    if (!dir) return;
+    if (lookRow == 1) {
+        const int cur = c / 100 ? c / 10 % 10 - 1 : 3, next = cur + dir;
+        if (next < 0 || next > 3) { snd::play(snd::Limit); return; }
+        modal.opts[1 + next].fn();
+    } else {
+        const int next = c % 10 + dir;
+        if (next < 0 || next > 2) { snd::play(snd::Limit); return; }
+        modal.opts[5 + next].fn();
+    }
+    snd::play(snd::Decide);
+}
+
+void App::drawLookSheet(float a) {
+    const int tab = libTab, c = lookCode(tab);
+    const bool own = lookOf(tab) >= 0;
+    constexpr float W = 800, H = 206, X = (1280 - W) / 2, PAD = 32, SEG = 48, LBL = 148;
+    const float y0 = 720 - H + 40 * (1 - a);
+    fillRect(0, 0, 1280, 720, rgb(0x000000, Uint8(70 * a)));                   // сітку видно: лише легке затемнення
+    hits.push_back({ { 0, 0, 1280, y0 }, HShade, 0, 0 });
+    nvgSave(vg);
+    nvgGlobalAlpha(vg, a);
+    fillRound(X, y0, W, H + 40, 28, rgb(C_DIALOG));
+    hits.push_back({ { X, y0, W, H }, HBlock, 0, 0 });
+    textMid(ellipsize(modal.title, 22, Semi, W - 2 * PAD - 160), 22, Semi, X + PAD, y0 + 38, INK);
+    // вмикач «Свій»
+    lookKnob = approach(lookKnob, own ? 1.f : 0.f, 1.f / 60, 18);
+    const float tx = X + W - PAD - 46, ty = y0 + 24;
+    textMid(T("Свій"), 16, Medium, tx - 12, y0 + 38, INK2, Right);
+    fillRound(tx, ty, 46, 28, 14, mix(rgb(C_TRACK), accent(), lookKnob));
+    fillCircle(tx + 14 + 18 * lookKnob, ty + 14, 11, INK);
+    hits.push_back({ { tx - 70, ty - 10, 116, 48 }, HOpt, 0, 0 });
+    if (lookRow == 0) shimmerStroke(1.f, tx - 7, ty - 7, 60, 42, [&] { nvgRoundedRect(vg, tx - 7 + FOCUS_W / 2, ty - 7 + FOCUS_W / 2, 60 - FOCUS_W, 42 - FOCUS_W, 21 - FOCUS_W / 2); });
+    // ряди-сегменти
+    auto seg = [&](int row, float cy, const char* label, std::initializer_list<const char*> names, int sel, int first) {
+        textMid(T(label), 17, Medium, X + PAD, cy, INK2);
+        const float sx = X + PAD + LBL, sw = W - 2 * PAD - LBL, g = 6;
+        const int n = int(names.size());
+        const float bw = (sw - g * (n + 1)) / n;
+        fillRound(sx, cy - SEG / 2, sw, SEG, SEG / 2, rgb(0x000000, 90));
+        int k = 0;
+        for (const char* name : names) {
+            const float bx = sx + g + k * (bw + g);
+            if (k == sel) fillRound(bx, cy - SEG / 2 + g, bw, SEG - 2 * g, (SEG - 2 * g) / 2, withA(rgb(0xffffff), own ? .22f : .12f));
+            textMid(T(name), 16, k == sel ? Semi : Medium, bx + bw / 2, cy, k == sel ? (own ? INK : INK2) : INK3, Center, int(bw - 12));
+            hits.push_back({ { bx, cy - SEG / 2, bw, SEG }, HOpt, first + k, 0 });
+            k++;
+        }
+        if (lookRow == row) shimmerStroke(1.f, sx - 5, cy - SEG / 2 - 5, sw + 10, SEG + 10, [&] {
+            nvgRoundedRect(vg, sx - 5 + FOCUS_W / 2, cy - SEG / 2 - 5 + FOCUS_W / 2, sw + 10 - FOCUS_W, SEG + 10 - FOCUS_W, SEG / 2 + 5 - FOCUS_W / 2); });
+    };
+    seg(1, y0 + 100, "Розкладка", { "1 ряд", "2 ряди", "3 ряди", "Сітка" }, c / 100 ? c / 10 % 10 - 1 : 3, 1);
+    seg(2, y0 + 164, "Плитки", { "Малі", "Звичайні", "Великі" }, c % 10, 5);
+    nvgRestore(vg);
+}
+
+u64 App::cardUid(CardRef c) const {
+    return c.hb ? (std::hash<std::string>{}(nros[c.index].path) | (1ULL << 63)) : tiles[view[lv(c.index)]].g.id;
+}
+
+// Місце картки (у координатах сітки, без прокрутки): поки йде перехід — їде від старого до нового, інакше — як є
+Rect App::morphCard(int tab, CardRef c, float x, float y, float s, float dt) {
+    CardAnim& m = cardAnim[cardUid(c) * 31 + u64(tab)];
+    if (morphT <= 0 || m.s <= 0 || m.seen + 1 < frameNo) m.x = x, m.y = y, m.s = s;   // не було видно — одразу на місце
+    else { m.x = approach(m.x, x, dt, 11); m.y = approach(m.y, y, dt, 11); m.s = approach(m.s, s, dt, 11); }
+    m.seen = frameNo;
+    return { m.x, m.y, m.s, m.s };
+}
+
+void App::focusRunning() {
+    for (int k = 0; k < int(allCards.size()); k++) {
+        const CardRef r = allCards[k];
+        if (r.hb ? activeNro(nros[r.index].path) : isActive(lv(r.index))) { allCur = k; break; }
+    }
+    if (libTab == TabAll) syncSelection();
+}
+
+std::vector<App::CardRef> App::everyCard() const {
+    std::vector<CardRef> out;
+    for (int k = 0; k < int(libOrd.size()); k++) out.push_back({ false, k });
+    for (int k = 0; k < int(nros.size()); k++) out.push_back({ true, k });
+    return out;
+}
+
+namespace { constexpr auto allFile = "sdmc:/config/onyxshell/allgames.txt"; }
+
+bool App::inAll(const std::string& path) const {
+    return std::any_of(allHb.begin(), allHb.end(), [&](const auto& e) { return e.first == path; });
+}
+
+static void saveAllHb(const std::vector<std::pair<std::string,u64>>& list) {
+    if (FILE* f = fopen(allFile, "w")) {
+        for (const auto& [path, t] : list) fprintf(f, "%llu %s\n", (unsigned long long)t, path.c_str());
+        fclose(f);
+    }
+}
+
+void App::setInAll(const std::string& path, bool on) {
+    std::erase_if(allHb, [&](const auto& e) { return e.first == path; });
+    if (on) allHb.push_back({ path, u64(::time(nullptr)) });
+    saveAllHb(allHb);
+    buildAllCards();
+    if (on) for (int k = 0; k < int(allCards.size()); k++)
+        if (allCards[k].hb && nros[allCards[k].index].path == path) { allCur = k; break; }
+    if (libTab == TabAll) syncSelection();
+}
+
+namespace { constexpr auto timesFile = "sdmc:/config/onyxshell/nrotimes.txt"; }
+
+u64 App::nroTime(const std::string& path) const {
+    const auto it = nroTimes.find(path);
+    return it == nroTimes.end() ? 0 : it->second;
+}
+
+void App::touchInAll(const std::string& path) {
+    const u64 now = u64(::time(nullptr));
+    nroTimes[path] = now;
+    if (FILE* f = fopen(timesFile, "w")) {
+        for (const auto& [p, t] : nroTimes) fprintf(f, "%llu %s\n", (unsigned long long)t, p.c_str());
+        fclose(f);
+    }
+    for (auto& e : allHb) if (e.first == path) { e.second = now; saveAllHb(allHb); break; }
+    buildAllCards();
+}
+
+// Y — наступний порядок; діє на всі вкладки. Homebrew не має часу в грі, тож там «Час у грі» — як «Останній запуск».
+void App::cycleSort() {
+    static const char* names[] = { "За назвою", "Останній запуск", "Час у грі" };
+    cfg.sort = (cfg.sort + 1) % 3;
+    markDirty();
+    startMorph();
+    rebuildView();
+    cursorFor(libTab) = 0;
+    syncSelection();
+    libScroll = 0; libRingInit = false;
+    snd::play(snd::Decide);
+    notify(T(names[cfg.sort]));                           // коротко: «острів» вузький, а що це порядок — видно з того, як переїхали плитки
+    if (libraryCount()) sys::log("sort: %d, first «%s»", cfg.sort, cardName(cardAt(libTab, 0)).c_str());
+}
+
+// Склад «Усіх ігор»: ігри в порядку libOrd і додані .nro. «Нещодавні» — разом за часом; за назвою — разом за назвою;
+// за часом у грі — homebrew після ігор (його система не рахує).
+void App::buildAllCards() {
+    if (!allHbLoaded) {
+        allHbLoaded = true;
+        if (FILE* f = fopen(timesFile, "r")) {
+            char line[1024];
+            while (fgets(line, sizeof line, f)) {
+                unsigned long long t = 0; int n = 0;
+                if (sscanf(line, "%llu %n", &t, &n) < 1 || !n) continue;
+                std::string path = line + n;
+                while (!path.empty() && (path.back() == '\n' || path.back() == '\r')) path.pop_back();
+                if (!path.empty()) nroTimes[path] = u64(t);
+            }
+            fclose(f);
+        }
+        if (FILE* f = fopen(allFile, "r")) {
+            char line[1024];
+            while (fgets(line, sizeof line, f)) {
+                unsigned long long t = 0; int n = 0;
+                if (sscanf(line, "%llu %n", &t, &n) < 1 || !n) continue;
+                std::string path = line + n;
+                while (!path.empty() && (path.back() == '\n' || path.back() == '\r')) path.pop_back();
+                if (!path.empty()) allHb.push_back({ path, u64(t) });
+            }
+            fclose(f);
+        }
+    }
+    hbOrd.resize(nros.size());                            // Homebrew: nros уже за назвою; інакше — останні запущені першими
+    for (int k = 0; k < int(nros.size()); k++) hbOrd[k] = k;
+    // «Останній запуск» (і «Час у грі», якого для homebrew немає): час запуску з меню, а ще не запущені — за датою файлу
+    const auto recent = [&](int k) { const u64 t = nroTime(nros[k].path); return t ? t : nros[k].mtime; };
+    if (cfg.sort) std::stable_sort(hbOrd.begin(), hbOrd.end(), [&](int a, int b) { return recent(a) > recent(b); });
+    const std::string keep = allCur >= 0 && allCur < int(allKeys.size()) ? allKeys[allCur] : "";
+    allCards.clear();
+    for (int k = 0; k < int(libOrd.size()); k++) allCards.push_back({ false, k });
+    const std::string q = lowerAscii(query);
+    std::vector<std::pair<int,u64>> hb;                  // індекс у nros, час
+    for (int k = 0; k < int(nros.size()); k++)
+        for (const auto& e : allHb)
+            if (e.first == nros[k].path && (q.empty() || lowerAscii(nros[k].name).find(q) != std::string::npos)) { hb.push_back({ k, e.second }); break; }
+    const auto when = [&](CardRef r) -> u64 {
+        if (!r.hb) return tiles[view[lv(r.index)]].g.lastPlayed;
+        for (const auto& [k, t] : hb) if (k == r.index) return t;
+        return 0;
+    };
+    for (const auto& [k, t] : hb) allCards.push_back({ true, k });
+    if (!hb.empty()) std::stable_sort(allCards.begin(), allCards.end(), [&](CardRef a, CardRef b) {
+        if (cfg.sort == 2) { if (a.hb != b.hb) return !a.hb; if (!a.hb) return a.index < b.index; return when(a) > when(b); }
+        if (cfg.sort == 1 && when(a) != when(b)) return when(a) > when(b);
+        if (cfg.sort == 1 && !a.hb && !b.hb) return a.index < b.index;
+        return strcasecmp(cardName(a).c_str(), cardName(b).c_str()) < 0;
+    });
+    std::vector<std::string> keys;
+    keys.reserve(allCards.size());
+    for (const auto& r : allCards) keys.push_back(cardKey(r));
+    if (!allKeys.empty() && keys != allKeys) startMorph();   // склад чи порядок змінився — плитки доїжджають
+    allKeys = std::move(keys);
+    allCur = std::clamp(allCur, 0, std::max(0, int(allCards.size()) - 1));
+    for (int k = 0; k < int(allKeys.size()); k++) if (!keep.empty() && allKeys[k] == keep) { allCur = k; break; }
+}
+
+void App::pickHomebrew() {
+    Modal m{ T("Homebrew в «Усіх іграх»"), "", {} };
+    m.opts.push_back({ T("Готово"), "", false, [this] { closeModal(); } });
+    for (int k = 0; k < int(nros.size()); k++) {
+        const std::string path = nros[k].path;
+        m.opts.push_back({ nros[k].name, inAll(path) ? T("Додано") : "", false, [this, path] {
+            setInAll(path, !inAll(path));
+            modal.opts[mi].hint = inAll(path) ? T("Додано") : "";
+        } });
+    }
+    openModal(std::move(m));
 }
 
 std::string App::cardKey(CardRef ref) const {
@@ -65,13 +362,12 @@ bool App::saveCollections() {
 }
 
 void App::refreshCollections() {
+    buildAllCards();
     libScrollTab.resize(tabCount());
-    if (collections.empty()) return;
+    mainTab = tabFromKey(cfg.mainTab);                    // колекцію видалили чи додали — номер головної міг змінитись
+    if (collections.empty()) { syncSelection(); return; }
     std::unordered_map<std::string,CardRef> all;
-    for (int t=0; t<2; ++t) for (int i=0; i<countFor(t); ++i) {
-        auto r = cardAt(t,i);
-        all.emplace(cardKey(r),r);
-    }
+    for (const auto r : everyCard()) all.emplace(cardKey(r),r);
     for (auto& c : collections) {
         c.cards.clear();
         for (const auto& key : c.keys) {
@@ -96,13 +392,17 @@ void App::nameCollection(int index, std::string key) {
     name.erase(name.find_last_not_of(" \t")+1);
     if (name.empty() || name.find_first_of("\r\n") != std::string::npos) return;
     for (int t=0; t<tabCount(); ++t)
-        if ((index < 0 || t != index+2) && !strcasecmp(tabName(t).c_str(),name.c_str())) {
+        if ((index < 0 || t != index+TabFixed) && !strcasecmp(tabName(t).c_str(),name.c_str())) {
             notify(T("Така назва вже є")); return;
         }
     if (index < 0) {
         collections.push_back({name});
         if (!key.empty()) collections.back().keys.push_back(key);
-    } else name.swap(collections[index].name);
+    } else {
+        if (cfg.mainTab == "c:" + collections[index].name) { cfg.mainTab = "c:" + name; markDirty(); }   // головна — перейменована колекція
+        for (auto& e : cfg.looks) if (e.first == "c:" + collections[index].name) { e.first = "c:" + name; markDirty(); }
+        name.swap(collections[index].name);
+    }
     if (!saveCollections()) {
         if (index < 0) collections.pop_back(); else name.swap(collections[index].name);
         notify(T("Не вдалося зберегти колекції")); return;
@@ -115,10 +415,13 @@ void App::nameCollection(int index, std::string key) {
 }
 
 void App::manageCollections() {
-    Modal m{T("Колекції"),"",{}};
+    // − : меню вкладки — її вигляд, склад «Усіх ігор» і колекції
+    Modal m{tabName(libTab),"",{}};
+    m.opts.push_back({T("Вигляд вкладки"),"",false,[this]{ closeModal(); later([this]{ tabLookMenu(); }); }});
+    if (libTab == TabAll && !nros.empty()) m.opts.push_back({T("Додати homebrew…"),"",false,[this]{ closeModal(); later([this]{ pickHomebrew(); }); }});
     m.opts.push_back({T("Створити колекцію"),"",false,[this]{ nameCollection(-1); }});
-    if (libTab >= 2) {
-        const int idx = libTab-2;
+    if (collOf(libTab) >= 0) {
+        const int idx = collOf(libTab);
         m.opts.push_back({T("Змінити склад"),"",false,[this]{ editMembers(); }});
         m.opts.push_back({T("Перейменувати"),"",false,[this,idx]{ nameCollection(idx); }});
         m.opts.push_back({T("Видалити колекцію"),"",true,[this,idx]{
@@ -165,12 +468,12 @@ void App::chooseCollection(std::string key) {
 }
 
 void App::editMembers() {
-    const int index = libTab-2;
+    const int index = collOf(libTab);
+    if (index < 0) return;
     const auto& c = collections[index];
     Modal m{c.name,"",{}};
     m.opts.push_back({T("Готово"),"",false,[this]{closeModal();}});
-    for (int tab=0; tab<2; ++tab) for (int i=0; i<countFor(tab); ++i) {
-        const auto r = cardAt(tab,i);
+    for (const auto r : everyCard()) {
         const auto key = cardKey(r);
         const bool has = std::find(c.keys.begin(),c.keys.end(),key) != c.keys.end();
         m.opts.push_back({cardName(r),has ? T("Додано") : "",false,[this,index,key] {

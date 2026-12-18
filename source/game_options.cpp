@@ -18,8 +18,7 @@ const char* device(u8 storage) {
 bool busy(u64 id) { return sys::game::active() && sys::game::id()==id; }
 }
 
-void App::showGamePanel(const Tile& tile,Modal m) {
-    int section=zone==ZModal && modal.gamePanel ? panel.section : 0;
+void App::showGameOptions(const Tile& tile,Modal m) {
     panel={};
     const auto& g=tile.g;
     panel.id=g.id;
@@ -27,12 +26,6 @@ void App::showGamePanel(const Tile& tile,Modal m) {
     panel.languages=g.languages;
     panel.version=g.version;
     panel.actions=std::move(m.opts);
-    for (int i=0;i<libraryCount();++i) {
-        auto ref=cardAt(libTab,i);
-        if (ref.hb) continue;
-        if (ref.index==li) panel.index=panel.count;
-        ++panel.count;
-    }
     panel.details=inspect(g.id);
     u64 total=0;
     bool known=!panel.details.parts.empty();
@@ -47,8 +40,35 @@ void App::showGamePanel(const Tile& tile,Modal m) {
         if (!panel.location.empty()) panel.location+=" + ";
         panel.location+=d==user ? T("Консоль") : device(d);
     }
+    // Компактна картка, як раніше: обкладинка, назва, під нею версія й розмір; склад, пам'ять і мова — пунктами,
+    // кожен відкриває свій список
     m.title=g.name;
-    m.gamePanel=true;
+    m.icon=tile.icon; m.glow=tile.tint; m.hasGlow=true;
+    std::string sub;
+    for (const std::string& part:{panel.version.empty() ? std::string() : "v"+panel.version,panel.size,panel.location})
+        if (!part.empty()) sub+=(sub.empty() ? "" : " · ")+part;
+    m.sub=sub;
+    panel.language=languageLabel(panel.details.language);
+    std::vector<Opt> opts=panel.actions;
+    auto at=std::find_if(opts.begin(),opts.end(),[](auto& o){return o.danger;});
+    std::vector<Opt> more;
+    if (!panel.details.parts.empty())
+        more.push_back({T("Склад"),std::to_string(panel.details.parts.size()),false,[this]{ openGameSub(0); }});
+    more.push_back({T("Пам’ять"),panel.location,false,[this]{ openGameSub(1); }});
+    more.push_back({T("Мова"),panel.language,false,[this]{ openGameSub(2); }});
+    if (!panel.protectedTitle && !users.empty()) more.push_back({T("Збереження"),"",false,[this]{ chooseSaves(); }});
+    opts.insert(at,more.begin(),more.end());
+    m.opts=std::move(opts);
+    openModal(std::move(m));
+}
+
+// Список розділу (склад, пам'ять, мова) — окремим вікном з тією ж карткою гри; B повертає до опцій
+void App::openGameSub(int section) {
+    const Tile& t=tiles[view[lv(li)]];
+    const char* names[]={T("Склад"),T("Пам’ять"),T("Мова")};
+    Modal m=gameModal(&t,names[section]);
+    m.sub=t.g.name;
+    m.backToOptions=true;
     openModal(std::move(m));
     gameSection(section);
 }
@@ -119,50 +139,13 @@ void App::gameSection(int section) {
         add("");
         for (int i=0;i<16;++i)
             if (!panel.languages || (panel.languages&(1u<<i)) || !strcasecmp(d.language.c_str(),codes[i])) add(codes[i]);
-    } else {
-        opts=panel.actions;
-        if (!panel.protectedTitle && !users.empty()) {
-            auto pos=std::find_if(opts.begin(),opts.end(),[](auto& o){return o.danger;});
-            opts.insert(pos,Opt{T("Збереження"),"",false,[this]{chooseSaves();}});
-        }
-    }
-}
-
-void App::gamePanelPress(u64 k) {
-    if (k&(HidNpadButton_L|HidNpadButton_R)) {
-        if (panel.count<2) return;
-        int& pos=cursorFor(libTab);
-        const int n=libraryCount();
-        do { pos=(pos+n+((k&HidNpadButton_L) ? -1 : 1))%n; } while (cardAt(libTab,pos).hb);
-        syncSelection();
-        libraryOptions();
-        return;
-    }
-    if (k&HidNpadButton_B) {
-        snd::play(snd::Back);
-        if (panel.right) panel.right=false; else closeModal();
-        return;
-    }
-    int dir=(k&HidNpadButton_AnyUp) ? -1 : (k&HidNpadButton_AnyDown) ? 1 : 0;
-    if (!panel.right) {
-        if (dir) gameSection(std::clamp(panel.section+dir,0,3));
-        if (k&(HidNpadButton_A|HidNpadButton_AnyRight)) panel.right=true;
-        return;
-    }
-    if (k&HidNpadButton_AnyLeft) { panel.right=false; return; }
-    if (modal.opts.empty()) return;
-    mi=std::clamp(mi+dir,0,int(modal.opts.size())-1);
-    if (k&HidNpadButton_A) {
-        if (modal.opts[mi].fn) { pressFx("opt"+std::to_string(mi)); later(modal.opts[mi].fn,.1f); }
-        else snd::play(snd::Limit);
     }
 }
 
 void App::cancelPart() {
-    int section=panel.section;
+    const int section=panel.section;
     libraryOptions();
-    gameSection(section);
-    panel.right=true;
+    openGameSub(section);
 }
 
 void App::confirmPart(const std::string& title,const std::string& sub,NcmStorageId target,Part part) {
@@ -263,99 +246,4 @@ void App::finishContent() {
     }
 }
 
-void App::drawGamePanel(float a) {
-    hits.clear();
-    hintHits.clear();
-    fillRect(0,0,1280,720,rgb(0,Uint8(a*189)));
-    hits.push_back({{0,0,1280,720},HShade,0,0});
-    nvgSave(vg);
-    float scale=.97f+.03f*a;
-    nvgTranslate(vg,640,360+14*(1-a));
-    nvgScale(vg,scale,scale);
-    nvgTranslate(vg,-640,-360);
-    nvgGlobalAlpha(vg,a);
-    fillRound(64,82,1152,556,R_L,rgb(0x2f2f2f));
-    hits.push_back({{64,82,1152,556},HBlock,0,0});
-    textMid(ellipsize(modal.title,27,Semi,panel.count>1 ? 830 : 1080),27,Semi,98,120,INK);
-    if (panel.count>1) {
-        auto bumper=[&](float x,int dir) {
-            nvgBeginPath(vg);
-            nvgRoundedRectVarying(vg,x,107,40,26,6,6,10,10);
-            nvgFillColor(vg,nvgRGBA(255,255,255,222));
-            nvgFill(vg);
-            textCentered(dir<0 ? "L":"R",16,Semi,x+20,120,rgb(0x161b21));
-            hits.push_back({{x-6,96,52,48},HGameCycle,dir,0});
-        };
-        auto counter=std::to_string(panel.index+1)+" / "+std::to_string(panel.count);
-        float width=textWidth(counter,16,Medium);
-        bumper(1074-width,-1);
-        textMid(counter,16,Medium,1128-width/2,120,INK2,Center);
-        bumper(1142,1);
-    }
-    float cx=98;
-    auto chip=[&](std::string label) {
-        if (label.empty()) return;
-        float w=textWidth(label,15,Medium)+28;
-        fillRound(cx,152,w,34,17,rgb(0x3c3c3c));
-        textMid(label,15,Medium,cx+14,169,INK2);
-        cx+=w+10;
-    };
-    if (!panel.version.empty()) chip("v"+panel.version);
-    chip(panel.size);
-    chip(panel.location);
-    fillRect(98,208,1084,1,rgb(0x414141));
-    fillRect(432,230,1,374,rgb(0x414141));
-    constexpr float top=230,height=56,step=66,visible=5*step-10;
-    auto focus=[&](float x,float y,float w) {
-        shimmerStroke(1,x-5,y-5,w+10,height+10,[&]{
-            nvgRoundedRect(vg,x-3,y-3,w+6,height+6,R_S+3);
-        });
-    };
-    const char* names[]={T("Склад"),T("Пам’ять"),T("Мова"),T("Дії")};
-    std::string hints[]={panel.details.parts.empty() ? "" : std::to_string(panel.details.parts.size()),
-                         panel.location,panel.language,""};
-    for (int i=0;i<4;++i) {
-        float y=top+i*step;
-        bool current=i==panel.section;
-        if (current) fillRound(98,y,320,height,R_S,rgb(0x424242));
-        textMid(names[i],18,Medium,118,y+28,current ? INK : INK2);
-        textMid(ellipsize(hints[i],15,Regular,180),15,Regular,398,y+28,INK2,Right);
-        if (current && !panel.right) focus(98,y,320);
-        hits.push_back({{98,y,320,height},HGameSection,i,0});
-    }
-    int n=int(modal.opts.size());
-    float limit=std::max(0.f,(n-5)*step);
-    choiceSwipe.area={446,top,736,visible};
-    choiceSwipe.limit=limit;
-    if (drag==DSettingsList && dragMoved && zone==ZModal) {
-        panel.right=true;
-        modalScroll=std::clamp(modalScroll,0.f,limit);
-        while (mi+1<n && mi*step<modalScroll) ++mi;
-        while (mi>0 && mi*step+height>modalScroll+visible) --mi;
-    } else {
-        float want=std::clamp(modalScroll,mi*step+height-visible,mi*step);
-        modalScroll=std::clamp(modalScrollSnap ? want : modalScroll+(want-modalScroll)*.32f,0.f,limit);
-        modalScrollSnap=false;
-    }
-    scissor(438,top-7,752,visible+14);
-    for (int i=0;i<n;++i) {
-        float y=top+i*step-modalScroll;
-        if (y+height<top || y>top+visible) continue;
-        auto& o=modal.opts[i];
-        bool active=panel.right && mi==i;
-        float pad=(1-pressScale("opt"+std::to_string(i)))*100;
-        fillRound(446+pad,y,736-2*pad,height,R_S,rgb(active ? 0x464646 : 0x383838));
-        auto color=o.danger ? rgb(0xf09a8f) : o.fn ? INK : INK2;
-        textMid(o.label,18,Medium,468,y+28,color,Left,670-textWidth(o.hint,15,Regular));
-        textMid(o.hint,15,Regular,1160,y+28,o.danger ? color : INK2,Right);
-        if (active) focus(446,y,736);
-        if (y+28>=top && y+28<=top+visible) hits.push_back({{446,y,736,height},HOpt,i,0});
-    }
-    resetScissor();
-    if (limit>0) {
-        float h=std::max(22.f,visible*visible/(visible+limit));
-        fillRound(1195,top+(visible-h)*modalScroll/limit,4,h,2,rgb(0xffffff,95));
-    }
-    nvgRestore(vg);
-}
 } // namespace ui

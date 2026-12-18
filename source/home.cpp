@@ -5,6 +5,7 @@
 #include "lock_card.hpp"
 #include "lock_bg.hpp"
 #include "ports.hpp"
+#include "update.hpp"
 
 namespace ui {
 
@@ -83,7 +84,7 @@ float App::drawStatus(float right, float cy, bool interactive, bool withClock) {
     const std::string num = std::to_string(pw.percent);
     textMid(num, 18, Medium, x, cy, pc, Right);
     x -= textWidth(num, 18, Medium);
-    if (interactive) hits.push_back({ { x - 6, 24, right - x + 6, 56 }, HTopIcon, 1, 0 });   // батарея -> швидкі налаштування
+    if (interactive) hits.push_back({ { x - 6, cy - 30, right - x + 6, 60 }, HTopIcon, 1, 0 });   // батарея -> швидкі налаштування
     (void)batX;
     // Wi-Fi 24×20: три дуги й крапка; світиться стільки дуг, скільки рівнів сигналу; без мережі — усе тьмяне
     x -= 14 + 24;
@@ -100,7 +101,7 @@ float App::drawStatus(float right, float cy, bool interactive, bool withClock) {
             icons::wifiPart(pen, p, wx + 12, cy, 26);
         }
     }
-    if (interactive) hits.push_back({ { wx - 6, 24, 36, 56 }, HTopIcon, 2, 0 });              // Wi-Fi -> Налаштування → Інтернет
+    if (interactive) hits.push_back({ { wx - 6, cy - 30, 36, 60 }, HTopIcon, 2, 0 });              // Wi-Fi -> Налаштування → Інтернет
     if (!withClock) return x;                                 // екран блокування: там свій великий годинник
     // годинник
     x -= 14;
@@ -109,188 +110,115 @@ float App::drawStatus(float right, float cy, bool interactive, bool withClock) {
     return x - cw;
 }
 
-void App::drawTop() {
+void App::drawTop(float dt) {
     // профіль: лише аватар в обводці кольору підкладки (як капсула доку), без імені — як на Switch 2; фокус — переливна рамка
     const float AV = 44, RING = 5;
     const float acx = EDGE + AV / 2, acy = TOP_Y;
     const std::string uname = curUser >= 0 ? users[curUser].name : T("Гравець");
     const float ps = pressScale("top"), ar = AV / 2 * ps;
-    fillCircle(acx, acy, ar + RING, rgb(0x000000, 110));                    // обводка — той самий прозорий чорний, що й капсула доку
+    // ліва капсула: аватар, а коли гра запущена — він і «Грає» (обкладинка) на одній підкладці;
+    // «острів» розгортає її праворуч під подію (повідомлення, завантаження оновлення), обкладинка лишається.
+    const bool playing = sys::game::active();
+    std::string itext; int prog = -1;
+    if (islandT > 0) { islandT -= dt; itext = islandMsg; }
+    else if (update::status() == update::Downloading) { prog = std::clamp(update::progress(), 0, 100); itext = i18n::fmt("Оновлення · %d%%", prog); }
+    const bool open = !itext.empty();
+    islandA = approach(islandA, open ? 1.f : 0.f, dt, open ? 12.f : 8.f);
+    constexpr float ISLAND_MAX = 240;                        // «острів» не ширший: довше — трикрапкою
+    const float px = acx + AV / 2 + RING + 10, lead =   // +10: рамки фокуса аватара й «Грає» не заходять одна на одну
+                 playing ? 49.f : 8.f + (prog >= 0 ? 16.f : 0.f);   // lead — до тексту (після обкладинки)
+    const float want = open ? std::min(ISLAND_MAX + (playing ? 41.f : 0.f), lead + textWidth(itext, 15, Medium) + 14) : playing ? playingWidth() : 0.f;
+    islandW = approach(islandW, want, dt, 12);
+    const float pw = islandW;
+    if (pw > 1) backing(acx - AV / 2 - RING, acy - AV / 2 - RING, px + pw + 6 - (acx - AV / 2 - RING), AV + 2 * RING, AV / 2 + RING, 175);
+    else backing(acx - ar - RING, acy - ar - RING, 2 * (ar + RING), 2 * (ar + RING), ar + RING, 175);
     if (curUser >= 0 && avatars[curUser]) image(avatars[curUser], acx - ar, acy - ar, 2 * ar, 2 * ar, ar);
-    else { fillCircle(acx, acy, ar, rgb(C_ROW_HI)); textCentered(firstLetter(uname), 17, Semi, acx, acy, INK); }
-    if (zone == ZTop && !(topPill && sys::game::active())) {
+    else { fillCircle(acx, acy, ar, rgb(C_ROW_HI)); textCentered(firstLetter(uname), 18, Semi, acx, acy, INK); }
+    if (topOn(TopAvatar)) {
         const float fr = ar + RING + 4 + FOCUS_W;
         shimmerStroke(1.f, acx - fr, acy - fr, 2 * fr, 2 * fr, [&] { nvgCircle(vg, acx, acy, fr - FOCUS_W / 2); });
     }
-    hits.push_back({ { acx - AV / 2 - 8, acy - AV / 2 - 8, AV + 16, AV + 16 }, HAvatar, 0, 0 });
-    drawPlaying(acx + AV / 2 + RING + 12, acy);
+    hits.push_back({ { acx - AV / 2 - 8, acy - AV / 2 - 8, AV + 16, AV + 16 }, HTopItem, TopAvatar, 0 });
+    if (playing && pw > 30) drawPlaying(px, acy, 1 - islandA);
+    if (islandA > .01f && pw > lead) {                       // текст «острова» — у межах капсули, що розгортається
+        if (open) islandShown = itext;
+        scissor(px, acy - 24, pw, 48);
+        if (prog >= 0) {                                     // кільце прогресу: довкола обкладинки чи маленьке перед текстом
+            nvgBeginPath(vg); nvgArc(vg, playing ? px + 22 : px + 14, acy, playing ? 20.f : 7.f, -NVG_PI / 2, -NVG_PI / 2 + 2 * NVG_PI * prog / 100.f, NVG_CW);
+            nvgStrokeColor(vg, nvgRGBAf(1, 1, 1, islandA)); nvgStrokeWidth(vg, 2.5f); nvgStroke(vg);
+        }
+        const float tx = px + lead;
+        textMid(ellipsize(islandShown, 15, Medium, ISLAND_MAX + (playing ? 41.f : 0.f) - lead - 14), 15, Medium, tx, acy, withA(INK, islandA), Left, int(pw - lead - 8));
+        resetScissor();
+    }
 
-    // праворуч: годинник, Wi-Fi, відсоток, батарея (індикатор контролерів винесено вниз вліво, як на Switch 2)
-    drawStatus(1280 - EDGE, TOP_Y, true, true);
+    // праворуч — лише статус; значки (Альбом, Kefir Hub, пошук, налаштування) — у доці внизу (drawDock)
+    tabsL = (pw > 1 ? px + pw + 6 : acx + AV / 2 + RING) + 14;
+    tabsR = drawStatus(1280 - EDGE, TOP_Y, true, true) - 24;   // статус без підкладки; поле справа — як зліва до аватара
 }
 
-void App::drawRow(float dt) {
-    const int n = rowN;                                      // форвардер Kefir — у доці, не в ряду
-    // над рядом: завантаження чи пошук, інакше — назва гри у фокусі (як на Switch 2; на самій плитці назви немає)
-    std::string shelf = loading ? T("Завантаження ігор…") : !query.empty() ? i18n::fmt("Результати для «%s» · B, щоб скинути", query.c_str()) : std::string();
-    const float rb = rowBottom();                            // нижній край ряду (док угорі — ряд нижче)
-    if (!shelf.empty() || n == 0) text(shelf, 14, Medium, EDGE, rb - BIGS - 34, INK2);
-    if (n == 0) {                                            // нічого на головній — ні тексту, ні рамок: лише фон
-        ringA = approach(ringA, 0, dt, 20);
-        tileRects.clear();
-        return;
-    }
-    gi = std::clamp(gi, 0, n - 1);
-    // ряд «прилипає» лівим краєм: вибрана гра перша зліва, поки праворуч є що показати
-    const float total = n * SMALL + (n - 1) * GAP + (BIGS - SMALL);
-    const float maxScroll = std::max(0.f, total - (1280 - 2 * EDGE));
-    flingT = std::max(0.f, flingT - dt);
-    float target = freeRow ? std::clamp(freeTarget, 0.f, maxScroll) : std::min(gi * STEP, maxScroll);
-    scroll = approach(scroll, target, dt, flingT > 0 ? 5.f : 9.f);
-    const float vs = scroll - dragOff;
-    {
-        const int tileNow = int(std::floor((vs + STEP * .5f) / STEP));
-        if (tileNow != lastScrollTile) {
-            if (lastScrollTile != -100000 && ((drag == DRow && dragMoved) || flingT > 0 || freeRow)) snd::play(snd::Scroll);
-            lastScrollTile = tileNow;
-        }
-    }
+// Підкладка капсул (аватар, вкладки, док): одна напівпрозора чорна скрізь
+void App::backing(float x, float y, float w, float h, float r, int alpha) { fillRound(x, y, w, h, r, rgb(0x000000, Uint8(alpha))); }
 
-    // реальні (анімовані) розміри: вибрана плавно росте, сусіди розсуваються
-    tileRects.assign(n, Rect{});
-    rowFoc.resize(n);
-    float x = EDGE - vs;
-    for (int i = 0; i < n; i++) {
-        Tile& t = tiles[view[i]];
-        t.sp.step(i == gi && zone == ZRow ? 1.f : 0.f, dt, 4.2f, .74f);   // збільшена лише, поки фокус у ряду ігор
-        rowFoc[i] = std::clamp(t.sp.x, -.1f, 1.15f);
-        float w = SMALL + (BIGS - SMALL) * rowFoc[i];
-        tileRects[i] = { x, rb - w, w, w };
-        x += w + GAP;
-    }
-    ringA = approach(ringA, zone == ZRow ? 1.f : 0.f, dt, 20);
-
-    auto drawTile = [&](int i) {
-        Tile& t = tiles[view[i]];
-        Rect r = tileRects[i];
-        if (r.x > 1280 + 40 || r.x + r.w < -40) return;
-        const float ps = pressScale("tile", i), k = std::clamp(rowFoc[i], 0.f, 1.f);
-        float w = r.w * ps, h = r.h * ps, tx = r.x + (r.w - w) / 2, ty = r.y + (r.h - h);
-        const float rad = R_S;
-        wantCover(t);
-        if (k > .01f) {                                       // плитка «піднімається»: м'яка тінь під нею
-            NVGpaint sh = nvgBoxGradient(vg, tx, ty + 14 * k, w, h, rad, 30, nvgRGBA(0, 0, 0, Uint8(170 * k)), nvgRGBA(0, 0, 0, 0));
-            nvgBeginPath(vg); nvgRect(vg, tx - 40, ty - 20, w + 80, h + 80); nvgFillPaint(vg, sh); nvgFill(vg);
+// Док — пігулка по центру під сіткою (кнопки як на класичному Switch, але однією капсулою, як решта меню). Стіком: ↓ з нижнього ряду (окремим натисканням) —
+// на кнопку під вибраною плиткою, ↑ — назад у сітку.
+void App::drawDock() {
+    constexpr float B = 72, P = 8, H = 64, Y = 624;          // над підказками (центр 688) з проміжком 20
+    int items[4], ico[4]; const char* keys[4]; int n = 0;
+    auto add = [&](int item, int ic, const char* key) { if (topShown(item)) { items[n] = item; ico[n] = ic; keys[n] = key; n++; } };
+    add(TopAlbum, icons::Album, "topalbum");
+    add(TopKefir, kefir ? icons::Kefir : icons::Homebrew, "topkefir");
+    add(TopSearch, icons::Search, "topsearch");
+    add(TopSettings, icons::Settings, "topset");
+    const float w = n * B + 2 * P, x0 = 640 - w / 2;
+    backing(x0, Y - H / 2, w, H, H / 2);
+    for (int k = 0; k < n; k++) {
+        const float cx = x0 + P + k * B + B / 2;
+        dockX[items[k]] = cx;
+        icon(ico[k], cx, Y, 32 * pressScale(keys[k]), INK);
+        if (topOn(items[k])) {
+            const float fr = H / 2 - 4 + FOCUS_W;
+            shimmerStroke(1.f, cx - fr, Y - fr, 2 * fr, 2 * fr, [&] { nvgCircle(vg, cx, Y, fr - FOCUS_W / 2); });
         }
-        if (t.icon) image(t.icon, tx, ty, w, h, rad);
-        else {
-            fillRound(tx, ty, w, h, rad, t.tint);
-            textCentered(firstLetter(t.g.name), int(56 * w / SMALL), Semi, tx + w / 2, ty + h / 2, withA(INK, .9f));
-        }
-        if (t.g.onCard) {
-            fillRound(tx+6, ty+6, 26, 26, 7, rgb(0x121212, 210));
-            icon(icons::Card, tx+19, ty+19, 19, INK);
-        }
-        hits.push_back({ { tx, ty, w, h }, HTile, i, 0 });
-    };
-    for (int i = 0; i < n; i++) if (i != gi) drawTile(i);
-    drawTile(gi);                                             // вибрана — поверх сусідів
-    for (int i = 0; i < n; i++) {                              // сусіди за краєм екрана — наперед, щоб при гортанні вже були
-        const Rect& r = tileRects[i];
-        if ((r.x > 1280 && r.x < 1280 + 5 * STEP) || (r.x + r.w < 0 && r.x + r.w > -3 * STEP)) wantCover(tiles[view[i]]);
-    }
-
-    // рамка фокуса — як в оригінальному меню (див. gameRing)
-    {
-        Rect r = tileRects[gi];
-        const float ps = pressScale("tile", gi);
-        float w = r.w * ps, tx = r.x + (r.w - w) / 2, ty = r.y + (r.h - r.h * ps);
-        if (ringA > .01f) gameRing(tx, ty, w, r.h * ps, R_S, ringA, gi, dt);
-    }
-    if (shelf.empty()) {                                      // назва над вибраною плиткою, по її центру (як на Switch 2); їде разом з рядом
-        const Rect r = tileRects[gi];
-        const std::string& name = tiles[view[gi]].g.name;
-        if (gi != nameGi) { nameGi = gi; nameA = 0; }
-        nameA = approach(nameA, zone == ZRow ? 1.f : 0.f, dt, 12);   // назва — лише, поки фокус у ряду ігор
-        const float maxW = 1280 - 2 * EDGE, tw = std::min(maxW, float(textWidth(name, 22, Medium)));
-        const float cx = std::clamp(r.x + r.w / 2, EDGE + tw / 2, 1280 - EDGE - tw / 2);   // довга назва не виходить за краї
-        text(name, 22, Medium, cx - tw / 2, rb - BIGS - 42 + (1 - nameA) * 4, withA(INK, nameA), Left, int(maxW));
+        hits.push_back({ { cx - B / 2, Y - H / 2, B, H }, HTopItem, items[k], 0 });
     }
 }
 
-void App::drawDock(float dt) {
-    // Док-капсула під картками по центру (як на Switch 2), збільшена для зручного натискання пальцем.
-    // Згори (налаштування «Положення панелі») — менша, по центру верхнього рядка.
-    const DockGeom& G = dockG();
-    const bool inDock = zone == ZDock;
-    const int dn = dockN();
-    auto cxOf = [dn, &G](int i) { return 640 + (i - (dn - 1) / 2.f) * G.step; };
-    // Як у стоковому HOME: рамка не їде між значками, а «вистрибує» на новому — з'являється більшою
-    // й пружинисто сідає з перельотом, потім рівно дихає. Значок у фокусі ледь росте, натискання — стискає з відскоком.
-    dockRingA = approach(dockRingA, inDock ? 1.f : 0.f, dt, 18);
-    if (inDock && di != dockLastDi) { dockPop = { 1.28f, 0.f }; dockLastDi = di; dockIconT[di] = 0; }
-    for (int i = 0; i < 8; i++) dockIconT[i] += dt;
-    if (!inDock) dockLastDi = -1;
-    dockPop.step(1.f, dt, 6.f, .42f);
-    const float pad = G.pad, x0 = cxOf(0) - G.r - pad, x1 = cxOf(dn - 1) + G.r + pad, h = 2 * (G.r + pad);
-    fillRound(x0, G.y - h / 2, x1 - x0, h, h / 2, rgb(0x000000, 110));   // напівпрозора темна капсула без канта
-    for (int i = 0; i < dn; i++) {
-        const float cx = cxOf(i), cy = G.y;
-        const bool f = inDock && di == i;
-        dockSp[i].step(f ? 1.06f : 1.f, dt, 6.5f, .4f);
-        const float r = G.r * dockSp[i].x * pressScale("dock", i);
-        dockFoc[i] = approach(dockFoc[i], f ? 1.f : 0.f, dt, 16);
-        {   // кожен значок має свою коротку анімацію, коли на нього приходить фокус (як у стоковому HOME)
-            const int item = dockAt(i);
-            const float t = f ? dockIconT[i] : 10.f;
-            float rot = 0, dy = 0, sc = 1;
-            auto ease = [](float x) { x = std::clamp(x, 0.f, 1.f); const float c = 1.70158f; return 1 + (c + 1) * std::pow(x - 1, 3.f) + c * std::pow(x - 1, 2.f); };   // з перельотом
-            switch (item) {
-            case 0: rot = -.22f * std::exp(-7 * t) * std::cos(14 * t); sc = 1 + .08f * std::exp(-6 * t); break;      // Альбом: нахил і вирівнювання
-            case 1: rot = .35f * std::exp(-5 * t) * std::sin(18 * t); break;                                         // Пошук: лупа погойдується
-            case 2: rot = .22f * std::exp(-7 * t) * std::sin(30 * t); dy = -2 * std::exp(-8 * t); break;              // Контролери: «трусить»
-            case 3: rot = float(M_PI) / 3 * ease(t / .55f); break;                                                    // Налаштування: шестірня провертається на 60°
-            case 4: dy = -6 * std::max(0.f, std::sin(std::min(t / .32f, 1.f) * float(M_PI))); sc = 1 + .06f * std::exp(-6 * t); break;   // Kefir: підстрибує
-            case 5: dy = 4 * std::max(0.f, std::sin(std::min(t / .3f, 1.f) * float(M_PI))); break;                   // Живлення: «кивок» униз
-            }
-            nvgSave(vg);
-            nvgTranslate(vg, cx, cy + dy); nvgRotate(vg, rot); nvgScale(vg, sc, sc); nvgTranslate(vg, -cx, -cy);
-            icon(item == 4 && kefir ? icons::Kefir : DOCK[item].icon, cx, cy, G.icon * r / G.r, mix(withA(INK, .86f), INK, dockFoc[i]));
-            nvgRestore(vg);
+// Запущена гра — біля аватара: кругла обкладинка й «Грає» (підкладка спільна з аватаром). Фокус — переливна рамка.
+float App::playingWidth() { return 49 + textWidth(T("Грає"), 15, Medium) + 16; }   // обкладинка 34 з полями, відступ 10, текст, поле 16
+
+float App::drawPlaying(float x, float cy, float labelA) {
+    const Image* cover = nullptr; Color tint = rgb(C_ROW_HI); std::string letter;
+    for (auto& t : tiles)
+        if (t.nro.empty() ? t.g.id == sys::game::id() && sys::game::id() != sys::kAppSlotId : activeNro(t.nro)) {
+            wantCover(t); cover = &t.icon; tint = t.tint; letter = firstLetter(t.g.name); break;
         }
-        hits.push_back({ { cx - G.step / 2, cy - h / 2, G.step, h }, HDock, i, 0 });
+    if (!cover) for (size_t i = 0; i < nros.size(); i++)
+        if (activeNro(nros[i].path)) { cover = i < nroIcon.size() ? &nroIcon[i] : nullptr; letter = firstLetter(nros[i].name); break; }
+    constexpr float H = 44, C = 34;
+    const float w = playingWidth(), ps = pressScale("playing"), sh = H * ps, sw = w * ps, sx = x + (w - sw) / 2;
+    const float ccx = x + H / 2, cr = C / 2 * ps;
+    if (cover && *cover) image(*cover, ccx - cr, cy - cr, 2 * cr, 2 * cr, cr);
+    else { fillCircle(ccx, cy, cr, tint); if (!letter.empty()) textCentered(letter, 15, Semi, ccx, cy, INK); }
+    if (labelA > .01f) textMid(T("Грає"), 15, Medium, x + H / 2 + C / 2 + 10, cy, withA(INK, labelA));
+    if (topOn(TopPlaying)) {
+        const float g = 4 + FOCUS_W, fx = sx - g, fy = cy - sh / 2 - g, fw = sw + 2 * g, fh = sh + 2 * g;
+        shimmerStroke(1.f, fx, fy, fw, fh, [&] { nvgRoundedRect(vg, fx + FOCUS_W / 2, fy + FOCUS_W / 2, fw - FOCUS_W, fh - FOCUS_W, fh / 2 - FOCUS_W / 2); });
     }
-    if (dockRingA > .01f) {
-        const float r = (G.r * dockSp[di].x * pressScale("dock", di) + G.pad * .6f) * dockPop.x;
-        const float ccx = cxOf(di);
-        shimmerStroke(dockRingA, ccx - r, G.y - r, 2 * r, 2 * r, [&] { nvgCircle(vg, ccx, G.y, r - FOCUS_W / 2); });   // перелив, як у рамки плиток
-    }
-    dockLabelA = approach(dockLabelA, inDock ? 1.f : 0.f, dt, 14);
-    if (dockLabelA > .01f)
-        textMid(dockAt(di) == 4 && kefir ? std::string("Kefir Hub") : T(DOCK[dockAt(di)].name), 15, Medium, cxOf(di), G.y + G.r + 25 + (1 - dockLabelA) * 6, withA(INK, dockLabelA), Center);
+    hits.push_back({ { x, cy - H / 2, w, H }, HTopItem, TopPlaying, 0 });
+    return w;
 }
+
 
 void App::drawHints() {
     struct Hint { const char* k; const char* l; };
     Hint h[6]; int hn = 0;
     auto add = [&](const char* k, const char* l) { if (hn < 6) h[hn++] = { k, l }; };
     switch (zone) {
-    case ZRow:
-        if (!query.empty()) add("B", T("Скинути пошук"));
-        add("R", T("Бібліотека"));
-        if (gi < rowN && !tiles[view[gi]].g.onCard && tiles[view[gi]].nro.empty() && !isKefirForwarder(tiles[view[gi]].g) && tiles[view[gi]].g.id != sys::kAppSlotId) add("+", T("Видалити"));
-        if (sys::game::active() && isActive(gi)) add("X", tiles[view[gi]].nro.empty() ? T("Закрити гру") : T("Закрити"));
-        add("A", isActive(gi) ? T("Продовжити") : T("Запустити"));
-        break;
-    case ZDock:
-        add("B", T("Назад"));
-        if (dockAt(di) == 4 && kefirRunning()) { add("X", T("Закрити")); add("A", T("Продовжити")); }
-        else add("A", T("Відкрити"));
-        break;
     case ZTop:
         add("B", T("Назад"));
-        if (topPill && sys::game::active()) { add("X", T("Закрити")); add("A", T("Продовжити")); }
-        else add("A", T("Змінити профіль"));
+        if ((topSel == TopPlaying && sys::game::active()) || (topSel == TopKefir && kefirRunning())) { add("X", T("Закрити")); add("A", T("Продовжити")); }
+        else add("A", topSel == TopAvatar ? T("Змінити профіль") : topSel == TopTabs ? T("Вибрати") : T("Відкрити"));
         break;
     case ZModal: add("B", T("Назад")); add("A", "OK"); break;
     case ZSet:
@@ -303,14 +231,15 @@ void App::drawHints() {
         }
         break;
     case ZLib:
-        add("−",T("Колекції"));
+        if (!query.empty()) add("B", T("Скинути пошук"));
+        add("−",T("Вкладка"));
         if (libraryCount()) {
-            if (libTab != 1) add("Y", T("Сортування"));
+            add("Y", T("Сортування"));
             const bool active = libraryActive();
             add("+", T("Опції"));
             if (active) add("X",T("Закрити"));
             add("A", active ? T("Продовжити") : homebrewSelected() ? T("Відкрити") : T("Запустити"));
-        } else if (libTab >= 2) add("A",T("Змінити склад"));
+        } else if (collOf(libTab) >= 0) add("A",T("Змінити склад"));
         break;
     case ZLock: break;
     case ZBg:
@@ -326,8 +255,9 @@ void App::drawHints() {
 
     // Зліва внизу (як на Switch 2): індикатор активних контролерів (портатив, пара Joy-Con, геймпад або 1 Joy-Con)
     if (zone != ZLock && zone != ZSet && !bgOpen && setA < .5f) {
-        const NVGcolor inkC = nvgRGBA(INK.r, INK.g, INK.b, INK.a);
-        const NVGcolor okC = nvgRGBA(0x5c, 0xcf, 0x5a, 255), lowC = nvgRGBA(0xe5, 0x53, 0x4b, 255);
+        // тьмяніший за підказки (мінімалізм): видно завжди, але не тягне погляд
+        const NVGcolor inkC = nvgRGBA(INK.r, INK.g, INK.b, Uint8(INK.a * .6f));
+        const NVGcolor okC = nvgRGBA(0x5c, 0xcf, 0x5a, 170), lowC = nvgRGBA(0xe5, 0x53, 0x4b, 200);
         const NVGcolor dimC = nvgRGBA(INK3.r, INK3.g, INK3.b, Uint8(INK3.a * .42f));
         auto bars = [&](int bat, auto rectFn) {                   // згруповані виклики: щонайбільше 2 nvgFill замість 4
             bat = std::clamp(bat, 0, 4);
@@ -406,6 +336,13 @@ void App::drawHints() {
     }
     float x = 1280 - EDGE;
     hintHits.clear();
+    // На головному екрані підказки згасають через 3,5 с без дій і повертаються з першим натисканням (мінімалізм)
+    const bool fades = zone == ZLib || zone == ZTop;
+    hintA = approach(hintA, !fades || time - lastInputAt < 3.5f ? 1.f : 0.f, 1.f / 60, hintA > .5f ? 6.f : 14.f);
+    if (hintA < .01f) return;
+    nvgSave(vg);
+    nvgGlobalAlpha(vg, hintA);
+    const bool tappable = hintA > .5f;
     for (int i = hn - 1; i >= 0; i--) {
         int lw = textWidth(h[i].l, 15, Medium);
         std::string ks(h[i].k);
@@ -419,9 +356,10 @@ void App::drawHints() {
         u64 btn = ks == "A" ? HidNpadButton_A : ks == "B" ? HidNpadButton_B : ks == "X" ? HidNpadButton_X : ks == "Y" ? HidNpadButton_Y
                 : ks == "+" ? HidNpadButton_Plus : ks == "−" ? HidNpadButton_Minus : ks == "L R" ? HidNpadButton_R : ks == "R" ? HidNpadButton_R : ks == "L" ? HidNpadButton_L
                 : ks == "← →" ? HidNpadButton_Right : 0;
-        if (btn) hintHits.push_back({ { x - 10, gy - 12, right - x + 20, 26 + 24 }, btn });
+        if (btn && tappable) hintHits.push_back({ { x - 10, gy - 12, right - x + 20, 26 + 24 }, btn });
         x -= 32;
     }
+    nvgRestore(vg);
 }
 
 // ---------- панель керування (згори, як на телефоні) ----------
@@ -432,58 +370,73 @@ void App::openQS() { sys::showOverlay(); }
 void App::drawLibrary(float dt) {
     if (libA < .01f) return;
     // Без власної шторки: бібліотека лежить на тому самому живому фоні, що й головний екран.
-    hits.push_back({ { 0, 96, 1280, 600 }, HBlock, 0, 0 });
-    nvgSave(vg); nvgTranslate(vg, (1 - libSp.x) * 220, 0);        // як вкладка: виїжджає справа
+    hits.push_back({ { 0, LibraryScroll::top, 1280, 696 - LibraryScroll::top }, HBlock, 0, 0 });
+    nvgSave(vg);
 
-    {
-        constexpr float height = 46, gap = 5;
-        constexpr float lx = 140, rx = 956, bw = 36, bh = 25, pad = 16;
-        constexpr float strip = rx - lx - bw - 2*pad;
-        const float y = TOP_Y - height/2;
+    // Вкладки — у верхньому рядку, в капсулі за розміром вмісту, по центру екрана. Між аватаром («островом») і значками
+    // (tabsL / tabsR з drawTop) капсула лише зсувається, щоб не налізти; не влазить — займає весь проміжок і прокручується.
+    // L і R — тьмяні літери по краях усередині; вибрана — світліша пігулка, що їде між вкладками.
+    // Видно, поки ними користуються: стік на вкладках або щойно перемикали (L/R, дотик); далі за 2,5 с гаснуть.
+    const bool tabsUsed = topOn(TopTabs) || time - tabsShowAt < 2.5f;
+    tabsA = approach(tabsA, tabsUsed ? 1.f : 0.f, dt, tabsUsed ? 14.f : 5.f);
+    if (tabsA > .01f) {
+        nvgSave(vg);
+        nvgGlobalAlpha(vg, tabsA);
+        constexpr float H = 52, P = 6, gap = 2, side = 40;     // side — місце під L / R усередині капсули
+        const float cy = TOP_Y, y = cy - H / 2;
+        constexpr float TABS_MAX = 480;                       // вкладки не ширші: більше — прокручуються всередині капсули
+        const float avail = std::clamp(tabsR - tabsL - 2 * side, 0.f, TABS_MAX);
         std::vector<float> pos, widths;
         float total = 0;
-        for (int t=0; t<tabCount(); ++t) {
+        for (int t=0; t<tabCount(); ++t) {                  // порожні колекції не показуються (нульова ширина)
             pos.push_back(total);
-            widths.push_back(std::min(248.f,44.f+textWidth(tabName(t),18,Semi)));
-            total += widths.back()+gap;
+            widths.push_back(tabShown(t) ? std::min(248.f,40.f+textWidth(tabName(t),18,Semi)) : 0.f);
+            total += widths.back() + (widths.back() > 0 ? gap : 0.f);
         }
         total -= gap;
-        const float width = std::min(strip,total), left = lx+bw+pad+(strip-width)/2;
+        const float width = std::min(avail,total);
+        const float capW = width + 2 * side, capL = std::clamp(640 - capW / 2, tabsL, std::max(tabsL, tabsR - capW)), capR = capL + capW;
+        const float left = capL + side;
         const float target = std::clamp(pos[libTab]+widths[libTab]/2-width/2,0.f,total-width);
         tabOffset = std::clamp(approach(tabOffset,target,dt,12),0.f,total-width);
         libTabSp.step(float(libTab),dt,5.f,.85f);
         const float f = std::clamp(libTabSp.x,0.f,float(tabCount()-1));
         const int i = int(f), j = std::min(i+1,tabCount()-1);
         const float x = left-tabOffset;
-        scissor(left,y-6,width,height+12);
-        fillRound(x+pos[i]+(pos[j]-pos[i])*(f-i),y,widths[i]+(widths[j]-widths[i])*(f-i),
-                  height,height/2,rgb(0x000000,Uint8(110*libA)));
+        backing(capL, y, capW, H, H / 2);
+        scissor(left,y,width,H);
+        const float sx = x+pos[i]+(pos[j]-pos[i])*(f-i), sw = widths[i]+(widths[j]-widths[i])*(f-i), sh = H - 2 * P;
+        fillRound(sx, y + P, sw, sh, sh / 2, rgb(0xffffff, 40));
+        constexpr float FADE = 28;                            // обрізана край капсули вкладка плавно гасне
         for (int t=0; t<tabCount(); ++t) {
             const float l = std::max(left,x+pos[t]), r = std::min(left+width,x+pos[t]+widths[t]);
-            if (l>=r) continue;
-            const float on = 1-std::min(1.f,std::fabs(f-t));
-            textMid(tabName(t),18,Semi,x+pos[t]+widths[t]/2,TOP_Y,withA(mix(INK3,INK,on),libA),Center,int(widths[t]-32));
-            hits.push_back({{l,y-6,r-l,height+12},HLibTab,t,0});
+            if (l>=r || widths[t] <= 0) continue;
+            const float on = 1-std::min(1.f,std::fabs(f-t)), mid = x+pos[t]+widths[t]/2;
+            const float edge = std::clamp(std::min(mid-left, left+width-mid) / FADE, 0.f, 1.f);
+            textMid(tabName(t),18,Semi,mid,cy,withA(mix(INK3,INK,on),edge),Center,int(widths[t]-28));
+            if (tabsA > .5f) hits.push_back({{l,y,r-l,H},HLibTab,t,0});
         }
         resetScissor();
+        if (topOn(TopTabs)) {                                // фокус стіком — та сама переливна рамка, по вибраній вкладці
+            const float g = 3 + FOCUS_W, fx = std::max(left, sx) - g, fw = std::min(left + width, sx + sw) - std::max(left, sx) + 2 * g, fy = y + P - g, fh = sh + 2 * g;
+            shimmerStroke(1.f, fx, fy, fw, fh, [&] { nvgRoundedRect(vg, fx + FOCUS_W / 2, fy + FOCUS_W / 2, fw - FOCUS_W, fh - FOCUS_W, fh / 2 - FOCUS_W / 2); });
+        }
+        // L і R на мить яскравішають, коли ними перемикають вкладку; де нема куди перейти — ледь видно
         auto bumper = [&](float bx, const char* label, int dest) {
-            const bool enabled = dest < tabCount(); // L from All games returns home
-            nvgSave(vg);
-            nvgGlobalAlpha(vg,libA * (enabled ? 1.f : .28f));
-            nvgBeginPath(vg);
-            nvgRoundedRectVarying(vg,bx,TOP_Y-bh/2,bw,bh,6,6,10,10);
-            nvgFillColor(vg,nvgRGBA(255,255,255,222));
-            nvgFill(vg);
-            textCentered(label,16,Semi,bx+bw/2,TOP_Y,rgb(0x161b21));
-            nvgRestore(vg);
-            if (enabled) hits.push_back({{bx-6,y,bw+12,height},HLibTab,dest,0});
+            const bool enabled = dest >= 0 && dest < tabCount();
+            const bool isL = label[0] == 'L';
+            const float flash = libSwitch < 1.f && (isL == (libSwitchDir < 0)) ? 1.f - libSwitch : 0.f;
+            textCentered(label,15,Semi,bx,cy,enabled ? mix(INK2,INK,flash) : withA(INK3,.5f));
+            if (enabled && tabsA > .5f) hits.push_back({{bx-side/2,y,side,H},HLibTab,dest,0});
         };
-        bumper(lx,"L",libTab-1);
-        bumper(rx,"R",libTab+1);
+        bumper(capL + side / 2 + 2,"L",nextTab(-1));
+        bumper(capR - side / 2 - 2,"R",nextTab(1));
+        nvgRestore(vg);
     }
 
     // перемикання вкладок: стара сітка їде вбік і гасне, нова заїжджає з протилежного боку
     libSwitch = approach(libSwitch, 1.f, dt, 7);
+    morphT = std::max(0.f, morphT - dt);
     const float e = 1 - (1 - libSwitch) * (1 - libSwitch) * (1 - libSwitch);   // ease-out
     if (libSwitch < .999f && libPrevTab != libTab) {
         const float outE = std::min(1.f, libSwitch * 1.6f);
@@ -493,20 +446,28 @@ void App::drawLibrary(float dt) {
     nvgRestore(vg);
 }
 
-// Назва під плиткою бібліотеки: невибрані — приглушені, з трикрапкою; вибрана — біла і, якщо не вміщається,
-// повністю біжучим рядком: пауза, плавно до кінця, пауза, на початок.
-void App::drawLibName(const std::string& name, LibName& ln, float x, float cy, float w, bool focused, float a) {
-    constexpr int SZ = 16;
-    const float left = x + 84 - w / 2;                                // 84 — половина плитки
-    if (ln.width < 0) {                                               // міряємо один раз
-        ln.width = textWidth(name, SZ, Semi);
-        ln.shortName = ln.width <= int(w) ? name : ellipsize(name, SZ, Semi, int(w));
-    }
+// Запуск: обкладинка росте з плитки до центру, фон темніє — далі екран запуску малює оверлей.
+// Якщо гра так і не стартувала (помилка), за 1,4 с усе згасає назад.
+void App::drawZoom(float dt) {
+    if (zoomT < 0) return;
+    zoomT += dt;
+    if (zoomT > 1.4f) { zoomT = -1; return; }
+    const float t = std::min(1.f, zoomT / .3f), e = 1 - (1 - t) * (1 - t) * (1 - t), back = std::clamp((zoomT - 1.f) / .4f, 0.f, 1.f);
+    const float S = 400, w = zoomFrom.w + (S - zoomFrom.w) * e;
+    const float x = zoomFrom.x + (640 - S / 2 - zoomFrom.x) * e, y = zoomFrom.y + (360 - S / 2 - zoomFrom.y) * e;
+    fillRect(0, 0, 1280, 720, rgb(0x000000, Uint8(230 * e * (1 - back))));
+    if (zoomImg) image(zoomImg, x, y, w, w, R_M, 1 - back);
+}
+
+// Назва вибраної плитки: біла; якщо не вміщається — повністю біжучим рядком: пауза, плавно до кінця, пауза, на початок.
+// Невибрані плитки без підписів (мінімалізм): так сітка спокійна, як на Switch і PS5.
+void App::drawLibName(const std::string& name, LibName& ln, float cx, float cy, float w, bool focused, float a) {
+    constexpr int SZ = 18;                                    // середній рівень тексту (style.hpp)
+    if (!focused) return;
+    if (ln.width < 0) ln.width = textWidth(name, SZ, Semi);           // міряємо один раз
     const int tw = ln.width;
-    if (!focused || tw <= int(w)) {
-        textMid(ln.shortName, SZ, Semi, x + 84, cy, withA(focused ? INK : INK2, a), Center);
-        return;
-    }
+    if (tw <= int(w)) { textMid(name, SZ, Semi, cx, cy, withA(INK, a), Center); return; }
+    const float left = cx - w / 2;
     const float over = float(tw) - w + 12, run = 1.f + over / 40, cycle = 1.f + run + 1.f + .4f;
     const float t = std::fmod(libMarq, cycle);
     float off = 0;
@@ -518,95 +479,190 @@ void App::drawLibName(const std::string& name, LibName& ln, float x, float cy, f
     resetScissor();
 }
 
+// Одна картка бібліотеки в квадраті (tx, ty, w): обкладинка чи літера, значок картриджа, тінь «піднятої» і рамка фокуса
+void App::drawCard(int tab, int pos, float tx, float ty, float w, float a, bool ring, int focusKey, float lift, float dt) {
+    const CardRef card = cardAt(tab, pos);
+    Image* im; Color tint; std::string letter;
+    if (!card.hb) {
+        Tile& t = tiles[view[lv(card.index)]];
+        wantCover(t);
+        im = &t.icon; tint = t.tint; letter = firstLetter(t.g.name);
+    } else {
+        wantNroCover(card.index);
+        im = &nroIcon[card.index]; tint = rgb(PLACEHOLDER[card.index % 6]); letter = firstLetter(nros[card.index].name);
+    }
+    const float r = std::min(R_S, w * .09f);
+    if (lift > .01f) {                                        // плитка «піднімається»: м'яка тінь під нею
+        NVGpaint sh = nvgBoxGradient(vg, tx, ty + 14 * lift, w, w, r, 30, nvgRGBA(0, 0, 0, Uint8(170 * lift * a)), nvgRGBA(0, 0, 0, 0));
+        nvgBeginPath(vg); nvgRect(vg, tx - 40, ty - 20, w + 80, w + 80); nvgFillPaint(vg, sh); nvgFill(vg);
+    }
+    // обкладинка проявляється за 0,22 с поверх кольорової заглушки, а не з'являється різко
+    const u64 uid = cardUid(card);
+    float fade = 0;
+    if (*im) { const auto it = coverBorn.try_emplace(uid, time).first; fade = std::clamp((time - it->second) / .22f, 0.f, 1.f); }
+    else coverBorn.erase(uid);
+    if (fade < 1) { fillRound(tx, ty, w, w, r, withA(tint, a)); textCentered(letter, int(w * .31f), Semi, tx + w / 2, ty + w / 2, withA(INK, a * (1 - fade))); }
+    if (*im) image(*im, tx, ty, w, w, r, a * fade);
+    if (ring) focusRect = { tx, ty, w, w };
+    if (!card.hb && tiles[view[lv(card.index)]].g.onCard) {
+        fillRound(tx+6, ty+6, 26, 26, 7, withA(rgb(0x121212), a*.82f));
+        icon(icons::Card, tx+19, ty+19, 19, withA(INK,a));
+    }
+    if (card.hb ? activeNro(nros[card.index].path) : isActive(lv(card.index))) {   // запущена — чорна плашка «Грає» знизу, як на Switch 2
+        const float k = std::clamp(w / 216.f, .6f, 1.2f), fs = 15 * k, ph = 30 * k;
+        const std::string label = T("Грає");
+        const float pw = std::min(w - 16 * k, textWidth(label, int(fs), Medium) + 34 * k);
+        fillRound(tx + (w - pw) / 2, ty + w - ph - 10 * k, pw, ph, ph / 2, withA(rgb(0x000000), a * .78f));
+        textCentered(label, int(fs), Medium, tx + w / 2, ty + w - ph / 2 - 10 * k, withA(INK, a));
+    }
+    if (ring) gameRing(tx, ty, w, w, r, a, focusKey, dt);
+}
+
+std::string App::cardPressKey(int tab, int pos) const {
+    const CardRef c = cardAt(tab, pos);
+    return (c.hb ? "hb" : "lib") + std::to_string(c.index);
+}
+
+LibName& App::cardLibName(int tab, int pos) {
+    const CardRef c = cardAt(tab, pos);
+    return c.hb ? nroName[c.index] : tiles[view[lv(c.index)]].ln;
+}
+
+// Горизонтальна прокрутка в один рядок — логіка колишнього головного ряду: у кожної картки своя пружина розміру
+// (вибрана плавно росте, колишня — плавно меншає, сусіди розсуваються), ряд «прилипає» лівим краєм — вибрана перша
+// зліва, поки праворуч є що показати; назва — над вибраною, по її центру.
+void App::drawLibRow(int tab, float dx, float a0, bool live, float dt) {
+    using L = LibraryScroll;
+    const int n = countFor(tab);
+    int& cur = cursorFor(tab);
+    float& scroll = live ? libScroll : libScrollTab[tab];
+    const float S = L::tile, big = S * L::rowGrow, gap = L::gap, bottom = L::first + S;
+    if (libRowTab != tab || int(libRowSp.size()) != n) {     // інша вкладка чи список — розміри з нуля, вибрана одразу велика
+        libRowTab = tab; libRowSp.assign(n, Spring{ 0.f, 0.f });
+        if (cur >= 0 && cur < n) libRowSp[cur] = { 1.f, 0.f };
+    }
+    if (live) for (int i = 0; i < n; i++) libRowSp[i].step(i == cur && zone == ZLib ? 1.f : 0.f, dt, 4.2f, .74f);
+    const L bar(n);
+    if (live && !draggingLibrary()) scroll = approach(scroll, std::min(cur * (S + gap), bar.limit), dt, 9);
+    scroll = std::clamp(scroll, 0.f, bar.limit);
+    // реальні (анімовані) розміри й місця
+    std::vector<Rect> rc(n);
+    float x = L::left - scroll + dx;
+    for (int i = 0; i < n; i++) {
+        const float w = S + (big - S) * std::clamp(libRowSp[i].x, -.1f, 1.15f);
+        const Rect m = morphCard(tab, cardAt(tab, i), x + scroll - dx, bottom - w, w, dt);   // плитка доїжджає при зміні порядку
+        rc[i] = { m.x - scroll + dx, m.y, m.w, m.w };
+        x += w + gap;
+    }
+    const int focusKey = tab * 100000 + cur;
+    if (live && focusKey != libGrowFor) { libGrowFor = focusKey; libMarq = 0; libGrowA = 0; }   // назва проявляється заново
+    if (live) libGrowA = approach(libGrowA, 1.f, dt, 12);
+    auto drawOne = [&](int i) {
+        const Rect& r = rc[i];
+        if (r.x > 1280 + 40 || r.x + r.w < -40) return;
+        const float a = a0 * std::clamp((1300.f - r.x) / 90.f, 0.f, 1.f);
+        const float ps = pressScale(cardPressKey(tab, i)), w = r.w * ps, tx = r.x + (r.w - w) / 2, ty = r.y + (r.h - w);
+        const float lift = std::clamp(libRowSp[i].x, 0.f, 1.f);
+        drawCard(tab, i, tx, ty, w, a, live && i == cur && zone == ZLib, focusKey, lift, dt);
+        if (live) hits.push_back({ { tx, ty, w, w }, HLib, i, cardAt(tab, i).hb ? 1 : 0 });
+    };
+    for (int i = 0; i < n; i++) if (i != cur) drawOne(i);
+    drawOne(cur);                                             // вибрана — поверх сусідів
+    if (live) {                                               // назва над вибраною, по її центру; не виходить за краї екрана
+        const std::string& name = cardName(cardAt(tab, cur));
+        const float maxW = 1280 - 2 * EDGE, tw = std::min(maxW, float(textWidth(name, 22, Medium)));
+        const float cx = std::clamp(rc[cur].x + rc[cur].w / 2, EDGE + tw / 2, 1280 - EDGE - tw / 2);
+        text(name, 22, Medium, cx - tw / 2, bottom - big - 42 + (1 - libGrowA) * 4, withA(INK, a0 * libGrowA), Left, int(maxW));
+    }
+    for (int i = 0; i < n; i++) {                             // сусіди за краєм екрана — наперед, щоб при гортанні вже були
+        const Rect& r = rc[i];
+        if ((r.x > 1280 && r.x < 1280 + 5 * (S + gap)) || (r.x + r.w < 0 && r.x + r.w > -3 * (S + gap))) {
+            const CardRef c = cardAt(tab, i);
+            if (c.hb) wantNroCover(c.index); else wantCover(tiles[view[lv(c.index)]]);
+        }
+    }
+}
+
+// Сітка вкладки за розкладкою з налаштувань (LibraryScroll): вертикальна — ряди вниз, горизонтальна — 2–3 рядки вбік,
+// один рядок — як колишній головний ряд (drawLibRow). Назва — лише під вибраною.
 void App::drawLibGrid(int tab, float dx, float alpha, bool live, float dt) {
-    constexpr int C = LibraryScroll::columns;
-    constexpr float S = 168, G = 24, Y0 = LibraryScroll::first, ROWH = LibraryScroll::row, CAP = ROWH - S;
-    const float X0 = (1280 - (C * S + (C - 1) * G)) / 2 + dx;
-    constexpr float viewTop = LibraryScroll::top, viewBot = LibraryScroll::bottom;
+    using L = LibraryScroll;
+    useLayout(tab);                                              // у кожної вкладки може бути свій вигляд; живу малюють останньою
+    const bool horiz = L::horizontal;
+    const float S = L::tile, viewTop = L::top, viewBot = L::bottom;
     const float a0 = libA * alpha;
     if (a0 < .01f) return;
     const int n = countFor(tab);
     int& cur = cursorFor(tab);
     float& scroll = live ? libScroll : libScrollTab[tab];
     if (n == 0) {
-        if (tab >= 2) {
-            textCentered(T("Додати ігри та Homebrew"),18,Medium,640+dx,360,withA(INK2,a0));
-            if (live) hits.push_back({{480,325,320,70},HLib,-1,0});
-        } else if (tab == 1 && nrosLoaded) textCentered(T("Немає .nro"), 18, Medium, 640 + dx, 360, withA(INK3, a0));
+        if (collOf(tab) >= 0) {
+            textCentered(T("Додати ігри та Homebrew"),18,Medium,640+dx,400,withA(INK2,a0));
+            if (live) hits.push_back({{480,365,320,70},HLib,-1,0});
+        } else if (!loading) textCentered(T("Тут поки порожньо"), 18, Medium, 640 + dx, 400, withA(INK3, a0));
         return;
     }
     cur = std::clamp(cur, 0, n - 1);
-    const int fr = cur / C;
-    const LibraryScroll bar(n);
+    if (horiz && L::rows == 1) { drawLibRow(tab, dx, a0, live, dt); return; }
+    const L bar(n);
     if (live && !draggingLibrary()) {                            // кнопками — тримати фокус у видимій зоні
-        float top = Y0 + fr * ROWH - scroll, want = scroll;
-        if (top - 12 < viewTop) want = fr == 0 ? 0.f : want - (viewTop - (top - 12));
-        if (top + ROWH + 10 > viewBot)
-            want = fr == (n - 1) / C ? bar.limit : want + top + ROWH + 10 - viewBot;
+        float want = scroll;
+        if (!horiz) {
+            const float top = L::cellY(cur) - scroll;
+            if (top - 12 < viewTop) want = L::lineOf(cur) == 0 ? 0.f : want - (viewTop - (top - 12));
+            if (top + L::step + 10 > viewBot) want = L::lineOf(cur) == L::lineOf(n - 1) ? bar.limit : want + top + L::step + 10 - viewBot;
+        } else {
+            want = L::pageX(cur);                                   // екран вибраної плитки — цілком, від лівого поля
+        }
         want = std::clamp(want, 0.f, bar.limit);
         if (std::fabs(want - scroll) > 1.f) libBarTime = 1.15f;
         scroll = approach(scroll, want, dt, 10);
     }
     scroll = std::clamp(scroll, 0.f, bar.limit);
     const int focusKey = tab * 100000 + cur;
-    if (live && focusKey != libGrowFor) { libGrowFor = focusKey; libMarq = 0; }   // біжучий рядок назви — з початку
-    if (live) libMarq += dt;
+    if (live && focusKey != libGrowFor) { libGrowFor = focusKey; libMarq = 0; libGrowA = 0; }   // біжучий рядок назви — з початку
+    if (live) { libMarq += dt; libGrowA = approach(libGrowA, 1.f, dt, 12); }
     scissor(0, viewTop - 14, 1280, viewBot - viewTop + 14);
     for (int pos = 0; pos < n; pos++) {
-        const float x = X0 + (pos % C) * (S + G), y = Y0 + (pos / C) * ROWH - scroll;
-        if (y + S + CAP < viewTop - 20 || y > viewBot) continue;
-        const auto [hb,i] = cardAt(tab,pos);
-        const bool games = !hb;
-        Image* im; Color tint; std::string letter; const std::string* name; LibName* ln;
-        if (games) {
-            Tile& t = tiles[view[lv(i)]];
-            wantCover(t);
-            im = &t.icon; tint = t.tint; letter = firstLetter(t.g.name); name = &t.g.name; ln = &t.ln;
-        } else {
-            wantNroCover(i);
-            im = &nroIcon[i]; tint = rgb(PLACEHOLDER[i % 6]); letter = firstLetter(nros[i].name); name = &nros[i].name; ln = &nroName[i];
-        }
-        const std::string key = (games ? "lib" : "hb") + std::to_string(i);
+        const Rect mc = morphCard(tab, cardAt(tab, pos), L::cellX(pos), L::cellY(pos), S, dt);   // доїжджає при зміні порядку чи розкладки
+        const float x = mc.x + dx - (horiz ? scroll : 0.f), y = mc.y - (horiz ? 0.f : scroll), cs = mc.w;
+        if (horiz ? (x + cs < -60 || x > 1340) : (y + cs + 40 < viewTop - 20 || y > viewBot)) continue;
         const bool focused = live && pos == cur;
-        const float sc = pressScale(key), w = S * sc, tx = x + (S - w) / 2, ty = y + (S - w) / 2;
-        // краї зони прозоро гасять плитки, що виходять за неї (зверху під вкладки, знизу під підказки)
-        const float vb = std::clamp((viewBot - ty) / (S + CAP), 0.f, 1.f), vt = std::clamp((ty + S + CAP - viewTop) / (S + CAP), 0.f, 1.f);
-        const float a = a0 * vb * vb * vt * vt;
+        const float ps = pressScale(cardPressKey(tab, pos)), w = cs * ps, tx = x + (cs - w) / 2, ty = y + (cs - w) / 2;
+        // краї зони прозоро гасять плитки, що виходять за неї
+        float a = a0;
+        if (horiz) a *= std::clamp((1280.f - tx) / 90.f, 0.f, 1.f) * std::clamp((tx + w) / 90.f, 0.f, 1.f);
+        else {
+            const float vb = std::clamp((viewBot - ty) / (S + 40), 0.f, 1.f), vt = std::clamp((ty + S + 40 - viewTop) / (S + 40), 0.f, 1.f);
+            a *= vb * vb * vt * vt;
+        }
         if (a < .01f) continue;
-        if (*im) image(*im, tx, ty, w, w, R_S, a);
-        else { fillRound(tx, ty, w, w, R_S, withA(tint, a)); textCentered(letter, 52, Semi, tx + w / 2, ty + w / 2, withA(INK, a)); }
-        if (!games && activeNro(nros[i].path)) {
-            fillCircle(tx+w-17, ty+17, 9, withA(rgb(0x101010),a*.9f));
-            fillCircle(tx+w-17, ty+17, 5, withA(rgb(0x65e49b),a));
-        }
-        if (games && tiles[view[lv(i)]].g.onCard) {
-            fillRound(tx+6, ty+6, 26, 26, 7, withA(rgb(0x121212), a*.82f));
-            icon(icons::Card, tx+19, ty+19, 19, withA(INK,a));
-        }
-        if (focused && zone == ZLib) gameRing(tx, ty, w, w, R_S, a, focusKey, dt);
-        drawLibName(*name, *ln, x, y + S + 24, S + 16, focused, a);
-        if (live) hits.push_back({ { tx, ty, w, w }, HLib, pos, games ? 0 : 1 });
+        drawCard(tab, pos, tx, ty, w, a, focused && zone == ZLib, focusKey, focused && zone == ZLib ? .8f * libGrowA : 0.f, dt);   // вибрана — з тінню
+        if (focused) drawLibName(cardName(cardAt(tab, pos)), cardLibName(tab, pos), tx + w / 2, ty + w + 24, std::max(w + 40, 200.f), true, a);
+        if (live) hits.push_back({ { tx, ty, w, w }, HLib, pos, cardAt(tab, pos).hb ? 1 : 0 });
     }
     resetScissor();
     if (!live) return;
     libBarTime = std::max(0.f, libBarTime - dt);
     const bool held = drag == DLibBar;
-    const bool show = bar.limit > 0 && zone == ZLib && (held || libBarTime > 0);
+    const bool show = !horiz && bar.limit > 0 && zone == ZLib && (held || libBarTime > 0);
     libBarAlpha = approach(libBarAlpha, show ? 1.f : 0.f, dt, show ? 24.f : 6.f);
-    if (bar.limit > 0 && libBarAlpha > .01f) {
+    if (!horiz && bar.limit > 0 && libBarAlpha > .01f) {
         const float opacity = libBarAlpha * a0, w = held ? 9.f : 5.f;
         fillRound(bar.x - 2, viewTop, 4, bar.track, 2, withA(INK, opacity * .13f));
         fillRound(bar.x - w / 2, bar.thumbY(scroll), w, bar.thumb, w / 2,
                   withA(INK, opacity * (held ? .95f : .65f)));
     }
-    const int row0 = int(std::max(0.f, scroll - (Y0 - viewTop)) / ROWH);
-    auto ahead = [&](int row) {                               // рядки поруч із видимими — наперед
-        for (int pos = std::max(0, row * C); pos < std::min(n, (row + 1) * C); pos++) {
-            const auto [hb,i] = cardAt(tab,pos);
-            if (hb) wantNroCover(i); else wantCover(tiles[view[lv(i)]]);
+    // ряди (стовпці) поруч із видимими — обкладинки наперед
+    const int line0 = int(std::max(0.f, horiz ? scroll : scroll - (L::first - viewTop)) / L::step);
+    const int vis = int((horiz ? L::right - L::left : viewBot - viewTop) / L::step) + 1;
+    for (int line : { line0 + vis, line0 - 1, line0 + vis + 1, line0 - 2 })
+        for (int k = 0; k < (horiz ? L::rows : L::columns); k++) {
+            const int pos = line < 0 ? -1 : horiz ? L::at(line, k) : line * L::columns + k;
+            if (pos < 0 || pos >= n) continue;
+            const CardRef c = cardAt(tab,pos);
+            if (c.hb) wantNroCover(c.index); else wantCover(tiles[view[lv(c.index)]]);
         }
-    };
-    for (int r : { row0 + 3, row0 - 1, row0 + 4, row0 - 2 }) ahead(r);
 }
 
 void App::wantCover(Tile& t) {
@@ -752,67 +808,29 @@ void App::draw(float dt) {
     if (zone == ZLock) { if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f)); drawLock(dt); return; }
     if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f));
 
-    // перехід між вкладками (R / L): ряд з'їжджає вліво, бібліотека виїжджає справа
-    libSp.step(zone == ZLib || (zone == ZModal && beforeModal == ZLib) ? 1.f : 0.f, dt, 3.6f, .72f);
-    libA = std::clamp(libSp.x, 0.f, 1.f);
-    if (libA < .99f) {                                    // бібліотека відкрита повністю — ряд під шторкою не видно, не малюємо
-        nvgSave(vg);
-        nvgTranslate(vg, -libSp.x * 220, 0);
-        nvgGlobalAlpha(vg, 1.f - libA);                   // шторки нема — ряд гасне повністю
-        drawRow(dt);
-        nvgRestore(vg);
-    }
+    // бібліотека — і є головний екран: сітка вкладки, над нею вкладки й верхній рядок
+    libA = 1;
     drawLibrary(dt);
-    drawTop();
-    if (libA < .99f) {                                    // док під картками від'їжджає вліво синхронно з рядом при переході в бібліотеку
-        const size_t h0 = hits.size();
-        nvgSave(vg); nvgTranslate(vg, -libSp.x * 220, 0); nvgGlobalAlpha(vg, 1 - libA);
-        drawDock(dt);
-        nvgRestore(vg);
-        if (libA > .5f) hits.resize(h0);
-    }
+    drawTop(dt);
     drawHints();
+    drawDock();
 
     modalA = approach(modalA, zone == ZModal ? 1.f : 0.f, dt, 20);
     drawSettings(dt);
     drawModal();
+    drawZoom(dt);
 
     // вібрація на кожен рух вибору
-    char sig[64]; snprintf(sig, sizeof sig, "%d:%d:%d:%d:%d:%d", int(zone), gi, di, mi, zone == ZLib ? cursorFor(libTab) : -1, zone == ZLib ? libTab : -1);
+    char sig[64]; snprintf(sig, sizeof sig, "%d:%d:%d:%d:%d", int(zone), mi, zone == ZLib ? cursorFor(libTab) : -1, zone == ZLib ? libTab : -1, zone == ZTop ? topSel : -1);
     if (lastFocusSig != sig) {
         if (!lastFocusSig.empty()) {
             if (cfg.haptics) sys::vibrateTick();
-            if (zone == lastZone) snd::play(zone == ZRow || zone == ZLib ? snd::Move : zone == ZDock ? (di == DOCK_ALBUM ? snd::AlbumFocus : snd::AppletFocus) : snd::Focus);
+            if (zone == lastZone && zone != ZTop) snd::play(zone == ZLib ? snd::Move : snd::Focus);   // верхній рядок звучить сам (AccFocus)
         }
         lastFocusSig = sig; lastZone = zone;
     }
 }
 
-// Запущена гра — пігулка біля аватара: кругла обкладинка й «Грає»; та сама прозора чорна підкладка, що в обводки аватара.
-void App::drawPlaying(float x, float cy) {
-    if (!sys::game::active()) return;
-    const Image* cover = nullptr; Color tint = rgb(C_ROW_HI); std::string letter;
-    for (auto& t : tiles)
-        if (t.nro.empty() ? t.g.id == sys::game::id() && sys::game::id() != sys::kAppSlotId : activeNro(t.nro)) {
-            wantCover(t); cover = &t.icon; tint = t.tint; letter = firstLetter(t.g.name); break;
-        }
-    if (!cover) for (size_t i = 0; i < nros.size(); i++)
-        if (activeNro(nros[i].path)) { cover = i < nroIcon.size() ? &nroIcon[i] : nullptr; letter = firstLetter(nros[i].name); break; }
-    constexpr float H = 44, C = 34, PADR = 16;
-    const std::string label = T("Грає");
-    const float w = (H - C) / 2 + C + 10 + textWidth(label, 16, Medium) + PADR;
-    const float ps = pressScale("playing"), sh = H * ps, sw = w * ps, sx = x + (w - sw) / 2;
-    fillRound(sx, cy - sh / 2, sw, sh, sh / 2, rgb(0x000000, 110));
-    const float ccx = x + H / 2, cr = C / 2 * ps;
-    if (cover && *cover) image(*cover, ccx - cr, cy - cr, 2 * cr, 2 * cr, cr);
-    else { fillCircle(ccx, cy, cr, tint); if (!letter.empty()) textCentered(letter, 15, Semi, ccx, cy, INK); }
-    textMid(label, 16, Medium, x + H / 2 + C / 2 + 10, cy, INK);
-    if (zone == ZTop && topPill) {                         // фокус — та сама переливна рамка, що в аватара, по формі пігулки
-        const float g = 4 + FOCUS_W, fx = sx - g, fy = cy - sh / 2 - g, fw = sw + 2 * g, fh = sh + 2 * g;
-        shimmerStroke(1.f, fx, fy, fw, fh, [&] { nvgRoundedRect(vg, fx + FOCUS_W / 2, fy + FOCUS_W / 2, fw - FOCUS_W, fh - FOCUS_W, fh / 2 - FOCUS_W / 2); });
-    }
-    hits.push_back({ { x, cy - H / 2, w, H }, HPlaying, 0, 0 });
-}
 
 void App::lockPress(u64 key) {
     if (key == lockKey) lockN++;
@@ -830,7 +848,7 @@ void App::lockPress(u64 key) {
     if (lockN >= 3) {
         snd::play(snd::Unlock);
         snd::play(snd::MenuFromLock);
-        zone = ZRow; lockN = 0; lockKey = 0;
+        zone = ZLib; lockN = 0; lockKey = 0;
         if (resumeAfterUnlock && sys::game::active()) resumeGame();
         resumeAfterUnlock = false;
     }
@@ -839,7 +857,7 @@ void App::lockPress(u64 key) {
 void App::drawLock(float dt) {
     text(clockStr, 164, Semi, 60, 128, INK);
     textMid(dateStr, 28, Medium, 66, 344, INK2);
-    drawStatus(1280 - EDGE, TOP_Y, false, false);            // той самий рядок статусу, що й на головному екрані (без годинника)
+    drawStatus(1280 - EDGE, 54, false, false);               // статус екрана блокування — там само, де в оверлея (без годинника)
 
     if (sys::game::active()) {
         for (auto& t : tiles) if (t.g.id == sys::game::id() || activeNro(t.nro)) {

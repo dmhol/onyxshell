@@ -168,7 +168,7 @@ bool App::drawButtonBar(float x, float by, float W, float BAR, float a, float* r
 void App::drawModal() {
     if (modalA < .01f) return;
     const float a = modalA;
-    if (modal.gamePanel) { drawGamePanel(a); return; }
+    if (modal.lookSheet) { drawLookSheet(a); return; }
     if (modal.people) { drawPeople(a); return; }
     if (modal.pair && modal.icon && !modal.cover2) { drawGameCard(a); return; }
     // Як вікна Switch у темній темі: сіре вікно, кнопки на всю ширину знизу через тонку лінію, головна дія — кольоровим текстом
@@ -208,9 +208,16 @@ void App::drawModal() {
     H += list ? 22 + listH + 18 + 20 + PAD : 28 + (n ? BAR : 0);   // кнопки — смугою по низу вікна
 
     const float x = 640 - W / 2, y = 360 - H / 2 + (1 - a) * 12;
-    const float sc = .965f + .035f * a;                                       // поява: легке збільшення
     nvgSave(vg);
-    nvgTranslate(vg, 640, 360); nvgScale(vg, sc, sc); nvgTranslate(vg, -640, -360);
+    if (modal.fromW > 0) {                                                    // виростає з плитки, з якої відкрили, і туди ж згортається
+        const float s0 = std::clamp(modal.fromW / W, .3f, 1.f), sc = s0 + (1 - s0) * a;
+        nvgTranslate(vg, modal.fromX + modal.fromW / 2 + (640 - modal.fromX - modal.fromW / 2) * a,
+                         modal.fromY + modal.fromW / 2 + (360 - modal.fromY - modal.fromW / 2) * a);
+        nvgScale(vg, sc, sc); nvgTranslate(vg, -640, -360);
+    } else {
+        const float sc = .965f + .035f * a;                                   // поява: легке збільшення
+        nvgTranslate(vg, 640, 360); nvgScale(vg, sc, sc); nvgTranslate(vg, -640, -360);
+    }
 
     fillRound(x, y, W, H, R_L, withA(SURF, a));                                // вікна поверх усього — R_L (style.hpp)
     hits.push_back({ { x, y, W, H }, HBlock, 0, 0 });

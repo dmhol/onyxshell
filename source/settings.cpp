@@ -83,8 +83,6 @@ void App::buildSettings() {
         SetItem dim = choice(T("Затемнення фону"), std::to_string(cfg.dim) + "%", [this](int d) { cfg.dim = std::clamp(cfg.dim + 10 * d, 0, 90); markDirty(); });
         dim.pct = cfg.dim;
         s.items.push_back(dim);
-        s.items.push_back(choice(T("Положення панелі"), cfg.dockTop ? T("Зверху") : T("Знизу"), [this](int d) {
-            if (d % 2) { cfg.dockTop = !cfg.dockTop; markDirty(); } }, { T("Знизу"), T("Зверху") }, cfg.dockTop ? 1 : 0));
         endCard(s);
         s.items.push_back(toggle(T("Вібрація при навігації"), cfg.haptics, [this](int) { cfg.haptics = !cfg.haptics; markDirty(); }));
         s.items.push_back(toggle(T("Екран блокування"), cfg.lockScreen, [this](int) { cfg.lockScreen = !cfg.lockScreen; sys::syncLockScreen(cfg.lockScreen); markDirty(); }));
@@ -108,6 +106,27 @@ void App::buildSettings() {
                 s.items.back().sub = T("Сама — раз на добу, коли є інтернет");
             }
         }
+        sets.push_back(std::move(s));
+    }
+
+    // Бібліотека (вона ж головний екран): з якої вкладки відкриватись і як лежить сітка; видно одразу, позаду
+    {
+        SetSection s{ T("Бібліотека"), "", {}, icons::LibLayout };
+        std::vector<std::string> tabs; for (int t = 0; t < tabCount(); t++) tabs.push_back(tabName(t));
+        s.items.push_back(choice(T("Головна вкладка"), tabName(mainTab), [this](int d) {
+            mainTab = (mainTab + d + tabCount() * 4) % tabCount(); cfg.mainTab = tabKey(mainTab); markDirty(); }, tabs, mainTab));
+        endCard(s);
+        const auto relayout = [this] { markDirty(); applyLibraryLayout(); };
+        s.items.push_back(choice(T("Прокрутка"), cfg.libHoriz ? T("Горизонтальна") : T("Вертикальна"), [this, relayout](int d) {
+            if (d % 2) { cfg.libHoriz = !cfg.libHoriz; relayout(); } }, { T("Вертикальна"), T("Горизонтальна") }, cfg.libHoriz ? 1 : 0));
+        endCard(s);
+        if (cfg.libHoriz)
+            s.items.push_back(choice(T("Рядки"), std::to_string(cfg.libRows), [this, relayout](int d) {
+                cfg.libRows = (cfg.libRows - 1 + d + 3) % 3 + 1; relayout(); }, { "1", "2", "3" }, cfg.libRows - 1));
+        if (cfg.libHoriz) endCard(s);
+        const char* sizes[3] = { T("Малі"), T("Звичайні"), T("Великі") };
+        s.items.push_back(choice(T("Розмір плиток"), sizes[cfg.libSize], [this, relayout](int d) {
+            cfg.libSize = (cfg.libSize + d + 3) % 3; relayout(); }, { sizes[0], sizes[1], sizes[2] }, cfg.libSize));
         sets.push_back(std::move(s));
     }
     // Інтернет
@@ -345,7 +364,7 @@ void App::settingsChange(int dir) {
         for (int k = 0; k < int(it.opts.size()); k++)
             m.opts.push_back({ it.opts[k], k == it.cur ? "•" : "", false, [this, it, k] {
                 closeModal();
-                if (k != it.cur) { it.change(k - it.cur); snd::play(snd::Decide); }
+                if (k != it.cur) it.change(k - it.cur);       // звук вибору вже дав рядок вікна (pressFx) — без другого
                 if (zone == ZSet || (zone == ZModal && beforeModal == ZSet)) buildSettings();
             } });
         openModal(std::move(m));

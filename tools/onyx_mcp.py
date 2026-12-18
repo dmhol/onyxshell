@@ -174,7 +174,7 @@ tool("key", "Navigate the shell. A only enters settings or a settings section. C
       "repeat": integer(1, 20)}, ("repeat",), read=False)
 tool("scroll", "Move the current library scrollbar to a percentage.", {"percent": integer(0, 100)}, read=False)
 tool("card", "Act on the focused library card or request closing the active app. Launch and close require local approval.",
-     {"action": enum("open", "applet", "close", "options", "toggle_home")}, read=False)
+     {"action": enum("open", "applet", "close", "options")}, read=False)
 tool("set", "Edit one persistent shell preference. Read onyx_config first. Accent 0..7, dim 0..90, sort 0..2, flags 0/1.",
      {"field": enum("accent", "dim", "background", "sounds", "haptics", "sort"),
       "value": integer(0, 65535)}, read=False)

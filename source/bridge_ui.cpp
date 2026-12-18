@@ -35,17 +35,15 @@ void App::bridgeInput(float dt) {
         u64 limit = 0, used = 0;
         svcGetInfo(&limit, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
         svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
-        const char* screen = zone == ZLib ? (libTab > 1 ? "collection" : libTab ? "homebrew" : "games") :
-            zone == ZSet ? "settings" : zone == ZModal ? "dialog" :
-            zone == ZDock ? "dock" : zone == ZTop ? "profile" : "home";
+        const char* screen = zone == ZLib ? (collOf(libTab) >= 0 ? "collection" : libTab == TabHb ? "homebrew" : libTab == TabAll ? "games" : "recent") :
+            zone == ZSet ? "settings" : zone == ZModal ? "dialog" : zone == ZTop ? "top bar" : "other";
         char buf[384];
         snprintf(buf, sizeof(buf), "{\"version\":\"%s\",\"build\":\"%s\",\"screen\":\"%s\","
             "\"focus\":%d,\"items\":%d,\"scroll_px\":%.1f,\"fps\":%.1f,"
             "\"used_bytes\":%llu,\"limit_bytes\":%llu,\"game_active\":%s,\"save_job\":\"%s\"}",
             NXS_VERSION, NXS_BUILT, screen,
-            zone == ZLib ? cursorFor(libTab) : zone == ZSet ? (setInItems ? sj : si) :
-            zone == ZDock ? di : zone == ZRow ? gi : -1,
-            zone == ZLib ? libraryCount() : zone == ZRow ? rowN : -1,
+            zone == ZLib ? cursorFor(libTab) : zone == ZSet ? (setInItems ? sj : si) : zone == ZTop ? topSel : -1,
+            zone == ZLib ? libraryCount() : -1,
             zone == ZLib ? libScroll : zone == ZSet ? setScroll : 0.f, bridgeFps,
             (unsigned long long)used, (unsigned long long)limit, sys::game::active() ? "true" : "false", bridgeResult.c_str());
         bridge::reply(buf);
@@ -70,7 +68,7 @@ void App::bridgeInput(float dt) {
         if (op == "key l") key = HidNpadButton_L;
         if (op == "key r") key = HidNpadButton_R;
         if (op == "key b") key = HidNpadButton_B;
-        if (op == "key a" && ((zone == ZDock && dockAt(di) == 3) ||
+        if (op == "key a" && ((zone == ZTop && topSel == TopSettings) ||
                              (zone == ZSet && !setInItems))) key = HidNpadButton_A;
         if (!key || (zone == ZSet && setInItems && (key == HidNpadButton_Left || key == HidNpadButton_Right))) {
             bridge::reply("Only menu navigation is allowed",false);

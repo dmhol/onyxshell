@@ -51,9 +51,10 @@ bool App::bridgeTools(const std::string& op) {
             else if (hit.kind==HLibTab && i>=0 && i<tabCount()) label=tabName(i);
             else if (hit.kind==HSetSec && i>=0 && i<int(sets.size())) label=sets[i].name;
             else if (hit.kind==HSetItem && zone==ZSet && i>=0 && i<int(sets[si].items.size())) label=sets[si].items[i].label;
-            else if (hit.kind==HTile && i>=0 && i<rowN) label=tiles[view[i]].g.name;
-            else if (hit.kind==HDock && i>=0 && i<dockN()) label=DOCK[dockAt(i)].name;
-            else continue;
+            else if (hit.kind==HTopItem && i>=TopAvatar && i<=TopSettings) {
+                static const char* const top[]={"Profile","Playing","Album","Kefir Hub","Search","Settings"};
+                label=top[i];
+            } else continue;
             char loc[96];
             snprintf(loc,sizeof(loc),"%d [%d,%d,%d,%d] ",i,int(r.x),int(r.y),int(r.w),int(r.h));
             s+=loc+clean(label)+"\n";
@@ -96,18 +97,18 @@ bool App::bridgeTools(const std::string& op) {
         else if (field=="haptics" && v<=1) cfg.haptics=v;
         else if (field=="background" && v<int(bgs.size())) {bgIndex=v;applyBg();}
         else if (field=="sort" && v<3) {
-            cfg.sort=v;rebuildView();li=0;libScrollTab[0]=0;syncSelection();
-            if (!libTab) libScroll=0;
+            cfg.sort=v;rebuildView();li=0;allCur=0;libScrollTab[TabAll]=0;syncSelection();
+            if (libTab==TabAll) libScroll=0;
         } else return reject("Unsupported setting or value");
         markDirty();
         if (zone==ZSet) buildSettings();
         return done("OK");
     }
     if (op.starts_with("view ")) {
-        if (op=="view home") {zone=ZRow;setInItems=false;}
+        if (op=="view home") goMainTab(false);
         else if (op=="view games" || op=="view homebrew") {
-            if (zone!=ZLib) openLibrary();
-            setLibTab(op=="view games"?0:1);
+            zone=ZLib;
+            setLibTab(op=="view games"?TabAll:TabHb);
         } else if (op=="view settings") openSettingsAt(0);
         else return reject("Unknown view");
         hits.clear();hintHits.clear();
@@ -132,7 +133,6 @@ bool App::bridgeTools(const std::string& op) {
         if (zone!=ZLib || !libraryCount()) return reject("Select a library item first");
         const int index=cursorFor(libTab);
         if (index<0 || index>=libraryCount()) return reject("No focused card");
-        if (op=="card toggle_home") {toggleHome(); return done("OK");}
         if (op=="card options") {libraryOptions(); return done("Choose an option on Switch");}
         if (op!="card open" && !(op=="card applet" && homebrewSelected() && !libraryActive()))
             return reject("Action not available");
