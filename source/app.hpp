@@ -77,9 +77,8 @@ inline std::string firstLetter(const std::string& s) {
 }
 
 // Назва під плиткою бібліотеки рахується один раз: ширина повної назви і коротка версія з трикрапкою.
-struct LibName { std::string shortName; int width = -1; };
-// nro — не порожній у плитки .nro, доданої на головну (кнопка X у бібліотеці): у g — назва, значок і порядок.
-struct Tile { sys::Game g; Image icon; bool tried = false; u32 seen = 0; Spring sp{ 1.f, 0.f }; Color tint{}; LibName ln; std::string nro; u64 nroSize = 0; };
+struct LibName { int width = -1; };   // ширина назви, виміряна один раз
+struct Tile { sys::Game g; Image icon; bool tried = false; u32 seen = 0; Color tint{}; LibName ln; };
 // Значки пунктів і круглого значка вгорі вікна
 enum MIcon { MINone, MISleep, MIRestart, MIPower, MIPen, MIFace, MIPlus, MIPlay, MITrash, MIInfo, MIAlbum, MIKefir, MISwap, MIClose };
 struct Opt { std::string label, hint; bool danger = false; std::function<void()> fn; int icon = MINone; Image img{}; std::string glyph; };
@@ -124,10 +123,9 @@ struct SetSection { std::string name, note; std::vector<SetItem> items; int icon
 struct Rect { float x, y, w, h; };
 struct Hit { Rect r; HitKind kind; int idx, sub; };
 
-// Дії колишнього доку (dockAction): 0 Альбом, 1 Пошук, 2 Контролери, 3 Налаштування, 4 Kefir Hub / hbmenu, 5 Живлення.
-// Тепер: пошук і налаштування — у верхньому рядку, Альбом і Kefir Hub — картки у вкладці Homebrew,
-// контролери — індикатор унизу ліворуч, живлення — в оверлеї.
-constexpr int DOCK_N = 6;
+// Дії доку під іграми (dockAction): Альбом, Kefir Hub / hbmenu, пошук, налаштування; контролери — індикатор унизу ліворуч.
+// Живлення — лише в оверлеї.
+enum DockAct { ActAlbum, ActSearch, ActControllers, ActSettings, ActKefir, DOCK_N };
 
 class App {
 public:
@@ -140,17 +138,6 @@ private:
     float dirtyTimer = 0;
     std::vector<Tile> tiles;
     std::vector<int> view;
-    // Форвардер Kefir Hub (встановлений як гра) — у доці, а не в головному ряду: у view він завжди в кінці,
-    // головний ряд показує лише перші rowN, бібліотека — усі.
-    int rowN = 0;
-    // Головний ряд: ігри, крім прибраних (X у бібліотеці), і додані .nro. Форвардер Kefir Hub — прихований, доки його не повернули.
-    bool onHome(const Tile& t) const {
-        if (!t.nro.empty()) return true;
-        if (t.g.id == sys::kAppSlotId) return false;
-        if (Config::has(cfg.hidden, t.g.id)) return false;
-        return !isKefirForwarder(t.g) || Config::has(cfg.shown, t.g.id);
-    }
-    void rebuildPinned();                // плитки .nro на головній — з cfg.pins і знайдених .nro
     void libraryOptions();
     struct GamePanel {
         u64 id=0;
@@ -189,7 +176,6 @@ private:
         if (!homebrewSelected()) return li >= 0 && li < int(libOrd.size()) && isActive(lv(li));
         return hi >= 0 && hi < int(nros.size()) && activeNro(nros[hi].path);
     }
-    u64 nextOrder() const { u64 m = 0; for (auto& t : tiles) m = std::max(m, t.g.recordTime); return m + 1; }   // «новіше за все»
     int kefirIdx = -1;
     static constexpr int Forward = -2;  // internal launch target, never a view index
     Tile forwardTile;
@@ -201,7 +187,7 @@ private:
     float rescanIn = -1;
     void updateLibrary(float dt);
     void applyGames(std::vector<sys::Game> games);
-    int gi = 0, di = 0, mi = 0;
+    int mi = 0;
     Zone zone = ZLib, beforeModal = ZLib;
     std::string query;
     Modal modal;
@@ -268,14 +254,12 @@ private:
     std::function<void()> pending; float pendingT = 0;
     Spring pressSp{ 1.f, 0.f };
     void pressFx(const std::string& k, bool sound = true) {
-        const bool dockKey = k.rfind("dock", 0) == 0;
-        if (!sound || dockKey) {}
-        else if (k.rfind("tile", 0) == 0) snd::play(isActive(atoi(k.c_str() + 4)) ? snd::Resume : snd::Launch);
+        if (!sound) {}
         else if (k.rfind("lib", 0) == 0) snd::play(isActive(lv(atoi(k.c_str() + 3))) ? snd::Resume : snd::LibDecide);
         else if (k == "top") snd::play(snd::AccDecide);
         else snd::play(snd::Decide);
         if (cfg.haptics) sys::vibratePress();
-        pressKey = k; pressT = 0; pressSp.x = 1.f; pressSp.v = dockKey ? -5.f : -3.6f; }   // «удар» вниз, далі пружина повертає
+        pressKey = k; pressT = 0; pressSp.x = 1.f; pressSp.v = -3.6f; }   // «удар» вниз, далі пружина повертає
     float pressScale(const std::string& k) const {
         if (pressT > 1.2f || k != pressKey) return 1.f;
         return pressSp.x;
@@ -321,7 +305,11 @@ private:
         Color tgt = rgb(ACCENTS[std::clamp(cfg.accent, 0, ACCENT_N - 1)]);
         if (cfg.accent == ACCENT_GAME) {
             tgt = rgb(0xece8e1);
-            if (rowN > 0 && gi >= 0 && gi < rowN) { const Tile& t = tiles[view[gi]]; if (t.icon && t.icon.tone) tgt = rgb(t.icon.tone); }
+            if (const int n = libraryCount(); n > 0) {         // колір обкладинки плитки, вибраної в бібліотеці (гра чи homebrew)
+                const CardRef c = cardAt(libTab, std::clamp(cursorAt(libTab), 0, n - 1));
+                const Image& im = c.hb ? nroIcon[c.index] : tiles[view[lv(c.index)]].icon;
+                if (im && im.tone) tgt = rgb(im.tone);
+            }
         }
         accCur = mix(accCur, tgt, 1.f - std::exp(-dt * 7.f));
         // той самий колір — оверлею (рамка фокуса в панелі керування); пишемо лише коли ціль змінилась, не частіше ніж раз на 0,4 с
@@ -333,7 +321,7 @@ private:
 
     // --- логіка ---
     void loadResources();
-    void rebuildView(u64 keepId = 0);
+    void rebuildView();
     void updateStatus();
     void notify(const std::string& m);                    // повідомлення в «острові» біля аватара
     // екран блокування (режим HOME-меню)
@@ -372,12 +360,10 @@ private:
     void topAction(int item);                             // A чи другий дотик по пункту верхнього рядка
     // звук фокуса: у доці — як у системних кнопок Switch (Альбом — свій), вгорі — звук рядка профілю
     static void topFocusSound(int item) { snd::play(item == TopAlbum ? snd::AlbumFocus : item >= TopKefir ? snd::AppletFocus : snd::AccFocus); }
-    float tabsL = 250, tabsR = 860;                       // межі капсули вкладок у верхньому рядку (рахує drawTop)                       // межі капсули вкладок у верхньому рядку (рахує drawTop)
+    float tabsL = 250, tabsR = 860;                       // межі капсули вкладок у верхньому рядку (рахує drawTop)
     bool isActive(int idx) const {
         if (idx < 0 || idx >= int(view.size()) || !sys::game::active()) return false;
-        const auto& t = tiles[view[idx]];
-        if (!t.nro.empty()) return activeNro(t.nro);
-        return t.g.id == sys::game::id();
+        return tiles[view[idx]].g.id == sys::game::id();
     }
     void onMessage(u32 msg);
     void lockPress(u64 key);
@@ -390,12 +376,14 @@ private:
     Modal gameModal(const Tile* t, const std::string& title);
     void drawGameCard(float a);
     bool drawButtonBar(float x, float by, float W, float BAR, float a, float* rt);
-    const Tile* tileOf(u64 id) const {
-        for (const auto& t : tiles) {
-            if (id == sys::kAppSlotId ? !runningNro.empty() && t.nro == runningNro : t.g.id == id) return &t;
-        }
+    const Tile* tileOf(u64 id) const {                    // слот Onyx Box — не гра: запущений у ньому .nro дає playing()
+        if (id != sys::kAppSlotId) for (const auto& t : tiles) if (t.g.id == id) return &t;
         return nullptr;
     }
+    // Що зараз запущено — гра чи .nro в Onyx Box: назва, обкладинка (одразу й замовляється), колір без обкладинки
+    struct Playing { std::string name; const Image* icon = nullptr; Color tint{}; };
+    Playing playing();
+    std::string nroTitle(const std::string& path) const;
     void closeModal() { zone = beforeModal; }
     void openQS();
     void launch(int idx);
@@ -408,7 +396,7 @@ private:
     float peopleAt = 0; int peopleLast = -1;            // коли фокус перейшов на інший аватар — для «вистрибування» рамки
     void drawPeople(float a);
     void search();
-    void dockAction(int i);
+    void dockAction(DockAct act);
     void applyBg();
     void markDirty() { dirty = true; dirtyTimer = 1.f; }
 
@@ -427,7 +415,7 @@ private:
     bool captureFrame = false;
     float frameWindow = 0, bridgeFps = 0;
     int frameCount = 0;
-    float setA = 0, setScroll = 0, setRing = 0;
+    float setA = 0, setScroll = 0;
     float navScroll = -1; bool navFollow = true;         // список розділів: -1 — одразу стати на вибраний; після свайпу за вибором не їде
     std::vector<float> setKnob;
     // сумісність з утилітами на SD
@@ -446,9 +434,9 @@ private:
     bool menuSettled(float frameMs) const {
         if (time - shownAt > 1.2f) return true;
         if (loading || frameMs > 25.f) return false;
-        for (int i = 0; i < std::min(rowN, 8); i++) {
-            const Tile& t = tiles[view[i]];
-            if (!t.icon && !t.g.iconJpg.empty()) return false;
+        for (int i = 0; i < std::min(libraryCount(), 8); i++) {   // перші плитки вкладки вже з обкладинками
+            const CardRef c = cardAt(libTab, i);
+            if (c.hb ? !nroIcon[c.index] && !nros[c.index].iconJpg.empty() : !tiles[view[lv(c.index)]].icon && !tiles[view[lv(c.index)]].g.iconJpg.empty()) return false;
         }
         return true;
     }
@@ -488,8 +476,7 @@ private:
     bool keyHeld(u64 k) { return k && (padGetButtons(&pad) & k); }
     void openSettings();
     // бібліотека: сітка всіх ігор, як у SteamOS
-    Spring libSp;   // перехід головна ↔ бібліотека: 0 — головна, 1 — бібліотека (з легким перельотом)
-    int li = 0; float libA = 0, libScroll = 0, libDragStart = 0; bool libRingInit = false;
+    int li = 0; float libScroll = 0, libDragStart = 0;
     float libBarTime = 0, libBarAlpha = 0;
     bool draggingLibrary() const { return drag == DLib || drag == DLibBar; }
     struct CardRef { bool hb; int index; };   // картка бібліотеки: гра (index — позиція в libOrd) чи .nro (index у nros)
@@ -544,8 +531,14 @@ private:
     void setInAll(const std::string& path, bool on);      // додати (час — зараз, тож у «Нещодавніх» стає першим) чи прибрати
     void touchInAll(const std::string& path);             // запуск .nro з меню — запам'ятати час (для сортування «Останній запуск»)
     std::vector<int> hbOrd;                               // порядок вкладки Homebrew: індекси nros за cfg.sort
-    std::unordered_map<std::string,u64> nroTimes;         // шлях .nro — час останнього запуску з меню
-    u64 nroTime(const std::string& path) const;
+    // Час останнього запуску з меню: ключ — шлях .nro або «G <id гри>» (файл nrotimes.txt)
+    std::unordered_map<std::string,u64> launchTimes;
+    void loadLaunchTimes();
+    void touchLaunch(const std::string& key);             // щойно запущено — запам'ятати час
+    u64 launchTime(const std::string& key) const;
+    static std::string gameKey(u64 id) { char b[20]; snprintf(b, sizeof b, "G %016llX", (unsigned long long)id); return b; }
+    // коли гру востаннє запускали: статистика системи чи запуск з меню — що пізніше
+    u64 playedAt(const sys::Game& g) const { return std::max(g.lastPlayed, launchTime(gameKey(g.id))); }
     void cycleSort();                                     // Y: за назвою → останній запуск → час у грі → …
     void pickHomebrew();                                  // список .nro: додати в «Усі ігри» чи прибрати
     std::vector<CardRef> everyCard() const;               // кожна гра й кожна .nro — по разу (для колекцій)
@@ -595,10 +588,17 @@ private:
         if (t == libTab || t < 0 || t >= tabCount()) return;
         libBarTime = 1.15f;
         libScrollTab[libTab] = libScroll; libPrevTab = libTab; libSwitchDir = t > libTab ? 1.f : -1.f; libSwitch = 0; tabsShowAt = time;
-        libTab = t; useLayout(t); syncSelection(); libScroll = libScrollTab[t]; libRingInit = false;   // звук і вібрація — від зміни фокуса
+        libTab = t; useLayout(t); syncSelection(); libScroll = libScrollTab[t];   // звук і вібрація — від зміни фокуса
     }
-    // Бібліотека має власний порядок — за назвою (головний ряд — останні запущені). libOrd: позиція в бібліотеці -> індекс у view.
+    // Порядок ігор за вибраним сортуванням (Y). libOrd: позиція в бібліотеці -> індекс у view.
     std::vector<int> libOrd;
+    // вибрана плитка бібліотеки — гра (nullptr, якщо вибрано homebrew чи вкладка порожня): з неї колір акценту й фон «Обкладинка гри»
+    const Tile* selectedGame() const {
+        const int n = libraryCount();
+        if (n <= 0) return nullptr;
+        const CardRef c = cardAt(libTab, std::clamp(cursorAt(libTab), 0, n - 1));
+        return c.hb ? nullptr : &tiles[view[lv(c.index)]];
+    }
     int lv(int k) const { return k >= 0 && k < int(libOrd.size()) ? libOrd[k] : k; }
     // Бібліотека — і є головний екран: зона ZLib, головна вкладка. snap — без анімації переходу (старт меню).
     void goMainTab(bool snap) {

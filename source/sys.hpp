@@ -150,7 +150,6 @@ bool prepareBox(const std::string& path);
 bool setAppRequest(const std::string& path, bool* slotConflict=nullptr);
 void openLoader();
 bool showOverlay();
-bool showOverlayPower();
 bool showOverlayTransfer();               // почалась передача Bridge: onyxoverlay читає transfer.txt
 
 // ---- режим заміни HOME-меню (системний аплет) ----

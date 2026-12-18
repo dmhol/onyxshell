@@ -199,7 +199,8 @@ void exit() {
 static void fillStats(Game& g, AccountUid user) {
     if (!okPdm) return;
     PdmPlayStatistics st{};
-    Result rc = accountUidIsValid(&user)
+    // гра, якій профіль не потрібен (Kefir Hub, форвардери): запуски за профілем не рахуються — беремо статистику консолі
+    Result rc = accountUidIsValid(&user) && g.startupUser
         ? pdmqryQueryPlayStatisticsByApplicationIdAndUserAccountId(g.id, user, false, &st)
         : pdmqryQueryPlayStatisticsByApplicationId(g.id, false, &st);
     if (R_FAILED(rc)) { g.lastPlayed = 0; g.playMinutes = 0; g.launches = 0; return; }
@@ -334,6 +335,7 @@ void startLoadingGames(AccountUid user, std::vector<GameStamp> known) {
                     return k.id==id && k.updated==updated;
                 });
                 const auto hit = updated ? disk.find(id) : disk.end();
+                if (hit != disk.end()) g.startupUser = hit->second.startupUser;   // для відомих ігор теж: від нього залежить, чию статистику брати
                 if (!cached && hit != disk.end() && hit->second.updated == updated) {   // ns запис не змінювався — з кешу картки
                     const gamecache::Entry& e = hit->second;
                     g.name = e.name; g.version = e.version; g.languages = e.languages; g.startupUser = e.startupUser; g.iconJpg = e.jpg;
@@ -1253,6 +1255,5 @@ bool deleteProfile(AccountUid uid) {
 
 // Панель, вікно живлення, плашки й передачу показує onyxoverlay — меню лише подає сигнал
 bool showOverlay()         { const bool ok = ports::knock(ports::PANEL); log("overlay panel: %d", int(ok)); return ok; }
-bool showOverlayPower()    { const bool ok = ports::knock(ports::POWER); log("overlay power: %d", int(ok)); return ok; }
 bool showOverlayTransfer() { return ports::knock(ports::TRANSFER); }   // стан — у transfer.txt
 } // namespace sys

@@ -254,7 +254,7 @@ void App::storageItems(SetSection& s) {
     space(T("Пам'ять консолі"),NcmStorageId_BuiltInUser);
     space(T("SD-карта"),NcmStorageId_SdCard);
     std::vector<u64> ids;
-    for (const auto& t: tiles) if (t.nro.empty() && t.g.id!=sys::kAppSlotId) ids.push_back(t.g.id);
+    for (const auto& t: tiles) if (t.g.id!=sys::kAppSlotId) ids.push_back(t.g.id);
     if (!sizeThread.joinable() && !ids.empty() && !sizesValid) {
         sizesDone=false;
         sizeThread=std::thread([this,ids=std::move(ids)] {
@@ -280,7 +280,7 @@ void App::storageItems(SetSection& s) {
         });
     }
     for (const auto& t: tiles) {
-        if (!t.nro.empty() || t.g.id==sys::kAppSlotId) continue;
+        if (t.g.id==sys::kAppSlotId) continue;
         const u64 id=t.g.id;
         auto it=row(t.g.name, sizesValid ? "—" : "…");
         for (const auto& e:sizes) if (e.id==id) {

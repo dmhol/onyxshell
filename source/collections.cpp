@@ -43,7 +43,6 @@ void App::applyLibraryLayout() {
     useLayout(libTab);
     startMorph();
     libScroll = 0; std::fill(libScrollTab.begin(), libScrollTab.end(), 0.f);
-    libRingInit = false;
 }
 
 int App::lookOf(int tab) const {
@@ -65,7 +64,7 @@ void App::setLook(int tab, int code) {
     markDirty();
     startMorph();
     if (tab < int(libScrollTab.size())) libScrollTab[tab] = 0;
-    if (tab == libTab) { libScroll = 0; libRingInit = false; }
+    if (tab == libTab) { libScroll = 0; }
     useLayout(libTab);
 }
 
@@ -186,44 +185,64 @@ std::vector<App::CardRef> App::everyCard() const {
     return out;
 }
 
-namespace { constexpr auto allFile = "sdmc:/config/onyxshell/allgames.txt"; }
+namespace {
+constexpr auto allFile = "sdmc:/config/onyxshell/allgames.txt";      // .nro, додані в «Усі ігри»
+constexpr auto timesFile = "sdmc:/config/onyxshell/nrotimes.txt";    // коли що запускали з меню
+
+// Обидва файли — рядки «час ключ»
+template<class F> void readTimes(const char* path, F&& add) {
+    FILE* f = fopen(path, "r");
+    if (!f) return;
+    char line[1024];
+    while (fgets(line, sizeof line, f)) {
+        unsigned long long t = 0; int n = 0;
+        if (sscanf(line, "%llu %n", &t, &n) < 1 || !n) continue;
+        std::string key = line + n;
+        while (!key.empty() && (key.back() == '\n' || key.back() == '\r')) key.pop_back();
+        if (!key.empty()) add(std::move(key), u64(t));
+    }
+    fclose(f);
+}
+
+template<class List> void writeTimes(const char* path, const List& list) {
+    FILE* f = fopen(path, "w");
+    if (!f) return;
+    for (const auto& [key, t] : list) fprintf(f, "%llu %s\n", (unsigned long long)t, key.c_str());
+    fclose(f);
+}
+}
 
 bool App::inAll(const std::string& path) const {
     return std::any_of(allHb.begin(), allHb.end(), [&](const auto& e) { return e.first == path; });
 }
 
-static void saveAllHb(const std::vector<std::pair<std::string,u64>>& list) {
-    if (FILE* f = fopen(allFile, "w")) {
-        for (const auto& [path, t] : list) fprintf(f, "%llu %s\n", (unsigned long long)t, path.c_str());
-        fclose(f);
-    }
-}
-
 void App::setInAll(const std::string& path, bool on) {
     std::erase_if(allHb, [&](const auto& e) { return e.first == path; });
     if (on) allHb.push_back({ path, u64(::time(nullptr)) });
-    saveAllHb(allHb);
+    writeTimes(allFile, allHb);
     buildAllCards();
     if (on) for (int k = 0; k < int(allCards.size()); k++)
         if (allCards[k].hb && nros[allCards[k].index].path == path) { allCur = k; break; }
     if (libTab == TabAll) syncSelection();
 }
 
-namespace { constexpr auto timesFile = "sdmc:/config/onyxshell/nrotimes.txt"; }
+u64 App::launchTime(const std::string& key) const {
+    const auto it = launchTimes.find(key);
+    return it == launchTimes.end() ? 0 : it->second;
+}
 
-u64 App::nroTime(const std::string& path) const {
-    const auto it = nroTimes.find(path);
-    return it == nroTimes.end() ? 0 : it->second;
+void App::loadLaunchTimes() {
+    readTimes(timesFile, [&](std::string key, u64 t) { launchTimes[std::move(key)] = t; });
+}
+
+void App::touchLaunch(const std::string& key) {
+    launchTimes[key] = u64(::time(nullptr));
+    writeTimes(timesFile, launchTimes);
 }
 
 void App::touchInAll(const std::string& path) {
-    const u64 now = u64(::time(nullptr));
-    nroTimes[path] = now;
-    if (FILE* f = fopen(timesFile, "w")) {
-        for (const auto& [p, t] : nroTimes) fprintf(f, "%llu %s\n", (unsigned long long)t, p.c_str());
-        fclose(f);
-    }
-    for (auto& e : allHb) if (e.first == path) { e.second = now; saveAllHb(allHb); break; }
+    touchLaunch(path);
+    for (auto& e : allHb) if (e.first == path) { e.second = launchTime(path); writeTimes(allFile, allHb); break; }
     buildAllCards();
 }
 
@@ -236,7 +255,7 @@ void App::cycleSort() {
     rebuildView();
     cursorFor(libTab) = 0;
     syncSelection();
-    libScroll = 0; libRingInit = false;
+    libScroll = 0;
     snd::play(snd::Decide);
     notify(T(names[cfg.sort]));                           // коротко: «острів» вузький, а що це порядок — видно з того, як переїхали плитки
     if (libraryCount()) sys::log("sort: %d, first «%s»", cfg.sort, cardName(cardAt(libTab, 0)).c_str());
@@ -247,33 +266,12 @@ void App::cycleSort() {
 void App::buildAllCards() {
     if (!allHbLoaded) {
         allHbLoaded = true;
-        if (FILE* f = fopen(timesFile, "r")) {
-            char line[1024];
-            while (fgets(line, sizeof line, f)) {
-                unsigned long long t = 0; int n = 0;
-                if (sscanf(line, "%llu %n", &t, &n) < 1 || !n) continue;
-                std::string path = line + n;
-                while (!path.empty() && (path.back() == '\n' || path.back() == '\r')) path.pop_back();
-                if (!path.empty()) nroTimes[path] = u64(t);
-            }
-            fclose(f);
-        }
-        if (FILE* f = fopen(allFile, "r")) {
-            char line[1024];
-            while (fgets(line, sizeof line, f)) {
-                unsigned long long t = 0; int n = 0;
-                if (sscanf(line, "%llu %n", &t, &n) < 1 || !n) continue;
-                std::string path = line + n;
-                while (!path.empty() && (path.back() == '\n' || path.back() == '\r')) path.pop_back();
-                if (!path.empty()) allHb.push_back({ path, u64(t) });
-            }
-            fclose(f);
-        }
+        readTimes(allFile, [&](std::string path, u64 t) { allHb.push_back({ std::move(path), t }); });
     }
     hbOrd.resize(nros.size());                            // Homebrew: nros уже за назвою; інакше — останні запущені першими
     for (int k = 0; k < int(nros.size()); k++) hbOrd[k] = k;
     // «Останній запуск» (і «Час у грі», якого для homebrew немає): час запуску з меню, а ще не запущені — за датою файлу
-    const auto recent = [&](int k) { const u64 t = nroTime(nros[k].path); return t ? t : nros[k].mtime; };
+    const auto recent = [&](int k) { const u64 t = launchTime(nros[k].path); return t ? t : nros[k].mtime; };
     if (cfg.sort) std::stable_sort(hbOrd.begin(), hbOrd.end(), [&](int a, int b) { return recent(a) > recent(b); });
     const std::string keep = allCur >= 0 && allCur < int(allKeys.size()) ? allKeys[allCur] : "";
     allCards.clear();
@@ -284,7 +282,7 @@ void App::buildAllCards() {
         for (const auto& e : allHb)
             if (e.first == nros[k].path && (q.empty() || lowerAscii(nros[k].name).find(q) != std::string::npos)) { hb.push_back({ k, e.second }); break; }
     const auto when = [&](CardRef r) -> u64 {
-        if (!r.hb) return tiles[view[lv(r.index)]].g.lastPlayed;
+        if (!r.hb) return playedAt(tiles[view[lv(r.index)]].g);
         for (const auto& [k, t] : hb) if (k == r.index) return t;
         return 0;
     };
@@ -438,7 +436,6 @@ void App::manageCollections() {
                     }
                     libScrollTab.erase(libScrollTab.begin()+libTab);
                     libPrevTab = --libTab; libSwitch = 1; libScroll = libScrollTab[libTab];
-                    libRingInit = false;
                     refreshCollections();
                 }}};
             openModal(std::move(confirm));
@@ -453,7 +450,6 @@ void App::toggleMember(int index, const std::string& key) {
     if (!std::erase(keys,key)) keys.push_back(key);
     if (!saveCollections()) { keys.swap(old); notify(T("Не вдалося зберегти колекції")); return; }
     refreshCollections();
-    libRingInit = false;
 }
 
 void App::chooseCollection(std::string key) {
