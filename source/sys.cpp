@@ -1,9 +1,12 @@
 #include "sys.hpp"
+#include <unordered_set>
 #include "haptics.hpp"
 #include "theme.hpp"
 #include "ports.hpp"
 #include "i18n.hpp"
 #include <thread>
+#include <unordered_map>
+#include <mutex>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -221,6 +224,80 @@ static void removeOldLogoCache() {
     rmdir(dir);
 }
 
+// Кеш списку ігор на картці: назва, версія, мови, обкладинка — те, що ns віддає повільно (nsGetApplicationControlData,
+// десятки мілісекунд на гру). Меню стартує з нуля після кожного HOME і сну; з кешем ns питаємо лише про ігри, чий запис
+// змінився (LastUpdated), а решту беремо звідси. Статистику гри (pdm) читаємо завжди — вона швидка й живе.
+namespace gamecache {
+constexpr const char* kPath = "sdmc:/config/onyxshell/cache/games.bin";
+struct Entry { u64 updated = 0; std::string name, version; u32 languages = 0; u8 startupUser = 0; std::vector<u8> jpg; };
+
+// У порядку файла (так їх записав останній повний список)
+std::vector<std::pair<u64, Entry>> read() {
+    std::vector<std::pair<u64, Entry>> out;
+    FILE* f = fopen(kPath, "rb");
+    if (!f) return out;
+    char magic[4]; u32 n = 0;
+    auto rd = [&](void* p, size_t k) { return fread(p, 1, k, f) == k; };
+    auto rdStr = [&](std::string& s) { u16 len = 0; if (!rd(&len, 2)) return false; s.resize(len); return !len || rd(s.data(), len); };
+    if (rd(magic, 4) && !memcmp(magic, "OGC1", 4) && rd(&n, 4) && n < 4096)
+        for (u32 i = 0; i < n; i++) {
+            u64 id = 0; Entry e; u32 jpg = 0;
+            if (!rd(&id, 8) || !rd(&e.updated, 8) || !rd(&e.languages, 4) || !rd(&e.startupUser, 1) || !rdStr(e.name) || !rdStr(e.version)
+                || !rd(&jpg, 4) || jpg > (1u << 20)) { out.clear(); break; }
+            e.jpg.resize(jpg);
+            if (jpg && !rd(e.jpg.data(), jpg)) { out.clear(); break; }
+            out.emplace_back(id, std::move(e));
+        }
+    fclose(f);
+    return out;
+}
+
+void write(const std::unordered_map<u64, Entry>& all, const std::vector<u64>& ids) {
+    mkdir("sdmc:/config/onyxshell/cache", 0777);
+    const std::string tmp = std::string(kPath) + ".tmp";
+    FILE* f = fopen(tmp.c_str(), "wb");
+    if (!f) return;
+    bool ok = true;
+    auto wr = [&](const void* p, size_t k) { ok = ok && fwrite(p, 1, k, f) == k; };
+    auto wrStr = [&](const std::string& s) { const u16 len = u16(std::min<size_t>(s.size(), 0xFFFF)); wr(&len, 2); wr(s.data(), len); };
+    u32 n = 0;
+    for (u64 id : ids) n += all.count(id);
+    wr("OGC1", 4); wr(&n, 4);
+    for (u64 id : ids) {
+        const auto it = all.find(id);
+        if (it == all.end()) continue;
+        const Entry& e = it->second; const u32 jpg = u32(e.jpg.size());
+        wr(&id, 8); wr(&e.updated, 8); wr(&e.languages, 4); wr(&e.startupUser, 1); wrStr(e.name); wrStr(e.version); wr(&jpg, 4); wr(e.jpg.data(), jpg);
+    }
+    ok = fclose(f) == 0 && ok;
+    if (ok) { remove(kPath); rename(tmp.c_str(), kPath); } else remove(tmp.c_str());
+}
+}
+
+// Файл кешу читаємо з картки раз за життя меню: першим його просить cachedGames (до першого кадру), потім ним
+// користується фоновий список — уже з пам'яті. Доступ лише послідовний: список стартує після cachedGames.
+static std::unordered_map<u64, gamecache::Entry> g_disk;
+static std::vector<u64> g_diskOrder;                      // порядок у файлі — так ігри стояли в останньому повному списку
+static bool g_diskRead = false;
+static void readDisk() {
+    if (g_diskRead) return;
+    g_diskRead = true;
+    for (auto& [id, e] : gamecache::read()) { g_diskOrder.push_back(id); g_disk[id] = std::move(e); }
+}
+
+std::vector<Game> cachedGames() {
+    readDisk();
+    std::vector<Game> out;
+    out.reserve(g_diskOrder.size());
+    for (u64 id : g_diskOrder) {
+        const gamecache::Entry& e = g_disk[id];
+        Game g; g.id = id; g.recordTime = e.updated; g.name = e.name; g.version = e.version;
+        g.languages = e.languages; g.startupUser = e.startupUser; g.iconJpg = e.jpg;
+        out.push_back(std::move(g));
+    }
+    return out;
+}
+
 void startLoadingGames(AccountUid user, std::vector<GameStamp> known) {
     if (loader.joinable()) loader.join();
     ready = false;
@@ -245,6 +322,10 @@ void startLoadingGames(AccountUid user, std::vector<GameStamp> known) {
                 }
             }
             auto data = std::make_unique<NsApplicationControlData>();
+            readDisk();                                          // зазвичай уже прочитаний cachedGames
+            auto& disk = g_disk;
+            bool diskDirty = false;
+            std::vector<u64> listed;
             auto append = [&](u64 id, u64 updated, bool onCard) {
                 if (id == kAppSlotId && forwarderReady()) return;
                 Game g;
@@ -252,7 +333,11 @@ void startLoadingGames(AccountUid user, std::vector<GameStamp> known) {
                 const bool cached = updated && std::any_of(known.begin(),known.end(),[&](const auto& k){
                     return k.id==id && k.updated==updated;
                 });
-                if (!cached) {
+                const auto hit = updated ? disk.find(id) : disk.end();
+                if (!cached && hit != disk.end() && hit->second.updated == updated) {   // ns запис не змінювався — з кешу картки
+                    const gamecache::Entry& e = hit->second;
+                    g.name = e.name; g.version = e.version; g.languages = e.languages; g.startupUser = e.startupUser; g.iconJpg = e.jpg;
+                } else if (!cached) {
                     u64 size = 0;
                     if (R_FAILED(nsGetApplicationControlData(NsApplicationControlSource_Storage,id,data.get(),sizeof(*data),&size))
                         || size < sizeof(NacpStruct)) return;
@@ -266,7 +351,9 @@ void startLoadingGames(AccountUid user, std::vector<GameStamp> known) {
                     g.startupUser=data->nacp.startup_user_account;
                     size_t iconSize=size-sizeof(NacpStruct);
                     g.iconJpg.assign(data->icon,data->icon+std::min<size_t>(iconSize,sizeof data->icon));
+                    if (updated) { disk[id] = { updated, g.name, g.version, g.languages, g.startupUser, g.iconJpg }; diskDirty = true; }
                 }
+                if (updated) listed.push_back(id);
                 fillStats(g,user);
                 out.push_back(std::move(g));
             };
@@ -289,6 +376,12 @@ void startLoadingGames(AccountUid user, std::vector<GameStamp> known) {
                     append(card[j],0,true);
             }
             if (known.empty()) removeOldLogoCache();
+            // Кеш картки — лише ігри, що є зараз (видалені випадають); записуємо, коли щось додалось чи зникло
+            if (valid && !g_cancel && (diskDirty || listed.size() != disk.size())) {
+                const std::unordered_set<u64> now(listed.begin(), listed.end());
+                for (auto it = disk.begin(); it != disk.end();) it = now.count(it->first) ? std::next(it) : disk.erase(it);
+                gamecache::write(disk, listed);
+            }
         }
         std::lock_guard<std::mutex> lk(gamesMx);
         snapshotValid = valid;
@@ -722,17 +815,28 @@ void showAlbum() {
 // а наприкінці викликає appletHolderJoin. Обидві підміняє компоновщик (-Wl,--wrap): на кожне «вікно вже закрилось?»
 // ми слухаємо систему і по HOME просимо вікно закритися (як стандартне меню й uLaunch, таймаут 15 с).
 static std::function<bool()> g_pump;
+static std::function<void()> g_appletOpened, g_appletClosed;
 static AppletHolder* g_asked = nullptr;               // вікно, яке вже попросили закритися
 void setAppletPump(std::function<bool()> pump) { g_pump = std::move(pump); }
+void setAppletHooks(std::function<void()> opened, std::function<void()> closed) { g_appletOpened = std::move(opened); g_appletClosed = std::move(closed); }
 
 static AppletId g_lastId = AppletId_None;
 
+// Кожне системне вікно меню створюється тут і закривається в appletHolderClose (libnx кличе його після кожного вдалого
+// створення) — одна пара хуків на всі вікна (контролери, клавіатура, вибір профілю).
 extern "C" Result __real_appletCreateLibraryApplet(AppletHolder* h, AppletId id, LibAppletMode mode);
 extern "C" Result __wrap_appletCreateLibraryApplet(AppletHolder* h, AppletId id, LibAppletMode mode) {
     g_lastId = id;
     Result rc = __real_appletCreateLibraryApplet(h, id, mode);
     log("applet %d: create 0x%X", int(id), rc);
+    if (R_SUCCEEDED(rc) && g_appletOpened) g_appletOpened();
     return rc;
+}
+
+extern "C" void __real_appletHolderClose(AppletHolder* h);
+extern "C" void __wrap_appletHolderClose(AppletHolder* h) {
+    __real_appletHolderClose(h);
+    if (g_appletClosed) g_appletClosed();
 }
 
 extern "C" bool __real_appletHolderCheckFinished(AppletHolder* h);
@@ -829,14 +933,24 @@ bool powerSequence(bool off) {
     return false;
 }
 
-void sleepNow(bool viaGame) { homeipc::Msg m; m.kind = homeipc::Sleep; m.a = viaGame ? 1 : 0; ipcSend(m); log("sleep: asked core"); }
+void sleepNow() { homeipc::Msg m; m.kind = homeipc::Sleep; ipcSend(m); log("sleep: asked core"); }
 // Сторож: головний цикл позначає, де він зараз (stage), окремий потік пише в журнал, якщо позначка стоїть понад 2 с.
 static std::atomic<const char*> g_stage{ "" };
 static std::atomic<u64> g_stageTick{ 0 };
 static Thread g_dog;
 static std::atomic<bool> g_dogQuit{ false };
 static bool g_dogLive = false;
-void stage(const char* where) { g_stage.store(where, std::memory_order_relaxed); g_stageTick.store(armGetSystemTick(), std::memory_order_relaxed); }
+// Найдовший крок головного циклу з минулого виклику slowestStage(): кожен stage() закриває попередній крок
+static const char* g_slowName = ""; static u64 g_slowTicks = 0;
+void stage(const char* where) {
+    const u64 now = armGetSystemTick(), prev = g_stageTick.load(std::memory_order_relaxed);
+    if (prev && now - prev > g_slowTicks) { g_slowTicks = now - prev; g_slowName = g_stage.load(std::memory_order_relaxed); }
+    g_stage.store(where, std::memory_order_relaxed); g_stageTick.store(now, std::memory_order_relaxed);
+}
+void slowestStage(const char*& name, float& ms) {
+    name = g_slowName; ms = float(armTicksToNs(g_slowTicks)) / 1e6f;
+    g_slowName = ""; g_slowTicks = 0;
+}
 static void watchdog(void*) {
     bool stuck = false;
     while (!g_dogQuit) {

@@ -106,7 +106,6 @@ void olog(const char* fmt, ...) {
 static std::atomic<const char*> g_stage{ "" };
 static std::atomic<u64> g_stageTick{ 0 };
 static Thread g_dog;
-static bool tNoInput = false, tNoOvln = false, tNoAudio = false, tNoLaunch = false;   // діагностика: теки config/onyxshell/test/*
 static void ostage(const char* where) { g_stage.store(where, std::memory_order_relaxed); g_stageTick.store(armGetSystemTick(), std::memory_order_relaxed); }
 static void dogLoop(void*) {
     bool stuck = false;
@@ -683,7 +682,7 @@ void musicAction(int row,int col) {
     player.row=row; player.col=col;
     if (row==1 && col==3) { music::cycle(); return; }
     if (row==2 || row==0) return;
-    if (tNoAudio || !osnd::init(true)) { player.unavailable=true; return; }
+    if (!osnd::init(true)) { player.unavailable=true; return; }
     player.unavailable=false;
     if (row>=3) music::play(row-3);
     else if (col==1) music::toggle();
@@ -1217,19 +1216,14 @@ int main(int argc, char** argv) {
     rotateLog("overlay");
     olog("onyxoverlay start (system overlay)");
     startDog();
-    // Діагностика сну з грою: теки config/onyxshell/test/{noinput,noovln,noaudio,nolaunch} вимикають частини оверлея.
-    // Читаються на старті: щоб застосувати, треба перезавантажити консоль.
-    auto testFlag = [](const char* name) { struct stat st; char p[96]; snprintf(p, sizeof p, "sdmc:/config/onyxshell/test/%s", name); return stat(p, &st) == 0; };
-    tNoInput = testFlag("noinput"); tNoOvln = testFlag("noovln"); tNoAudio = testFlag("noaudio"); tNoLaunch = testFlag("nolaunch");
-    if (tNoInput || tNoOvln || tNoAudio || tNoLaunch) olog("test: off:%s%s%s%s", tNoInput ? " input" : "", tNoOvln ? " ovln" : "", tNoAudio ? " audio" : "", tNoLaunch ? " launch" : "");
     // Ввід поверх гри потрібен схованій панелі лише заради свайпу від краю екрана. Стоковий оверлей так не робить ніколи,
     // тож на час сну вимикаємо його (onyx:sl / onyx:wk): система засинає й прокидається в тому самому стані, що зі стоковим.
     bool asleep = false;
-    auto hiddenInput = [&](bool on) { hidsysEnableAppletToGetInput(on && !tNoInput); };
+    auto hiddenInput = [&](bool on) { hidsysEnableAppletToGetInput(on); };
     hiddenInput(true);
     lockLoad();
-    if (!tNoOvln) { Result r = ovln::init(); olog("ovln:rcv 0x%X", r); }
-    if (!tNoAudio) { const bool ok = osnd::init(); osnd::g_enabled = soundsOn(); olog("sounds %s", ok ? "ok" : "off"); }
+    { Result r = ovln::init(); olog("ovln:rcv 0x%X", r); }
+    { const bool ok = osnd::init(); osnd::g_enabled = soundsOn(); olog("sounds %s", ok ? "ok" : "off"); }
     const u64 started = armGetSystemTick(); bool guardReset = false;
 
     ports::Port pPanel, pPower, pToast, pCopy, pQuiet, pWoke, pLock, pLockEnd, pCover, pMenuBg;   // сигнали — source/ports.hpp
@@ -1259,12 +1253,18 @@ int main(int argc, char** argv) {
         loadLang();
         ACCENT_HEX = theme::readAccent(0x6b9bff); ACCENT = rgb(ACCENT_HEX);
         buzz = hapticsOn();
-        osnd::g_enabled = !tNoAudio && soundsOn();
-        if (!tNoAudio && (!osnd::g_ok || osnd::g_clips.empty())) osnd::init();             // файл звуків з'являється після першого старту onyxshell
+        osnd::g_enabled = soundsOn();
+        if (!osnd::g_ok || osnd::g_clips.empty()) osnd::init();             // файл звуків з'являється після першого старту onyxshell
     };
-    auto grabInput = [&] { if (R_FAILED(appletBeginToWatchShortHomeButtonMessage())) takeInput(true); };   // кнопки — лише нам, гра їх не бачить
-    auto releaseInput = [&] {                                     // кнопки — знову грі; ввід собі (для свайпу) вмикаємо наново
+    // Кнопки — лише нам, гра й меню їх не бачать. Звичайний шлях — стежити за HOME, як системне вікно; відмовила система —
+    // вимикаємо ввід процесам напряму (hid:sys 503). Повертаємо завжди обидва: після стеження за HOME система сама віддавала
+    // ввід меню лише через 1–3 с (журнал: перше натискання до меню через 2 с після розблокування).
+    auto grabInput = [&] {
+        if (R_FAILED(appletBeginToWatchShortHomeButtonMessage())) takeInput(true);
+    };
+    auto releaseInput = [&] {                                     // кнопки — знову грі й меню; ввід собі (для свайпу) вмикаємо наново
         appletEndToWatchShortHomeButtonMessage();
+        takeInput(false);
         hidsysExit(); hidsysInitialize();
         if (!asleep) hiddenInput(true);
     };
@@ -1297,21 +1297,26 @@ int main(int argc, char** argv) {
         visible = false; closing = true;                          // панель плавно від'їжджає (малюється далі), кнопки — одразу грі
         releaseInput();
     };
-    auto lockRelease = [&] { if (lk.grab) { lk.grab = false; releaseInput(); } };
+    // Кнопки — знову грі чи меню (hidsys наново; 0–2 мс)
+    auto lockRelease = [&] {
+        if (!lk.grab) return;
+        lk.grab = false;
+        releaseInput();
+    };
+    auto lockEnd = [&] { lockRelease(); lockDrop(); };          // блокування чи заслінка зникає зовсім — кнопки повертаються разом
     auto blackout = [&] {                                         // чорний екран поверх усього: далі — сон, під ним ядро повертає гру
         if (!gfxOk) { gfxOk = gfx::init(); olog("gfx init: %s%s%s", gfxOk ? "ok" : "FAILED at ", gfx::g_why, gfx::g_fullLayer ? " (applet layer)" : ""); }
         if (!gfxOk) return;
         hide(); closing = vui.on = false;
         if (lui.on) { lui.on = false; launchHide(); }
-        lockRelease();
-        lockDrop();
+        lockEnd();
         lk.on = true;
         gfx::setLayerFull(false);
         lockShow();
     };
     auto unlock = [&] {                                           // ядро віддає екран грі й стукає в «onyx:lh», коли вона вже там
         olog("unlocked");
-        lockRelease();
+        lockRelease();                                            // кнопки — меню чи грі одразу (це 0–2 мс), блокування згасає вже над ними
         if (!ports::knock(ports::UNLOCKED)) lk.out = true;
     };
     auto startLaunch = [&] {                                      // екран запуску гри: сигнал ядра або повідомлення 55 від системи
@@ -1319,7 +1324,7 @@ int main(int argc, char** argv) {
         if (!gfxOk) return;
         closing = false; vui.on = false;
         const bool covered = lk.on;                              // під заслінкою переходу: чорний екран запуску стає на її місце одразу
-        lockDrop();
+        lockEnd();
         launchHide();
         if (!covered) gfx::clearShown();
         lui.on = true; lui.ready = lui.force = false; lui.t0 = armGetSystemTick() - (covered ? armNsToTicks(100'000'000) : 0); lui.readyAt = 0; lui.fade = { 0.f, 0.f };
@@ -1405,7 +1410,7 @@ int main(int argc, char** argv) {
         if (pCover.knocked()) {
             if (!gfxOk) { gfxOk = gfx::init(); olog("gfx init: %s%s%s", gfxOk ? "ok" : "FAILED at ", gfx::g_why, gfx::g_fullLayer ? " (applet layer)" : ""); }
             if (gfxOk && (!lk.on || lk.plain || lk.out)) {        // поверх екрана блокування накривати нічого, хіба що він уже зникає
-                if (lk.on && !lk.plain) { const float a = lk.a; lockDrop(); lk.on = true; lk.a = a; }
+                if (lk.on && !lk.plain) { const float a = lk.a; lockEnd(); lk.on = true; lk.a = a; }
                 hide(); closing = vui.on = false;
                 if (lui.on) { lui.on = false; launchHide(); }
                 gfx::setLayerFull(false);
@@ -1413,13 +1418,12 @@ int main(int argc, char** argv) {
                 lk.on = lk.plain = lk.in = true; lk.out = false; lk.at = now;
             } else {
                 // Розблоковано, а меню ще стартує: лишається сам фон
-                if (lk.on && !lk.plain && lk.n >= 3) { lockDrop(); lk.on = lk.plain = true; lk.at = now; lockShow(); }
+                if (lk.on && !lk.plain && lk.n >= 3) { lockEnd(); lk.on = lk.plain = true; lk.at = now; lockShow(); }
                 ports::knock(ports::COVERED);
             }
         }
         if (!asleep && lk.on && lk.plain && !lk.in && !lk.out && armTicksToNs(now - lk.at) > 6'000'000'000ULL) { lk.out = true; olog("cover: nobody took the screen"); }
-        if (pLockEnd.knocked() && lk.on) {                 // гра вже на екрані (або меню відкриває ядро) — розчиняємо
-            lockRelease();
+        if (pLockEnd.knocked() && lk.on) {                 // гра вже на екрані (або меню відкриває ядро) — розчиняємо; кнопки — наприкінці
             lk.out = true; lk.in = false;
         }
         ostage("haptics");
@@ -1435,7 +1439,6 @@ int main(int argc, char** argv) {
             else if (msg == 20 && visible) hide();                        // коротке HOME
             else if (msg == 20 && lk.grab && !lk.out && lk.n < 3 && armTicksToNs(now - lk.at) > 500'000'000ULL) { if (lockPress(1ULL << 62)) unlock(); }   // не те, що розбудило
             // 55 / 56 / 57 — ShowApplicationLogo / HideApplicationLogo / ForceHideApplicationLogo (перелік uLaunch)
-            else if (msg == 55 && tNoLaunch) olog("logo: skipped (test)");
             else if (msg == 55) {
                 // Як справжній оверлей (команди, які реалізує емулятор Lichii, бо їх кличе overlayDisp): гра може чекати на це,
                 // перш ніж показати перший кадр. Кожен результат — у журнал.
@@ -1456,7 +1459,7 @@ int main(int argc, char** argv) {
         }
         // сповіщення ovln: вичитуємо завжди
         ostage("notifications");
-        if (!tNoOvln && ovln::pending())
+        if (ovln::pending())
             for (ovln::RawMessage m; ovln::next(m);) {
                 u16 d0 = 0; memcpy(&d0, m.data, 2);
                 switch (m.tag) {
@@ -1606,7 +1609,9 @@ int main(int argc, char** argv) {
             }
             if (lk.out) {                                             // розчиняється за 0,2 с
                 lk.a -= dt / .2f;
-                if (lk.a <= 0) { lockDrop(); gfx::clearShown(); } else lockShow();
+                if (lk.a <= 0) {
+                    lockEnd(); gfx::clearShown();
+                } else lockShow();
                 gfx::waitVsync();
                 continue;
             }
@@ -1670,7 +1675,7 @@ int main(int argc, char** argv) {
             if (!touchNow) touching = false;
             // дотик події не має: поки екран під рукою, дивимось на нього 30 разів на секунду (це лише читання спільної пам'яті).
             // У доку, уві сні чи без вводу — тільки яскравість, 4 рази на секунду
-            const bool watchTouch = !asleep && !tNoInput && appletGetOperationMode() == AppletOperationMode_Handheld;
+            const bool watchTouch = !asleep && appletGetOperationMode() == AppletOperationMode_Handheld;
             idle(touching ? 10'000'000 : cp.polling || watchTouch ? 33'000'000 : 250'000'000);
             continue;
         }

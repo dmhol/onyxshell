@@ -49,8 +49,9 @@ struct World{
   void uiClose(){if(uiClosing)return;uiClosing=true;int g=uiGen;after(600,[this,g]{if(g!=uiGen)return;uiDone=true;uiUp=false;if(front==UI){front=HOME;msgs.push_back(1);}});}
   void uiTick(){ if(!uiOpen||!uiUp||asleep)return; while(!toUi.empty()&&!uiClosing){Msg m=toUi.front();toUi.pop_front(); if(m.kind==GameExited){init.a=0;continue;} if(m.kind!=AmEvent)continue; u64 e=m.a;
       if(e==1013){uiClose();break;} if(uiResume)continue;
-      if(e==20){if(uiLock)uiPress();else if(init.a){uiResume=true;uiSend(ResumeGame);}}
-      else if(e==22){if(uiAsleep)continue; uiSend(Sleep,1);uiResume=true;uiClose();break;}   /* меню завжди закривається перед сном */
+      if(e==20&&uiAsleep){uiAsleep=false;if(lockOn){uiLock=true;uiN=0;}}   /* як App::onMessage(20): HOME у сні — те саме, що пробудження */
+      else if(e==20){if(uiLock)uiPress();else if(init.a){uiResume=true;uiSend(ResumeGame);}}
+      else if(e==22){if(uiAsleep)continue; uiAsleep=true; uiSend(Sleep);}   /* меню живе весь сон, як у uLaunch */
       else if(e==26){uiAsleep=false;if(lockOn){uiLock=true;uiN=0;}}} }
   void uiPress(){if(++uiN>=3){uiLock=false;locked=false;uiN=0;}}
   void press3(){ if(asleep)return; if(on&&!plain&&grab){if(++n>=3){locked=false;grab=false;knockCore("onyx:ul");show("розблоковано");}} else if(uiUp&&uiReady&&front==UI&&!on&&!uiResume){if(uiLock)uiPress();} }
@@ -76,7 +77,7 @@ Result setsysGetLockScreenFlag(bool*b){*b=w->lockOn;return 0;}
 Result appletCreateApplication(AppletApplication*,u64){return 0;} Result appletApplicationStart(AppletApplication*){w->game=true;return 0;} void appletApplicationClose(AppletApplication*){} Result appletApplicationRequestExit(AppletApplication*){w->game=false;return 0;} bool appletApplicationCheckFinished(AppletApplication*){return !w->game;}
 Result appletApplicationRequestForApplicationToGetForeground(AppletApplication*){if(!w->game)return 1;w->after(20,[]{if(w->game&&w->front!=GAME){w->front=GAME;w->msgs.push_back(2);}});return 0;}
 Result appletRequestToGetForeground(){if(w->front==GAME)w->after(30,[]{if(w->front==GAME){w->front=HOME;w->msgs.push_back(1);}});return 0;}
-Result appletStartSleepSequence(bool){ if(w->asleep)return 0x3E880; if(w->front==UI)throw Bad{std::string("сон, коли на екрані вікно меню")};   /* після вікна контролерів так переставала відповідати мережа */   /* з меню на екрані система зависала; з самим ядром (як стандартне меню) — можна */ w->asleep=true;w->sleptAt=W_us;w->sleeps++;w->uiLock=w->uiLock; if(w->lockOn)w->locked=true; w->L("=== КОНСОЛЬ СПИТЬ (на екрані %s)",FN[w->front]);return 0;}
+Result appletStartSleepSequence(bool){ if(w->asleep)return 0x3E880; /* сон з меню на екрані дозволено (як uLaunch); раніше тут була заборона через зависання й мережу після вікна контролерів */ w->asleep=true;w->sleptAt=W_us;w->sleeps++;w->uiLock=w->uiLock; if(w->lockOn)w->locked=true; w->L("=== КОНСОЛЬ СПИТЬ (на екрані %s)",FN[w->front]);return 0;}
 Result appletGetMessage(u32*m){if(w->asleep||w->msgs.empty())return 1;*m=w->msgs.front();w->msgs.pop_front();return 0;}
 Result appletCreateLibraryApplet(AppletHolder*,AppletId,LibAppletMode){if(w->uiOpen)throw Bad{"два меню одночасно"};return 0;}
 Result appletHolderPushInData(AppletHolder*,AppletStorage*s){w->init=st[s->id];return 0;}

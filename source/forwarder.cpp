@@ -2,6 +2,7 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <unistd.h>
 
 namespace sys {
@@ -173,6 +174,34 @@ struct Install {
         return created[i];
     }
 
+    // Встановлений запис — наш Onyx Box попередньої версії: та сама будова (програма, оформлення, метадані, той самий
+    // номер оновлення) і назва «Onyx Box» в оформленні
+    bool ours(const Record& r) {
+        if (r.header.content_count!=3 || r.header.extended_header_size!=sizeof r.app || r.app.patch_id!=kAppSlotId+0x800) return false;
+        auto data=std::make_unique<NsApplicationControlData>();
+        u64 size=0;
+        if (R_FAILED(nsGetApplicationControlData(NsApplicationControlSource_Storage,kAppSlotId,data.get(),sizeof *data,&size))
+            || size<sizeof(NacpStruct)) return false;
+        NacpLanguageEntry* lang=nullptr;
+        return R_SUCCEEDED(nacpGetLanguageEntry(&data->nacp,&lang)) && lang && !strcmp(lang->name,"Onyx Box");
+    }
+
+    // Оновлення без проміжку, коли Onyx Box зламаний: нові файли — поруч зі старими; потім один запис метаданих
+    // перемикає систему на них (обірветься до нього — лишається стара робоча версія); лише тоді старі файли видаляються.
+    bool upgrade(const Record& old) {
+        log("onyxforward: updating installed Onyx Box");
+        for (int i=0;i<3;++i) if (!store(i)) return false;
+        if (!checked(ncmContentMetaDatabaseSet(&db,&key,&package.record,sizeof(Record)),"update metadata") ||
+            !checked(ncmContentMetaDatabaseCommit(&db),"commit update")) return false;
+        for (bool& c:created) c=false;                       // нові файли вже в роботі: при збої їх не прибирати
+        for (auto& info:old.contents) {
+            bool reused=false;
+            for (auto& now:package.record.contents) reused|=!memcmp(&now.content_id,&info.content_id,sizeof info.content_id);
+            if (!reused) checked(ncmContentStorageDelete(&sd,&info.content_id),"remove old content");
+        }
+        return true;
+    }
+
     bool run() {
         if (!checked(ncmOpenContentMetaDatabase(&internal,NcmStorageId_BuiltInUser),"internal") ||
             !checked(ncmOpenContentMetaDatabase(&db,NcmStorageId_SdCard),"SD database") ||
@@ -191,16 +220,19 @@ struct Install {
         if (!package.load()) { log("onyxforward invalid or unavailable template"); return false; }
         if (found) {
             Record existing{}; u64 len=0;
-            if (!checked(ncmContentMetaDatabaseGet(&db,&key,&len,&existing,sizeof existing),"identity") ||
-                len!=sizeof existing || memcmp(&existing,&package.record,len)) {
-                log("onyxforward title conflict or different version, keeping installed content");
+            if (!checked(ncmContentMetaDatabaseGet(&db,&key,&len,&existing,sizeof existing),"identity") || len!=sizeof existing)
                 return false;
+            if (memcmp(&existing,&package.record,len)) {
+                // Інша версія. Наш попередній Onyx Box — оновити; чужу програму з тим самим номером — не чіпати
+                if (!ours(existing)) { log("onyxforward title conflict, keeping installed content"); return false; }
+                if (!upgrade(existing)) return false;
+            } else {
+                for (auto& info:existing.contents) {
+                    bool has=false;
+                    if (R_FAILED(ncmContentStorageHas(&sd,&has,&info.content_id)) || !has) return false;
+                }
+                if (registered) return true;
             }
-            for (auto& info:existing.contents) {
-                bool has=false;
-                if (R_FAILED(ncmContentStorageHas(&sd,&has,&info.content_id)) || !has) return false;
-            }
-            if (registered) return true;
         }
         if (!checked(nsGetApplicationManagerInterface(&manager),"manager")) return false;
         if (!found) {

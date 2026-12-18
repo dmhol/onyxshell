@@ -11,7 +11,7 @@ Every decision below came from logs on a real console, not from theory. Atmosph�
 | Part | Where it lives | What it does |
 | --- | --- | --- |
 | `onyxcore` | HOME menu slot `0100000000001000` | A system applet with no picture of its own. It takes HOME, sleep and power from the system, starts games, opens the menu window and decides who has the screen. |
-| `onyxshell.nro` | `sd:/config/onyxshell/` | The menu itself: graphics (nanovg, OpenGL), library, settings. A separate process the core opens as a library applet. |
+| `onyxshell.nro` | `sd:/config/onyxshell/` | The menu itself: graphics (NanoVG on deko3d), library, settings. A separate process the core opens as a library applet. |
 | `onyxloader` | Mii editor slot `0100000000001009` | Loads the `.nro` into the library applet window. Gives the menu a 192 MB heap and hands control back to the core when the menu closes. |
 | `onyxoverlay` | system overlay slot `010000000000100C` | A layer above everything: control panel, lock screen, black cover, transition cover, game launch screen. Its own CPU renderer in a 14 MB heap. |
 
@@ -29,7 +29,7 @@ A new menu build installed while the old one is open is saved next to it as `ony
 
 ### Why a separate overlay
 
-The lock screen, control panel and covers must appear instantly and above the game. A cold menu start takes about a second, while the overlay is always running. The stock overlay is replaced completely. It renders on the CPU because OpenGL doesn't fit in 14 MB.
+The lock screen, control panel and covers must appear instantly and above the game. A cold menu start takes about a second, while the overlay is always running. The stock overlay is replaced completely. It renders on the CPU: a GPU renderer doesn't fit in 14 MB next to the frame buffers.
 
 ## How the parts talk
 
@@ -53,7 +53,7 @@ We tried a living menu twice, one that hides behind the game and shows in 55–6
 A closed menu has none of these problems. The price is a second per HOME. The living menu patch is kept outside the repository.
 
 **Where the cold start second goes (from the log):**
-- about 600 ms before our code runs: the system creates the window and onyxloader reads the 8 MB program from the SD card (about 6 MB of it is Mesa);
+- about 600 ms before our code runs: the system creates the window and onyxloader reads the program from the SD card. With OpenGL it was 8.8 MB, about 6 MB of it Mesa; on deko3d it is 3.2 MB, and its shaders are compiled at build time, not at start;
 - then our code: services 20–60 ms, graphics 135–190 ms, resources 15–50 ms, first frame 180–400 ms.
 
 ## Switching between game and menu

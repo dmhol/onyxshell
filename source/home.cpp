@@ -620,13 +620,15 @@ void App::writeLockBg() {
     if (bgs.empty()) return;
     const Color ac = accent();
     const bool tinted = bgs[bgIndex].kind == bg::Waves || bgs[bgIndex].kind == bg::Fog;   // решта фонів від акценту не залежить
-    char sig[92];
-    snprintf(sig, sizeof sig, "%zx|%d|%02x%02x%02x|%016llX", std::hash<std::string>{}(bgs[bgIndex].id), cfg.dim, tinted ? ac.r : 0, tinted ? ac.g : 0, tinted ? ac.b : 0,
+    // kBgLook — версія того, як малюються фони: змінилась (як з переходом на deko3d) — збережений кадр перемальовується
+    constexpr int kBgLook = 2;
+    char sig[96];
+    snprintf(sig, sizeof sig, "%d|%zx|%d|%02x%02x%02x|%016llX", kBgLook, std::hash<std::string>{}(bgs[bgIndex].id), cfg.dim, tinted ? ac.r : 0, tinted ? ac.g : 0, tinted ? ac.b : 0,
              (unsigned long long)(bgs[bgIndex].kind == bg::Cover ? bgCoverFor : 0));
     if (lockbg::isFor(sig)) return;
     std::vector<uint8_t> px;
     hideUnderlay(false);
-    beginFrame();
+    beginHidden();
     bg::draw(time, ground(), ac, INK, false);
     if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f));
     endHidden(px);
@@ -702,15 +704,22 @@ void App::pumpCovers() {
 // ms — від кадру до кадру; p — з чого він складався. Велике wait — не встигає відеокарта (попередні кадри ще малюються),
 // велике draw чи logic — процесор, велике present — вивід кадру.
 void App::countFrame(float ms, FrameParts p) {
-    if (time < 2) return;                                     // старт — окремі заміри (startupMark)
+    const char* step; float stepMs;
+    sys::slowestStage(step, stepMs);                          // де саме пішов час цього кадру
+    if (!framesOn) return;                                    // до першого кадру — окремі заміри (startupMark); далі рахуємо все, і одразу після розблокування
     allFrames++;
     sumParts.logic += p.logic; sumParts.wait += p.wait; sumParts.draw += p.draw; sumParts.present += p.present;
-    if (ms > 25) { slowFrames++; if (ms > worstFrame) { worstFrame = ms; worstParts = p; } }
-    if (time - framesAt < 5) return;
-    const float n = float(allFrames);
-    if (slowFrames >= 3)
-        sys::log("frames: %d slow of %d, worst %.0f ms (logic %.1f wait %.1f draw %.1f present %.1f), avg logic %.1f wait %.1f draw %.1f present %.1f (bg %s, zone %d, games %d, homebrew %d, docked %d)",
-                 slowFrames, allFrames, worstFrame, worstParts.logic, worstParts.wait, worstParts.draw, worstParts.present,
+    if (ms > 25) { slowFrames++; if (ms > worstFrame) { worstFrame = ms; worstParts = p; worstStep = step; worstStepMs = stepMs; } }
+    // Перші 3 с після появи меню (там і розблокування) — звіт щосекунди й про кожен повільний кадр, далі — раз на 5 с
+    const bool early = time - shownAt < 3;
+    if (time - framesAt >= (early ? 1.f : 5.f)) reportFrames(early ? 1 : 3);
+}
+
+void App::reportFrames(int minSlow) {
+    const float n = float(std::max(1, allFrames));
+    if (slowFrames >= minSlow)
+        sys::log("frames at %.1f s: %d slow of %d, worst %.0f ms (slowest step \"%s\" %.0f ms; logic %.1f wait %.1f draw %.1f present %.1f), avg logic %.1f wait %.1f draw %.1f present %.1f (bg %s, zone %d, games %d, homebrew %d, docked %d)",
+                 time - shownAt, slowFrames, allFrames, worstFrame, worstStep, worstStepMs, worstParts.logic, worstParts.wait, worstParts.draw, worstParts.present,
                  sumParts.logic / n, sumParts.wait / n, sumParts.draw / n, sumParts.present / n,
                  bgs[bgIndex].id.c_str(), int(zone), int(tiles.size()), int(nros.size()), int(pw.docked));
     framesAt = time; slowFrames = allFrames = 0; worstFrame = 0; sumParts = worstParts = {};

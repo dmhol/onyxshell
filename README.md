@@ -23,6 +23,7 @@ Onyx Shell replaces the Switch HOME menu. It looks calm: true black for OLED scr
 - **Move games between memory and SD card**, manage updates and DLC, set a language per game. Also behind +.
 - **Background from a screenshot.** Any Album shot, your own picture or an animated WebP.
 - **1080p on a TV**, with volume bars and notifications in the same style.
+- **Updates itself.** It checks for a new release once a day and downloads it in the background. Settings → Shell → Install update.
 
 ## Installation
 
@@ -40,11 +41,11 @@ You need Atmosphère on emuMMC. Tested on firmware 23.6 with Atmosphère 1.12.3 
 | `onyxshell.nro` | `sd:/config/onyxshell/onyxshell.nro` |
 | `onyxshell-switcher.nro` | `sd:/switch/onyxshell/onyxshell.nro` |
 
-**Back to the stock menu.** Settings → HOME menu → Restart to the original menu. To return, start Onyx Shell in hbmenu and press A. To remove it completely, delete the three `atmosphere/contents` folders above and `sd:/config/onyxshell`.
+**Back to the stock menu.** Settings → HOME menu → Restart to the original menu. To return, open **Onyx Box** in the stock menu (or Onyx Shell in hbmenu) and press A. To remove it completely, delete the three `atmosphere/contents` folders above and `sd:/config/onyxshell`.
 
 ## FAQ
 
-**The stock menu came back.** If the menu fails to start twice, it steps aside so the console stays usable. Start Onyx Shell in hbmenu to turn it back on.
+**The stock menu came back.** If the menu fails to start twice, it steps aside so the console stays usable. Open Onyx Box in the stock menu or Onyx Shell in hbmenu to turn it back on.
 
 **Kefir, Ultrahand, Tesla?** They keep working. Onyx Shell doesn't touch their files.
 
@@ -59,9 +60,11 @@ You need Atmosphère on emuMMC. Tested on firmware 23.6 with Atmosphère 1.12.3 
 ## Building
 
 ```sh
-pacman -S switch-dev switch-zlib switch-mpg123 switch-sdl2 switch-sdl2_image switch-libwebp switch-mesa switch-glad switch-libdrm_nouveau
+pacman -S switch-dev deko3d uam switch-zlib switch-mpg123 switch-sdl2 switch-sdl2_image switch-libwebp
 make && make -C core && make -C loader && make -C overlay && make -C switcher
 ```
+
+The menu draws with deko3d. `make` compiles the shaders in `source/dk/shaders` with uam into `romfs/shaders`, so nothing is compiled on the console. SDL2 is only used to decode images.
 
 `tools/home.py install` builds everything and copies it over FTP. [Onyx Bridge](docs/mcp.md) lets a PC take screenshots and send builds to a running console.
 
@@ -71,4 +74,4 @@ make && make -C core && make -C loader && make -C overlay && make -C switcher
 
 ## License
 
-[GPLv3](LICENSE). Uses [NanoVG](https://github.com/memononen/nanovg), [stb](https://github.com/nothings/stb), the Onest font and [libmpg123](https://www.mpg123.de/). 32-bit homebrew runs through hbl32 from [Kefir Hub](https://github.com/rashevskyv/kefir-hub/tree/fc35891e1ec333c96a36bfc2389314bbd16b9bf1/assets/embed/hbl32) ([license](third_party/hbl32/LICENSE.md)).
+[GPLv3](LICENSE). Uses [NanoVG](https://github.com/memononen/nanovg) with the [deko3d port by Adubbz](https://github.com/Adubbz/nanovg-deko3d) ([license](source/dk/LICENSE)), [stb](https://github.com/nothings/stb), the Onest font and [libmpg123](https://www.mpg123.de/). 32-bit homebrew runs through hbl32 from [Kefir Hub](https://github.com/rashevskyv/kefir-hub/tree/fc35891e1ec333c96a36bfc2389314bbd16b9bf1/assets/embed/hbl32) ([license](third_party/hbl32/LICENSE.md)).

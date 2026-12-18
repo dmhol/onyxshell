@@ -28,6 +28,7 @@ struct Game {
 // Список ігор вантажиться у фоновому потоці: ns + pdm.
 struct GameStamp { u64 id, updated; };
 void startLoadingGames(AccountUid user, std::vector<GameStamp> known = {});
+std::vector<Game> cachedGames();                    // список з кешу на картці — щоб меню мало ігри з першого кадру (без статистики)
 bool gamesReady();
 std::vector<Game> takeGames(bool& valid);            // забирає готовий список (один раз після кожного завантаження)
 void refreshStats(std::vector<Game>& games, AccountUid user);
@@ -73,6 +74,8 @@ void showAlbum();
 // Поки відкрите системне вікно (клавіатура, Альбом, контролери…), викликається цей «насос» повідомлень;
 // якщо він повертає true (натиснуто HOME) — вікно просимо закритися, як у стандартному меню.
 void setAppletPump(std::function<bool()> pump);
+// Відкрилось / закрилось будь-яке системне вікно меню (з одного місця для всіх вікон)
+void setAppletHooks(std::function<void()> opened, std::function<void()> closed);
 
 // ---- налаштування консолі (свої екрани) ----
 std::string deviceName();               void setDeviceName(const std::string& n);
@@ -160,11 +163,12 @@ namespace game {
     void close();                         // закрити гру
     int  poll();                          // -1 — нічого; інакше гра завершилась (код причини)
 }
-void sleepNow(bool viaGame);              // сон через ядро; viaGame — ми закриваємось, і засинаємо вже з грою на екрані
+void sleepNow();                          // сон через ядро (меню лишається живим)
 void cancelLoading();                     // інтерфейс закривається: обірвати сканування ігор і .nro
 void syncLockScreen(bool on);             // системний прапорець екрана блокування = наш перемикач
 // Діагностика зависань: stage — де зараз головний цикл; сторож пише в журнал, якщо він стоїть понад 2 с.
 void stage(const char* where);
+void slowestStage(const char*& name, float& ms);   // найдовший крок циклу з минулого виклику (і скинути)
 void startWatchdog();
 void onCore(int core);                    // перенести поточний потік на інше ядро процесора (стандартно всі — на одному з головним)
 // Меню стартує на кожен HOME, тож старт міряємо: позначки кроків — одним рядком у журнал, коли показано перший кадр.

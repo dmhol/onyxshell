@@ -9,6 +9,7 @@
 
 #include "../../source/homeswitch.h"
 #include "../../source/logfile.hpp"
+#include "../../source/lock_card.hpp"
 #include <switch.h>
 #include <cstdio>
 #include <cstdlib>
@@ -190,6 +191,13 @@ static int createGame(u64 id, AccountUid uid) {
     return 1;
 }
 
+// Гри більше немає — закрили з меню (closeGame) чи закрилась сама (головний цикл). Усе, що прибираємо після гри, — лише тут.
+static void forgetGame() {
+    appletApplicationClose(&g_app);
+    g_hasApp = false; g_appId = 0;
+    remove(lockcard::kPath);                               // картка гри на екрані блокування — лише поки гра запущена
+}
+
 static void closeGame() {
     if (!g_hasApp) return;
     appletApplicationTerminateAllLibraryApplets(&g_app);
@@ -197,8 +205,7 @@ static void closeGame() {
     log("request exit: 0x%X", rc);
     for (int i = 0; i < 150 && !appletApplicationCheckFinished(&g_app); i++) svcSleepThread(20000000ULL);   // до 3 с
     if (!appletApplicationCheckFinished(&g_app)) { rc = appletApplicationTerminate(&g_app); log("terminate: 0x%X", rc); }
-    appletApplicationClose(&g_app);
-    g_hasApp = false; g_appId = 0;
+    forgetGame();
 }
 
 // ---------- вікна: інтерфейс і Альбом ----------
@@ -209,7 +216,7 @@ static double g_uiStartedAt = 0, g_uiExitAskedAt = -1;
 static int g_uiQuickFails = 0;
 static bool g_homebrew = false;                    // у вікні інтерфейсу зараз hbmenu чи інша .nro (onyxloader поверне інтерфейс після неї)
 static bool g_front = false;                       // ядро (HOME) на передньому плані — повідомлення 1 / 2
-enum After { AfterNothing, AfterStart, AfterResume, AfterSleep };
+enum After { AfterNothing, AfterStart, AfterResume };
 static After g_after = AfterNothing;               // що зробити, коли інтерфейс закриється
 static u64 g_noteFlag = 0, g_noteArg = 0;          // про що інтерфейс має сказати після старту (помилка гри)
 static bool g_menuWanted = false;                  // чекаємо передній план, щоб запустити інтерфейс
@@ -518,7 +525,7 @@ static void startCreated() {
     Result rc = appletApplicationStart(&g_app);
     log("start: 0x%X", rc);
     if (R_FAILED(rc)) {
-        appletApplicationClose(&g_app);
+        forgetGame();                                      // картку меню вже записало перед запуском
         g_noteFlag = FlagStartFailed; g_noteArg = R_VALUE(rc);
         openMenu(0);
         return;
@@ -597,19 +604,6 @@ static void sleepViaGame(const char* why, bool backToMenu) {
     g_covered = ports::knock(lockScreenOn() ? ports::LOCK : ports::COVER);
 }
 
-// Сон з меню без гри — як стандартне меню: на передньому плані лише HOME-процес (ядро), без вікна інтерфейсу.
-// Коли перед сном на екрані було вікно інтерфейсу, а до того відкривали вікно контролерів, після пробудження мережева
-// служба (nifm) переставала відповідати всім процесам; стокове меню, з яким такого не буває, засинає саме.
-// Тож меню закривається під блокуванням (чи заслінкою) onyxoverlay, ядро засинає (pollUi), а після пробудження меню стартує під ним.
-static void closeUiFor(After next);
-static void sleepAlone() {
-    log("sleep (menu): menu closes first, then the core sleeps alone");
-    g_wakeToMenu = true; g_sleepWhy = "menu";
-    g_locked = false; g_uncoverBy = -1; g_coverNext = CoverNothing; g_coverBy = -1;
-    g_covered = ports::knock(lockScreenOn() ? ports::LOCK : ports::COVER);
-    closeUiFor(AfterSleep);
-}
-
 static void pollSleep() {
     if (g_pauseSince >= 0 && (g_front || nowSec() - g_pauseSince > 1.5)) {
         if (!g_front) log("sleep: no foreground message, sleeping anyway");
@@ -625,7 +619,7 @@ static void pollSleep() {
 }
 
 static void onSleepKey(const char* why) {
-    if (sleeping() || g_sleepBy >= 0 || g_viaGame || g_pauseSince >= 0 || (g_uiOpen && g_after == AfterSleep)) { log("sleep (%s): already", why); return; }   // останнє — меню ще закривається перед сном
+    if (sleeping() || g_sleepBy >= 0 || g_viaGame || g_pauseSince >= 0) { log("sleep (%s): already", why); return; }
     const bool starting = g_uiOpen && !g_uiReady && !g_homebrew && g_after == AfterNothing && nowSec() - g_uiStartedAt < 8;
     if (starting || g_menuWanted || g_coverNext == CoverMenu) { log("sleep (%s): when the menu is ready", why); g_sleepOnReady = true; return; }
     if (g_after == AfterStart || g_after == AfterResume) { sleepViaGame(why, false); sendEvent(1013); return; }   // гра вже на шляху до екрана
@@ -814,9 +808,9 @@ static void handleCommand(const Msg& m) {
         break;
     case CloseGame: closeGame(); reply(1); break;
     case Sleep:
-        if (!m.a) startSleep("menu");                          // меню лишається (зайняте: перенесення гри, збереження)
-        else if (g_hasApp) { sleepViaGame("menu", true); closeUiFor(AfterSleep); }
-        else sleepAlone();
+        // Меню живе весь сон, як у uLaunch і стандартному меню (нове меню після сну діставало контролер лише за ~2,7 с);
+        // блокування після сну — у ньому. Мережу на час сну меню закриває саме (App::pauseNet).
+        startSleep("menu");
         break;
     case OpenNetwork:
     case OpenAlbum:
@@ -872,14 +866,9 @@ static void pollUi() {
     g_uiReady = false;
     if (g_windowPending) { g_windowPending = false; openSystemWindow(); return; }
     const After next = g_after; g_after = AfterNothing;
-    if (next == AfterSleep && !g_hasApp) {                 // меню закрилось для сну, гри немає (чи вона закрилась) — засинає саме ядро
-        g_viaGame = false; g_wakeToMenu = true;
-        startSleep("menu");
-        return;
-    }
     if (g_viaGame && !g_hasApp && !(next == AfterStart && g_created)) { g_viaGame = false; g_lockNext |= lockScreenOn(); }   // гра закрилась, поки засинали
     if (next == AfterStart && g_created) { startCreated(); return; }
-    if ((next == AfterResume || next == AfterSleep) && g_hasApp) { gameToFront(); return; }   // гри вже немає — нижче знову запускаємо інтерфейс
+    if (next == AfterResume && g_hasApp) { gameToFront(); return; }   // гри вже немає — нижче знову запускаємо інтерфейс
     if (uiTrial && access(uiBackup,F_OK) == 0) {
         constexpr char failed[] = "sdmc:/config/onyxshell/onyxshell.nro.failed";
         remove(failed);
@@ -953,6 +942,7 @@ int main(int, char**) {
     mkdir("sdmc:/config/onyxshell", 0777);
     bootGuard();
     rotateLog("shell"); rotateLog("loader");
+    remove(lockcard::kPath);                               // після старту консолі гри ще немає
     log("onyxcore start");
     startWatchdog();
     cacheMenuSounds();
@@ -1015,8 +1005,7 @@ int main(int, char**) {
         if (g_hasApp && appletApplicationCheckFinished(&g_app)) {
             Msg m; m.kind = GameExited; m.a = g_appId; m.b = u64(appletApplicationGetExitReason(&g_app));
             log("app finished, reason %lu", (unsigned long)m.b);
-            appletApplicationClose(&g_app);
-            g_hasApp = false; g_appId = 0;
+            forgetGame();
             if (g_uiOpen && g_after == AfterNothing && !g_windowPending) { send(m); appletRequestToGetForeground(); }   // і тому, що лише стартує
             else {                                               // інтерфейсу немає чи він закривається: запустити, а про збій гри скаже він
                 const bool lock = (g_viaGame || g_asleep || g_pauseSince >= 0) && lockScreenOn();

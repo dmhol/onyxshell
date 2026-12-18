@@ -23,6 +23,7 @@ Onyx Shell замінює HOME-меню Switch. Виглядає спокійн�
 - **Ігри між пам'яттю й картою**, оновлення, DLC і своя мова для кожної гри — там само, на +.
 - **Фон зі скриншота.** Будь-який знімок з Альбому, своя картинка чи анімований WebP.
 - **1080p на телевізорі**, а вікна гучності й сповіщень у тому ж стилі.
+- **Оновлюється сам.** Раз на день перевіряє новий реліз і завантажує його у фоні. Налаштування → Оболонка → Встановити оновлення.
 
 ## Встановлення
 
@@ -40,11 +41,11 @@ Onyx Shell замінює HOME-меню Switch. Виглядає спокійн�
 | `onyxshell.nro` | `sd:/config/onyxshell/onyxshell.nro` |
 | `onyxshell-switcher.nro` | `sd:/switch/onyxshell/onyxshell.nro` |
 
-**Назад до стандартного меню.** Налаштування → HOME-меню → Перезавантажити в оригінальне меню. Щоб повернутися, запустіть Onyx Shell у hbmenu й натисніть A. Щоб видалити повністю, приберіть три теки з `atmosphere/contents` вище і `sd:/config/onyxshell`.
+**Назад до стандартного меню.** Налаштування → HOME-меню → Перезавантажити в оригінальне меню. Щоб повернутися, відкрийте **Onyx Box** у стандартному меню (або Onyx Shell у hbmenu) й натисніть A. Щоб видалити повністю, приберіть три теки з `atmosphere/contents` вище і `sd:/config/onyxshell`.
 
 ## Питання
 
-**Повернулося стандартне меню.** Якщо меню двічі не запустилося, воно відступає, щоб консоль працювала. Запустіть Onyx Shell у hbmenu, щоб увімкнути знову.
+**Повернулося стандартне меню.** Якщо меню двічі не запустилося, воно відступає, щоб консоль працювала. Відкрийте Onyx Box у стандартному меню чи Onyx Shell у hbmenu, щоб увімкнути знову.
 
 **Kefir, Ultrahand, Tesla?** Працюють далі. Onyx Shell не чіпає їхніх файлів.
 
@@ -59,9 +60,11 @@ Onyx Shell замінює HOME-меню Switch. Виглядає спокійн�
 ## Збірка
 
 ```sh
-pacman -S switch-dev switch-zlib switch-mpg123 switch-sdl2 switch-sdl2_image switch-libwebp switch-mesa switch-glad switch-libdrm_nouveau
+pacman -S switch-dev deko3d uam switch-zlib switch-mpg123 switch-sdl2 switch-sdl2_image switch-libwebp
 make && make -C core && make -C loader && make -C overlay && make -C switcher
 ```
+
+Меню малює через deko3d. `make` збирає шейдери з `source/dk/shaders` через uam у `romfs/shaders`, тож на консолі нічого не компілюється. SDL2 потрібен лише для розпаковки картинок.
 
 `tools/home.py install` збирає все й копіює через FTP. [Onyx Bridge](docs/mcp.md) дає ПК робити знімки екрана й надсилати збірки на консоль.
 
@@ -71,4 +74,4 @@ make && make -C core && make -C loader && make -C overlay && make -C switcher
 
 ## Ліцензія
 
-[GPLv3](LICENSE). Використовує [NanoVG](https://github.com/memononen/nanovg), [stb](https://github.com/nothings/stb), шрифт Onest і [libmpg123](https://www.mpg123.de/). 32-бітний homebrew працює через hbl32 з [Kefir Hub](https://github.com/rashevskyv/kefir-hub/tree/fc35891e1ec333c96a36bfc2389314bbd16b9bf1/assets/embed/hbl32) ([ліцензія](third_party/hbl32/LICENSE.md)).
+[GPLv3](LICENSE). Використовує [NanoVG](https://github.com/memononen/nanovg) з [портом на deko3d від Adubbz](https://github.com/Adubbz/nanovg-deko3d) ([ліцензія](source/dk/LICENSE)), [stb](https://github.com/nothings/stb), шрифт Onest і [libmpg123](https://www.mpg123.de/). 32-бітний homebrew працює через hbl32 з [Kefir Hub](https://github.com/rashevskyv/kefir-hub/tree/fc35891e1ec333c96a36bfc2389314bbd16b9bf1/assets/embed/hbl32) ([ліцензія](third_party/hbl32/LICENSE.md)).

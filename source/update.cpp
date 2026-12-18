@@ -287,9 +287,14 @@ void run(void* arg) {
     state = result;
 }
 
+bool interrupted = false;                                 // перевірку обірвав сон чи системне вікно — потім почати знову
+bool runManual = false;                                   // поточна перевірка — з налаштувань (не чекає на інтернет)
+
 void spawn(bool manual) {
     if (state == Checking || state == Downloading || state == Ready) return;
     if (live) { threadWaitForExit(&worker); threadClose(&worker); live = false; }
+    quit = false;
+    runManual = manual;
     state = Checking;
     if (R_SUCCEEDED(threadCreate(&worker, run, manual ? (void*)1 : nullptr, nullptr, 0x10000, 0x3B, -2))) {
         if (R_SUCCEEDED(threadStart(&worker))) { live = true; return; }
@@ -345,6 +350,20 @@ void stop() {
     threadWaitForExit(&worker);
     threadClose(&worker);
     live = false;
+}
+
+// Мережа меню на час сну й системних вікон закрита (див. App::pauseNet): обірвати перевірку, потім почати її знову.
+void pause() {
+    if (!live) return;
+    const bool busy = state == Checking || state == Downloading;
+    stop();
+    if (busy) { interrupted = true; state = Idle; }
+}
+
+void resume() {
+    if (!interrupted) return;
+    interrupted = false;
+    spawn(runManual);
 }
 
 std::string available() {

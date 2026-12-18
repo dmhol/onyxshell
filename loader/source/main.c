@@ -6,14 +6,18 @@
 //   - це була «дочірня» програма — повертаємось до першої (як hbl повертається до hbmenu);
 //   - це була перша — закриваємось, і на екран повертається onyxshell.
 // Без запиту (редактор Mii відкрила гра за старої установки) нічого не вантажимо і одразу закриваємось.
+// Onyx Box (режим застосунку), відкритий без запиту зі стандартного HOME-меню, запускає програму повернення в onyxshell
+// (та сама, що в hbmenu; вона сама питає підтвердження).
 
 #include <switch.h>
 #include <string.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include "../../source/homeswitch.h"
 
 #define REQUEST_FILE "sdmc:/config/onyxshell/launch.txt"
 #define APP_REQUEST_FILE "sdmc:/config/onyxshell/launch_app.txt"
+#define RETURN_NRO "sdmc:/switch/onyxshell/onyxshell.nro"
 static bool g_app;                 // запущені як гра (не в слоті редактора Mii)
 #define LOG_FILE     "sdmc:/config/onyxshell/loader.log"
 
@@ -148,6 +152,19 @@ static bool readRequest(void) {
     logLine("request", g_firstPath, 0);
     fsdevUnmountAll();
     return true;
+}
+
+// Onyx Box без запиту: зараз стандартне меню (onyxshell вимкнений) — відкрити програму повернення
+static bool requestReturn(void) {
+    if (R_FAILED(fsdevMountSdmc())) return false;
+    const bool ok = homeswState() == 0 && access(RETURN_NRO, F_OK) == 0;
+    if (ok) {
+        strcpy(g_firstPath, RETURN_NRO);
+        strcpy(g_firstArgv, RETURN_NRO);
+        logLine("request (stock HOME)", g_firstPath, 0);
+    }
+    fsdevUnmountAll();
+    return ok;
 }
 
 // ---------- пам'ять ----------
@@ -331,7 +348,8 @@ int main(int argc, char** argv) {
     u64 pid = 0;
     svcGetInfo(&pid, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0);
     g_app = pid != 0x0100000000001009ULL;           // не слот редактора Mii — значить, нас запустили як гру
-    if ((g_app || !requestFromArgs(argc, argv)) && !readRequest()) finish();   // нас відкрила не onyxshell (наприклад, гра просить редактор Mii)
+    if ((g_app || !requestFromArgs(argc, argv)) && !readRequest() && !(g_app && requestReturn()))
+        finish();                                  // нас відкрила не onyxshell (наприклад, гра просить редактор Mii)
     smExit();                                      // далі служби відкриває сама програма
     g_sameProcessCodeMemory = detectMesosphere();
     setupHeap();

@@ -23,7 +23,7 @@ inline bool isFor(const std::string& sig) {
     fclose(f);
     return ok;
 }
-// px — RGBA W×H, рядки знизу вгору (як віддає OpenGL)
+// px — RGBA W×H, рядки знизу вгору (як віддає gfx::endHidden)
 inline void write(const std::string& sig, const u8* px) {
     std::vector<u8> out(SIZE);
     u8 *Y = out.data(), *U = Y + size_t(W) * H, *V = U + size_t(CW) * CH;

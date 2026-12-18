@@ -29,11 +29,12 @@ stub('static void ensureSave(','{}'); stub('static void prepareGame(','{}'); stu
 stub('static bool loadLoaderNsp(','{ return false; }'); stub('static void ecsServe(','{}'); stub('static bool loaderBegin(','{ return false; }'); stub('static void loaderEnd(','{}')
 stub('static void cacheMenuSounds(','{}'); stub('static void startWatchdog(','{}'); stub('static void dogLoop(','{}'); stub('static void applyUiUpdate(','{}')
 s=re.sub(r'alignas\(16\) static u8 g_ecsPtrBuf[^\n]*\n','',s)
-s=s.replace('#include <unistd.h>','').replace('#include "../../source/logfile.hpp"','').replace('rotateLog("shell"); rotateLog("loader");','').replace('#include "../../source/homeswitch.h"','').replace('homeswSet(0);','')
+s=s.replace('#include <unistd.h>','').replace('#include "../../source/logfile.hpp"','').replace('#include "../../source/lock_card.hpp"','#include "lock_card.hpp"').replace('rotateLog("shell"); rotateLog("loader");','').replace('#include "../../source/homeswitch.h"','').replace('homeswSet(0);','')
 s=s.replace('int main(int, char**)','int coreMain()')
 io.open(OUT+'/core_gen.inc','w',encoding='utf-8').write('#line 1 "core_gen.inc"\n'+s)
 p=io.open(ROOT+'/source/homeipc.hpp',encoding='utf-8').read(); io.open(OUT+'/homeipc.hpp','w',encoding='utf-8').write(p)
 p=io.open(ROOT+'/source/ports.hpp',encoding='utf-8').read(); io.open(OUT+'/ports.hpp','w',encoding='utf-8').write(p)
+p=io.open(ROOT+'/source/lock_card.hpp',encoding='utf-8').read(); io.open(OUT+'/lock_card.hpp','w',encoding='utf-8').write(p)
 
 b = subprocess.run(f'call "{VCVARS}" >nul && cl /nologo /std:c++20 /O2 /EHsc /utf-8 /W0 /D_CRT_SECURE_NO_WARNINGS /I. sim.cpp',
                    shell=True, cwd=OUT, capture_output=True, text=True, errors="replace")

@@ -65,9 +65,7 @@ void App::updateLibrary(float dt) {
     if (!scanningGames && rescanIn == 0) {
         rescanIn = -1;
         scanningGames = true;
-        std::vector<sys::GameStamp> known;
-        for (auto& t: tiles) if (t.nro.empty()) known.push_back({t.g.id,t.g.recordTime});
-        sys::startLoadingGames(curUser >= 0 ? users[curUser].uid : AccountUid{},std::move(known));
+        reloadGames();
     }
     // Не міняємо індекси та текстури під відкритим діалогом або відкладеною дією.
     if (!scanningGames || !sys::gamesReady() || pending || zone == ZModal || modalA >= .01f || drag != DNone) return;
@@ -76,6 +74,11 @@ void App::updateLibrary(float dt) {
     scanningGames = false;
     if (rescanIn >= 0) return;
     if (!valid) { rescanIn = 5.f; return; }
+    applyGames(std::move(games));
+}
+
+// Новий список ігор: незмінені (без назви — «запис не змінився») беруть із плиток дані й текстуру, решта — нові плитки
+void App::applyGames(std::vector<sys::Game> games) {
     const u64 keep = gi < rowN ? tiles[view[gi]].g.id : 0;
     const u64 selected = li < int(libOrd.size()) ? tiles[view[lv(li)]].g.id : 0;
     std::vector<Tile> next;
@@ -367,6 +370,27 @@ void App::search() {
     query = q;
     rebuildView();
     if (!query.empty() && view.empty()) notify(i18n::fmt("Нічого не знайдено за «%s»", query.c_str()));
+}
+
+void App::pauseNet() {
+    if (netPaused++ > 0) return;
+    bridge::stop();
+    update::pause();
+    sys::log("network: closed");
+}
+
+void App::resumeNet() {
+    if (netPaused == 0 || --netPaused > 0) return;
+    startBridge();
+    update::resume();
+    sys::log("network: open");
+}
+
+void App::startBridge() {
+    if (!wantBridge() || netPaused || bridge::active() || bridge::start()) return;
+    cfg.bridgeEnabled = false;
+    markDirty();
+    notify(T("Не вдалося запустити Onyx Bridge"));
 }
 
 // Альбом і hbmenu відкриває ядро onyxcore, коли інтерфейс закрився (на екрані немає нічого нашого — як у uLaunch).
@@ -1083,7 +1107,16 @@ void App::loadState() {
         lowWarned = sys::powerNow().percent <= 15;
     } else if (!cfg.user.empty()) { cfg.user.clear(); markDirty(); }
 
-    sys::startLoadingGames(curUser >= 0 ? users[curUser].uid : AccountUid{});
+    // Ігри з кешу картки — одразу, з першого кадру; ns лише звіряє у фоні й міняє те, що змінилось
+    if (auto cached = sys::cachedGames(); !cached.empty()) applyGames(std::move(cached));
+    reloadGames();
+}
+
+// Список ігор у фоні; ігри, що вже є на плитках з тим самим записом ns, повертаються без повільних даних (назва, обкладинка)
+void App::reloadGames() {
+    std::vector<sys::GameStamp> known;
+    for (auto& t : tiles) if (t.nro.empty()) known.push_back({ t.g.id, t.g.recordTime });
+    sys::startLoadingGames(curUser >= 0 ? users[curUser].uid : AccountUid{}, std::move(known));
 }
 
 void App::openStart(u64 flags) {
@@ -1117,8 +1150,8 @@ int App::run() {
     for (auto& d : dockSp) d = { 1.f, 0.f };
     ovlCombo = sys::overlayCombo();
     hbl = sys::hblKey();
-    padConfigureInput(1, HidNpadStyleSet_NpadStandard);
-    padInitializeDefault(&pad);
+    padConfigureInput(8, HidNpadStyleSet_NpadStandard);   // як uMenu (uLaunch): усі гравці 1–8 і портативний режим, а не лише перший
+    padInitializeAny(&pad);
     hidInitializeTouchScreen();
     loadResources();
     for (auto& u : users) avatars.push_back(u.avatarJpg.empty() ? Image{} : imageFromMemory(u.avatarJpg.data(), u.avatarJpg.size()));
@@ -1137,18 +1170,18 @@ int App::run() {
     u64 prev = armGetSystemTick();
     bool firstFrame = true;
     sys::log("onyxshell " NXS_VERSION " started under onyxcore");
-    if (cfg.developer && cfg.bridgeEnabled && !bridge::start()) {
-        cfg.bridgeEnabled = false;
-        markDirty();
-        notify(T("Не вдалося запустити Onyx Bridge"));
-    }
-    // поки відкрите вікно інтерфейсу (клавіатура, вибір гравця…): HOME від ядра закриває його
+    startBridge();
+    sys::setAppletHooks([this] { pauseNet(); }, [this] { resumeNet(); });
+    // поки відкрите вікно інтерфейсу (клавіатура, вибір гравця…): HOME від ядра закриває його, сон і пробудження — як завжди,
+    // решта повідомлень чекає, поки вікно закриється (раніше вони губились, і «прокинулись» серед них теж)
     sys::setAppletPump([this] {
+        appletWasOpen = true;                             // кадр, що чекав на системне вікно, — не повільний кадр меню
         bool home = false;
         for (u32 ev; sys::popEvent(ev);) {
             sys::log("event %u (applet open)", ev);
-            if (ev == 20) home = true;
-            else if (ev == 22) { goSleep(); home |= !running; }       // закриваємось — системне вікно теж
+            if (ev == 20 && !asleep) home = true;
+            else if (ev == 20 || ev == 22 || ev == 26) { onMessage(ev); home |= !running; }   // закриваємось — системне вікно теж
+            else deferredEvents.push_back(ev);
         }
         if (home) { zone = ZRow; setInItems = false; homeAt = nowSec(); sys::log("HOME -> close applet"); }
         return home;
@@ -1164,8 +1197,7 @@ int App::run() {
         if (sys::quitRequested()) running = false;                  // просили ядро про гру чи Альбом — далі нічого не обробляємо
         if (!running) { cfg.save(); dirty = false; sys::log("interface closing"); break; }
         sys::stage("events");
-        for (u32 ev; sys::popEvent(ev);) {
-            sys::log("event %u", ev);
+        const auto handle = [this](u32 ev) {
             if (ev == 1005) powerDown(true);
             else if (ev == 1006) powerDown(false);
             else if (ev == 1010 && !contentWorker.joinable()) { if (zone == ZModal) closeModal(); openSettings(); }   // з панелі керування
@@ -1173,7 +1205,9 @@ int App::run() {
             else if (ev == 1013) running = false;                    // екран накрито — закриваємось, під заслінкою цього не видно
             else if (resuming) {}                                    // уже йдемо в гру: решта — не до нас
             else onMessage(ev);
-        }
+        };
+        for (const u32 ev : std::exchange(deferredEvents, {})) { sys::log("event %u (after applet)", ev); handle(ev); }
+        for (u32 ev; sys::popEvent(ev);) { sys::log("event %u", ev); handle(ev); }
         sys::stage("own messages");
         {   // свої повідомлення вікна: лише прохання закритися
             u32 own;
@@ -1197,18 +1231,17 @@ int App::run() {
         sys::stage("audio scan");
         if (audioReady && (asleep || !((zone == ZSet || (zone == ZModal && beforeModal == ZSet)) && sets[si].icon == icons::Bluetooth))) stopAudioScan();
         sys::stage("bridge allow");
-        if (bridge::active()) bridge::allow(!asleep && zone != ZLock);
+        if (bridge::active()) bridge::allow(zone != ZLock);         // на час сну Bridge і так зупинений (pauseNet)
         if (asleep) {                                                // сон: жодних кадрів, лише повідомлення системи
+            // Будить лише ядро — «прокинулись» (26) чи HOME; ввід під час сну не опитуємо
             sys::stage("asleep");
-            padUpdate(&pad);
-            HidTouchScreenState st{}; hidGetTouchScreenStates(&st, 1);
-            if (padGetButtonsDown(&pad) || st.count) wakeUp("input");
             svcSleepThread(16000000ULL);
             prev = armGetSystemTick();
             continue;
         }
         u64 now = armGetSystemTick();
         const float frameMs = float(armTicksToNs(now - prev)) / 1e6f;
+        const bool skipStats = appletWasOpen; appletWasOpen = false;   // цей кадр чекав на системне вікно
         float dt = std::min(0.1f, frameMs / 1000);
         // Екран міняє кадр рівно раз на 1/60 с, а виміряний час трохи «тремтить»: беремо ціле число кадрів — рух рівніший
         if (const float k = std::round(dt * 60); k >= 1 && k <= 3 && std::fabs(dt * 60 - k) < .25f) dt = k / 60;
@@ -1286,19 +1319,24 @@ int App::run() {
         draw(dt);
         if (firstFrame) sys::startupMark("draw");
         const u64 tPresent = armGetSystemTick();
-        countFrame(frameMs, { float(armTicksToNs(tBegin - now)) / 1e6f, float(armTicksToNs(tDraw - tBegin)) / 1e6f,
+        if (!skipStats) countFrame(frameMs, { float(armTicksToNs(tBegin - now)) / 1e6f, float(armTicksToNs(tDraw - tBegin)) / 1e6f,
                               float(armTicksToNs(tPresent - tDraw)) / 1e6f, lastPresentMs });
         sys::stage("present frame");
         endFrame(captureFrame);
         lastPresentMs = msSince(tPresent);
         if (firstFrame) {
-            sys::homeReady(); sys::startupDone(); firstFrame = false;
+            sys::startupDone(); firstFrame = false; readyWait = framesOn = true; shownAt = time;
             if (flags & homeipc::FlagOpenPads) sys::showControllers();   // «Контролери» з панелі поверх гри
+        } else if (readyWait && menuSettled(frameMs)) {
+            readyWait = false;
+            sys::homeReady();
+            sys::log("ready: settled %d ms after the first frame", int((time - shownAt) * 1000));
         }
         captureFrame = false;
     }
 
     sys::stage("closing");
+    if (framesOn) reportFrames(1);                       // що назбиралось до закриття — інакше коротка поява меню лишається без звіту
     covers::stop();
     sys::cancelLoading();                                 // списки ігор і homebrew більше не потрібні — не чекати їх до кінця
     writeLockCard();

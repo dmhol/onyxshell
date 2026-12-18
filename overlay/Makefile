@@ -11,7 +11,8 @@ TOPDIR ?= $(CURDIR)
 include $(DEVKITPRO)/libnx/switch_rules
 
 TARGET		:=	onyxoverlay
-FWD_PYTHON ?= python3
+# Python для допоміжних скриптів збірки: з PATH, а на Windows без нього — звичайне встановлення python.org
+FWD_PYTHON ?= $(firstword $(shell command -v python3 python py 2>/dev/null) $(wildcard /c/Users/*/AppData/Local/Programs/Python/Python3*/python.exe))
 CONFIG_JSON	:=	onyxoverlay.json
 BUILD		:=	build
 SOURCES		:=	source

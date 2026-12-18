@@ -7,7 +7,8 @@ $(error "Please set DEVKITPRO in your environment. export DEVKITPRO=<path to>/de
 endif
 
 TOPDIR ?= $(CURDIR)
-FWD_PYTHON ?= python3
+# Python для допоміжних скриптів збірки: з PATH, а на Windows без нього — звичайне встановлення python.org
+FWD_PYTHON ?= $(firstword $(shell command -v python3 python py 2>/dev/null) $(wildcard /c/Users/*/AppData/Local/Programs/Python/Python3*/python.exe))
 include $(DEVKITPRO)/libnx/switch_rules
 
 #---------------------------------------------------------------------------------
@@ -41,7 +42,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 TARGET		:=	onyxshell
 APP_TITLE	:=	Onyx Shell
 APP_AUTHOR	:=	onyxshell
-APP_VERSION	:=	1.0.275
+APP_VERSION	:=	1.0.301
 BUILD		:=	build
 SOURCES		:=	source source/nanovg
 DATA		:=	data
@@ -62,9 +63,12 @@ CFLAGS	+=	$(INCLUDE) -D__SWITCH__ -I$(PORTLIBS)/include/SDL2 -D_GNU_SOURCE=1
 CXXFLAGS	:= $(CFLAGS) -std=gnu++20 -fno-rtti -fno-exceptions
 
 ASFLAGS	:=	-g $(ARCH)
-LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) -Wl,--gc-sections -Wl,--wrap=appletHolderJoin -Wl,--wrap=appletHolderCheckFinished -Wl,--wrap=appletCreateLibraryApplet
+LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) -Wl,--gc-sections -Wl,--wrap=appletHolderJoin -Wl,--wrap=appletHolderCheckFinished -Wl,--wrap=appletCreateLibraryApplet -Wl,--wrap=appletHolderClose
 
-LIBS	:= -lSDL2_image -lpng16 -ljpeg -lturbojpeg -lwebpdemux -lwebp -lSDL2 -lglad -lEGL -lglapi -ldrm_nouveau -lminizip -lz -lstdc++ -lnx -lm
+# Графіка — deko3d (source/gfx.cpp), NanoVG малює через порт у source/dk. Шейдери source/dk/shaders збирає uam у romfs/shaders.
+# SDL2 лишається лише для розпаковки картинок (SDL2_image).
+SOURCES	+=	source/dk source/dk/framework
+LIBS	:= -lSDL2_image -lpng16 -ljpeg -lturbojpeg -lwebpdemux -lwebp -lSDL2 -ldeko3d -lminizip -lz -lstdc++ -lnx -lm
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level containing
@@ -169,6 +173,9 @@ $(BUILD):
 	@$(MAKE) --no-print-directory -C loader
 	@"$(FWD_PYTHON)" tools/forwarder.py
 	@"$(FWD_PYTHON)" tools/hbl32.py
+	@mkdir -p $(ROMFS)/shaders
+	@for f in source/dk/shaders/*.glsl; do n=$$(basename $$f .glsl); case $$n in *_vsh) s=vert;; *) s=frag;; esac; \
+		[ $(ROMFS)/shaders/$$n.dksh -nt $$f ] || $(DEVKITPRO)/tools/bin/uam -s $$s -o $(ROMFS)/shaders/$$n.dksh $$f || exit 1; done
 	@[ -d $@ ] || mkdir -p $@
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 

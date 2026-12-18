@@ -210,6 +210,7 @@ private:
     bool loading = true, scanningGames = true;
     float rescanIn = -1;
     void updateLibrary(float dt);
+    void applyGames(std::vector<sys::Game> games);
     int gi = 0, di = 0, mi = 0;
     Zone zone = ZRow, beforeModal = ZRow;
     std::string query;
@@ -420,22 +421,49 @@ private:
     bool asleep = false;
     std::atomic<bool> soundsOk{ false };
     std::thread soundThread;
+    // «Готове» ядро отримує не з першим кадром, а коли меню вже не смикатиметься: список ігор прийшов, обкладинки видимих
+    // плиток уже в текстурах, кадри йдуть рівно. Доти ядро тримає на екрані лише фон меню (заслінку оверлея), а тоді вона
+    // розчиняється над готовим меню. Довше 1,2 с не чекаємо.
+    bool readyWait = false, framesOn = false; float shownAt = 0;
+    void reportFrames(int minSlow);                       // рядок «frames:» у журнал і новий відлік
+    const char* worstStep = ""; float worstStepMs = 0;        // журнал кадрів: найдовший крок циклу в найгіршому кадрі
+    bool appletWasOpen = false;                           // з минулого кадру було відкрите системне вікно
+    bool menuSettled(float frameMs) const {
+        if (time - shownAt > 1.2f) return true;
+        if (loading || frameMs > 25.f) return false;
+        for (int i = 0; i < std::min(rowN, 8); i++) {
+            const Tile& t = tiles[view[i]];
+            if (!t.icon && !t.g.iconJpg.empty()) return false;
+        }
+        return true;
+    }
     void soundsReady() { if (soundThread.joinable()) soundThread.join(); }
     void goSleep() {
         if (asleep || resuming) return;                   // друге натискання живлення поспіль; або вже йдемо в гру
-        // Як стандартне меню: на сон на екрані лишається саме ядро (HOME-процес), без вікна меню. З грою ядро повертає її
-        // й засинає з неї (g_viaGame), без гри — засинає саме (sleepAlone), меню стартує вже після пробудження.
-        // Залишатися на екрані можна, лише якщо меню зараз не можна обірвати (перенесення гри, збереження Bridge).
-        if (!contentWorker.joinable() && !bridge::saveBusy()) { sys::sleepNow(true); resuming = true; running = false; return; }
+        // Як стандартне меню й uMenu (uLaunch): меню живе весь сон. Нове меню після пробудження діставало контролер лише
+        // через ~2,7 с (журнал: «pad connected»), тож перезапускати його через сон не можна. Звук на час сну закритий,
+        // після пробудження відкривається наново (як у uMenu: інакше після сну audout заїкається), блокування — меню саме.
         soundsReady();
-        snd::suspend();                                   // на час сну аудіовихід закритий
-        asleep = true; sys::log("sleep requested"); sys::sleepNow(false);
+        snd::suspend();
+        pauseNet();
+        asleep = true; sys::log("sleep requested"); sys::sleepNow();
     }
     void wakeUp(const char* why) {
+        if (asleep) resumeNet();                          // лише той сон, що закривав мережу
         asleep = false; sys::log("wake: %s", why);
         snd::resume();
     }
+    // Мережа меню (Onyx Bridge, перевірка оновлень) закрита на час сну й будь-якого системного вікна меню: відкрите
+    // з'єднання під час сну після вікна контролерів вбивало мережеву службу всієї консолі (перевірено вимкненням Bridge).
+    // Лічильник — бо сон буває й поки відкрите системне вікно.
+    int netPaused = 0;
+    void pauseNet();
+    void resumeNet();
+    bool wantBridge() const { return cfg.developer && cfg.bridgeEnabled; }
+    void startBridge();                                   // запустити, якщо ввімкнений; не вдалося — вимкнути з повідомленням
+    std::vector<u32> deferredEvents;                      // прийшли, поки відкрите системне вікно: обробити після нього
     void loadState();                                     // до графіки: налаштування, профілі, запуск списку ігор у фоні
+    void reloadGames();                                   // перечитати список ігор у фоні (з урахуванням того, що вже на плитках)
     void openStart(u64 flags);                            // з чого починаємо: блокування, гра, налаштування, помилка
     void showLock() { zone = ZLock; lockN = 0; lockKey = 0; for (auto& s : lockSp) s = {}; snd::play(snd::LockIn); }
     std::string failedGame;                               // гра впала, поки інтерфейсу не було: назвати її, щойно завантажиться список

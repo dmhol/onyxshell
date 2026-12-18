@@ -59,6 +59,9 @@ void App::mIcon(int k, float cx, float cy, Color c) {
 // Вікно для гри: її картка вгорі й світіння її кольору позаду.
 Modal App::gameModal(const Tile* t, const std::string& title) {
     Modal m{ title, "", {} };
+    // Обкладинку вантажимо лише для видимих плиток; прихованої з головної (форвардер Kefir у доці) може ще не бути — тоді тут
+    // (плитка завжди наша — з tiles чи forwardTile, тож const_cast безпечний; раніше її шукали перебором усіх плиток)
+    if (Tile* x = const_cast<Tile*>(t); x && !x->icon && !x->g.iconJpg.empty()) { x->icon = imageFromMemory(x->g.iconJpg.data(), x->g.iconJpg.size()); x->tried = true; }
     if (t) { m.icon = t->icon; m.glow = t->tint; m.hasGlow = true; }
     return m;
 }

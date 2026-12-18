@@ -3,6 +3,7 @@
 /romfs/onyxforward.bin
 /romfs/onyx32.bin
 /romfs/hbl32-license.txt
+/romfs/shaders/
 /core/build/
 /loader/build/
 /overlay/build/
