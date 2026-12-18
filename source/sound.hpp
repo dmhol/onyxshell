@@ -42,6 +42,7 @@ enum Id {
     UnlockPlus, UnlockMinus, UnlockHome, UnlockTouch,   // SeUnlock… — натискання на екрані блокування
     UnlockReset, // SeUnlockReset — натиснуто іншу кнопку, відлік заново
     Unlock,      // SeUnlock — розблоковано
+    StartShop,   // StartupShop — кнопка eShop; у нас — Kefir Hub / hbmenu у доці
     Count
 };
 

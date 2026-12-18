@@ -192,7 +192,8 @@ const char* kNames[Count] = { "SeGameIconFocus", "SeGameIconDecide", "SeGameIcon
                               "StartupSleep", "StartupMenu_Game", "StartupMenu_Ent", "StartupMenu_Applet", "SeGameIconDecideSupend", "EntAlbum", "EntController",
                               "StartupFlc", "EntFlc", "SeFlcIconDecide", "SeNtfInImage", "SeAccountFocus", "SeAccountDecide", "SeNaviFocus", "Se_EntLockInMain",
                               "SeUnlockKeyL", "SeUnlockKeyR", "SeUnlockKeyZL", "SeUnlockKeyZR", "SeUnlockStickL", "SeUnlockStickR",
-                              "SeUnlockPlus", "SeUnlockMinus", "SeUnlockHome", "SeUnlockFocusTouch", "SeUnlockReset", "SeUnlock" };
+                              "SeUnlockPlus", "SeUnlockMinus", "SeUnlockHome", "SeUnlockFocusTouch", "SeUnlockReset", "SeUnlock",
+                              "StartupShop" };
 
 constexpr int FRAMES = 480, BUFS = 3;                             // 10 мс на буфер, 48 кГц стерео
 constexpr size_t BUF_BYTES = (FRAMES * 4 + 0xFFF) & ~size_t(0xFFF);

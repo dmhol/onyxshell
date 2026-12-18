@@ -73,10 +73,12 @@ static bool initVideo() {
     SDL_GL_MakeCurrent(window, glctx);
     SDL_GL_SetSwapInterval(1);
     if (!gladLoadGLLoader((GLADloadproc)SDL_GL_GetProcAddress)) return false;
+    sys::startupMark("gl");                                   // старт меню по кроках: вікно й контекст OpenGL
     resizePending = true;
     glDisable(GL_DITHER);   // змішування кольорів «шумом»: на 16-бітному буфері дає саме таке зерно
     vg = nvgCreateGL3(NVG_ANTIALIAS | NVG_STENCIL_STROKES);
     if (!vg) return false;
+    sys::startupMark("nanovg");                               // NanoVG: компіляція його шейдерів
     fonts[Regular] = nvgCreateFont(vg, "regular", NXS_RES "fonts/Onest-Regular.ttf");
     fonts[Medium]  = nvgCreateFont(vg, "medium",  NXS_RES "fonts/Onest-Medium.ttf");
     fonts[Semi]    = nvgCreateFont(vg, "semi",    NXS_RES "fonts/Onest-SemiBold.ttf");

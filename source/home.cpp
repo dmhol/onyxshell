@@ -281,7 +281,11 @@ void App::drawHints() {
         if (sys::game::active() && isActive(gi)) add("X", tiles[view[gi]].nro.empty() ? T("Закрити гру") : T("Закрити"));
         add("A", isActive(gi) ? T("Продовжити") : T("Запустити"));
         break;
-    case ZDock: add("B", T("Назад")); add("A", T("Відкрити")); break;
+    case ZDock:
+        add("B", T("Назад"));
+        if (dockAt(di) == 4 && kefirRunning()) { add("X", T("Закрити")); add("A", T("Продовжити")); }
+        else add("A", T("Відкрити"));
+        break;
     case ZTop:  add("B", T("Назад")); add("A", T("Змінити профіль")); break;
     case ZModal: add("B", T("Назад")); add("A", "OK"); break;
     case ZSet:
@@ -695,15 +699,21 @@ void App::pumpCovers() {
 }
 
 // Плавність: раз на 5 с — рядок у журнал, якщо були помітні затримки. Зі скарги «гальмує» видно, де саме й наскільки.
-// ms — від кадру до кадру, work — скільки з них рахував процесор: якщо work малий, не встигає відеокарта
-void App::countFrame(float ms, float work) {
+// ms — від кадру до кадру; p — з чого він складався. Велике wait — не встигає відеокарта (попередні кадри ще малюються),
+// велике draw чи logic — процесор, велике present — вивід кадру.
+void App::countFrame(float ms, FrameParts p) {
     if (time < 2) return;                                     // старт — окремі заміри (startupMark)
-    allFrames++; sumWork += work; worstWork = std::max(worstWork, work);
-    if (ms > 25) { slowFrames++; worstFrame = std::max(worstFrame, ms); }
+    allFrames++;
+    sumParts.logic += p.logic; sumParts.wait += p.wait; sumParts.draw += p.draw; sumParts.present += p.present;
+    if (ms > 25) { slowFrames++; if (ms > worstFrame) { worstFrame = ms; worstParts = p; } }
     if (time - framesAt < 5) return;
-    if (slowFrames >= 3) sys::log("frames: %d slow of %d, worst %.0f ms, cpu %.1f avg %.1f worst (bg %s, zone %d, games %d, homebrew %d, docked %d)",
-                                  slowFrames, allFrames, worstFrame, sumWork / allFrames, worstWork, bgs[bgIndex].id.c_str(), int(zone), int(tiles.size()), int(nros.size()), int(pw.docked));
-    framesAt = time; slowFrames = allFrames = 0; worstFrame = worstWork = sumWork = 0;
+    const float n = float(allFrames);
+    if (slowFrames >= 3)
+        sys::log("frames: %d slow of %d, worst %.0f ms (logic %.1f wait %.1f draw %.1f present %.1f), avg logic %.1f wait %.1f draw %.1f present %.1f (bg %s, zone %d, games %d, homebrew %d, docked %d)",
+                 slowFrames, allFrames, worstFrame, worstParts.logic, worstParts.wait, worstParts.draw, worstParts.present,
+                 sumParts.logic / n, sumParts.wait / n, sumParts.draw / n, sumParts.present / n,
+                 bgs[bgIndex].id.c_str(), int(zone), int(tiles.size()), int(nros.size()), int(pw.docked));
+    framesAt = time; slowFrames = allFrames = 0; worstFrame = 0; sumParts = worstParts = {};
 }
 
 void App::draw(float dt) {

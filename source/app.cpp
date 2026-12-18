@@ -187,6 +187,8 @@ void App::askCloseGame() {
     if (zone == ZRow && isActive(gi) && !tiles[view[gi]].nro.empty()) {
         const auto& t = tiles[view[gi]];
         m = gameModal(&t, i18n::fmt("Закрити «%s»?", t.g.name.c_str()));
+    } else if (zone == ZDock && kefirRunning()) {
+        m = gameModal(tileOf(sys::game::id()), i18n::fmt("Закрити «%s»?", "Kefir Hub"));
     } else if (zone == ZLib && homebrewSelected() && libraryActive()) {
         m = Modal{ i18n::fmt("Закрити «%s»?", nros[hi].name.c_str()), "", {} };
         m.icon = nroIcon[hi];
@@ -625,7 +627,10 @@ void App::toggleHome() {
 }
 
 void App::openKefir() {
-    if (kefirIdx >= 0) { appNro.clear(); launch(kefirIdx); return; }   // форвардер Kefir Hub встановлено — запускаємо як гру (повна пам'ять)
+    if (kefirIdx >= 0) {                                  // форвардер Kefir Hub встановлено — запускаємо як гру (повна пам'ять)
+        appNro.clear(); launch(kefirIdx);
+        return;
+    }
     if (loader) {                                         // onyxloader запускає sdmc:/hbmenu.nro напряму, без R і форвардера
         if (!sys::launchNro("sdmc:/hbmenu.nro")) { snd::play(snd::Error); notify(T("Не вдалося записати запит на SD-карту")); return; }
         closeFor([] { sys::openLoader(); });
@@ -642,8 +647,9 @@ void App::openKefir() {
 }
 
 void App::dockAction(int i) {
-    static const snd::Id open[DOCK_N] = { snd::StartAlbum, snd::Decide, snd::StartCtrl, snd::StartSet, snd::Decide, snd::StartSleep };
-    snd::play(open[i]);
+    // Kefir Hub / hbmenu — на місці кнопки eShop у стоковому меню, з її звуками; уже запущений — звук продовження гри
+    static const snd::Id open[DOCK_N] = { snd::StartAlbum, snd::Decide, snd::StartCtrl, snd::StartSet, snd::StartShop, snd::StartSleep };
+    snd::play(i == 4 && kefirRunning() ? snd::Resume : open[i]);
     switch (i) {
     case 0:
         // з override_key «!R» Альбом без утриманої кнопки відкриває hbmenu, а не знімки
@@ -655,7 +661,7 @@ void App::dockAction(int i) {
             openModal(std::move(m));
             break;
         }
-        closeFor([] { sys::showAlbum(); }); snd::play(snd::EntAlbum); break;
+        closeFor([] { sys::showAlbum(); }); break;   // звук повернення (EntAlbum) — коли меню стартує після Альбому
     case 1: search(); break;
     case 2: sys::showControllers(); snd::play(snd::EntCtrl); break;
     case 3: openSettings(); break;
@@ -796,6 +802,7 @@ void App::press(u64 k) {
             zone = ZRow;
         }
         if (k & HidNpadButton_B) zone = ZRow;
+        if ((k & HidNpadButton_X) && dockAt(di) == 4 && kefirRunning()) askCloseGame();   // як X на запущеній грі
         if (k & HidNpadButton_A) { pressFx("dock" + std::to_string(di)); dockIconT[di] = 0; int d = dockAt(di); later([this, d] { dockAction(d); }, .22f); }
     }
     if (gi < 0) gi = 0;
@@ -1087,6 +1094,7 @@ void App::openStart(u64 flags) {
         if (!(flags & homeipc::FlagUnderLock)) snd::play(snd::MenuFromGame);
         lastFocusSig.clear();                                // фокус одразу на грі — без звуку руху поверх звуку HOME
     }
+    if (flags & homeipc::FlagAfterAlbum) snd::play(snd::EntAlbum);   // повернулись з Альбому
     if (flags & homeipc::FlagStartFailed) { snd::play(snd::Error); notify(sys::operationError("Помилка запуску гри", Result(sys::homeArg()))); }
     if ((flags & homeipc::FlagOpenSettings) && zone != ZLock) openSettings();
     if (flags & homeipc::FlagAfterNetwork) {
@@ -1268,13 +1276,21 @@ int App::run() {
         bgPrepare();                                          // мініатюри вбудованих фонів — у свої текстури, до кадру
         sys::stage("begin frame");
         hideUnderlay(setA > .99f && (zone == ZSet || zone == ZModal));   // та сама умова, що в draw(): налаштування закривають усе
+        const auto msSince = [](u64 t) { return float(armTicksToNs(armGetSystemTick() - t)) / 1e6f; };
+        const u64 tBegin = armGetSystemTick();
+        if (firstFrame) sys::startupMark("first loop");       // перший прохід циклу: списки, стан, ввід
         beginFrame();
+        if (firstFrame) sys::startupMark("frame begin");      // підготовка кадру: шар фону (його шейдер — уперше)
+        const u64 tDraw = armGetSystemTick();
         sys::stage("draw");
         draw(dt);
         if (firstFrame) sys::startupMark("draw");
-        countFrame(frameMs, float(armTicksToNs(armGetSystemTick() - now)) / 1e6f);
+        const u64 tPresent = armGetSystemTick();
+        countFrame(frameMs, { float(armTicksToNs(tBegin - now)) / 1e6f, float(armTicksToNs(tDraw - tBegin)) / 1e6f,
+                              float(armTicksToNs(tPresent - tDraw)) / 1e6f, lastPresentMs });
         sys::stage("present frame");
         endFrame(captureFrame);
+        lastPresentMs = msSince(tPresent);
         if (firstFrame) {
             sys::homeReady(); sys::startupDone(); firstFrame = false;
             if (flags & homeipc::FlagOpenPads) sys::showControllers();   // «Контролери» з панелі поверх гри

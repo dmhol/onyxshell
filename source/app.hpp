@@ -205,6 +205,8 @@ private:
     Tile forwardTile;
     std::string appNro;
     static bool isKefirForwarder(const sys::Game& g) { return g.id == sys::kKefirId || g.name == "Kefir Hub"; }
+    // Kefir Hub запущений як програма (форвардер): кнопка в доці продовжує його, X — закриває
+    bool kefirRunning() const { return kefirIdx >= 0 && kefirIdx < int(view.size()) && sys::game::active() && sys::game::id() == tiles[view[kefirIdx]].g.id; }
     bool loading = true, scanningGames = true;
     float rescanIn = -1;
     void updateLibrary(float dt);
@@ -421,8 +423,10 @@ private:
     void soundsReady() { if (soundThread.joinable()) soundThread.join(); }
     void goSleep() {
         if (asleep || resuming) return;                   // друге натискання живлення поспіль; або вже йдемо в гру
-        // За меню — призупинена гра: засинати так система не вміє (див. g_viaGame у ядрі). Закриваємось, якщо є що не обірвати.
-        if (sys::game::active() && !contentWorker.joinable() && !bridge::saveBusy()) { sys::sleepNow(true); resuming = true; running = false; return; }
+        // Як стандартне меню: на сон на екрані лишається саме ядро (HOME-процес), без вікна меню. З грою ядро повертає її
+        // й засинає з неї (g_viaGame), без гри — засинає саме (sleepAlone), меню стартує вже після пробудження.
+        // Залишатися на екрані можна, лише якщо меню зараз не можна обірвати (перенесення гри, збереження Bridge).
+        if (!contentWorker.joinable() && !bridge::saveBusy()) { sys::sleepNow(true); resuming = true; running = false; return; }
         soundsReady();
         snd::suspend();                                   // на час сну аудіовихід закритий
         asleep = true; sys::log("sleep requested"); sys::sleepNow(false);
@@ -491,8 +495,12 @@ private:
     void resumeGame();
     void writeLockCard();                                 // обкладинка й назва гри — для екрана блокування в onyxoverlay
     u64 bgCoverFor = 0, bgCoverGame = 0; bool bgCoverAsked = false; float bgCoverAt = 0;   // фон «Обкладинка гри»
-    void countFrame(float ms, float work);
-    int slowFrames = 0, allFrames = 0; float worstFrame = 0, worstWork = 0, sumWork = 0, framesAt = 0;
+    // Частини кадру, мс: логіка (ввід, списки, стан), очікування вільного буфера (beginFrame), малювання (draw), вивід (endFrame)
+    struct FrameParts { float logic = 0, wait = 0, draw = 0, present = 0; };
+    void countFrame(float ms, FrameParts parts);
+    float lastPresentMs = 0;
+    int slowFrames = 0, allFrames = 0; float worstFrame = 0, framesAt = 0;
+    FrameParts sumParts, worstParts;                      // за 5 с: сума (для середнього) і частини найповільнішого кадру
     void setLibTab(int t) {
         if (t == libTab || t < 0 || t >= tabCount()) return;
         libBarTime = 1.15f;

@@ -583,7 +583,7 @@ static void startSleep(const char* why) {
     g_sleepWhy = why;
     g_sleepBy = nowSec() + .4;
     g_locked = false; g_uncoverBy = -1;
-    if (lockScreenOn()) g_covered = !g_uiOpen && !g_windowOpen && g_hasApp && ports::knock(ports::LOCK);
+    if (lockScreenOn() && !g_covered) g_covered = !g_uiOpen && !g_windowOpen && g_hasApp && ports::knock(ports::LOCK);   // уже накрито (сон з меню чи гри) — лишаємо
     if (!ports::knock(ports::QUIET)) sleepNow();
 }
 
@@ -595,6 +595,19 @@ static void sleepViaGame(const char* why, bool backToMenu) {
     g_sleepWhy = why; g_wakeToMenu = backToMenu;
     g_locked = false; g_uncoverBy = -1; g_coverNext = CoverNothing; g_coverBy = -1;
     g_covered = ports::knock(lockScreenOn() ? ports::LOCK : ports::COVER);
+}
+
+// Сон з меню без гри — як стандартне меню: на передньому плані лише HOME-процес (ядро), без вікна інтерфейсу.
+// Коли перед сном на екрані було вікно інтерфейсу, а до того відкривали вікно контролерів, після пробудження мережева
+// служба (nifm) переставала відповідати всім процесам; стокове меню, з яким такого не буває, засинає саме.
+// Тож меню закривається під блокуванням (чи заслінкою) onyxoverlay, ядро засинає (pollUi), а після пробудження меню стартує під ним.
+static void closeUiFor(After next);
+static void sleepAlone() {
+    log("sleep (menu): menu closes first, then the core sleeps alone");
+    g_wakeToMenu = true; g_sleepWhy = "menu";
+    g_locked = false; g_uncoverBy = -1; g_coverNext = CoverNothing; g_coverBy = -1;
+    g_covered = ports::knock(lockScreenOn() ? ports::LOCK : ports::COVER);
+    closeUiFor(AfterSleep);
 }
 
 static void pollSleep() {
@@ -612,7 +625,7 @@ static void pollSleep() {
 }
 
 static void onSleepKey(const char* why) {
-    if (sleeping() || g_sleepBy >= 0 || g_viaGame || g_pauseSince >= 0) { log("sleep (%s): already", why); return; }
+    if (sleeping() || g_sleepBy >= 0 || g_viaGame || g_pauseSince >= 0 || (g_uiOpen && g_after == AfterSleep)) { log("sleep (%s): already", why); return; }   // останнє — меню ще закривається перед сном
     const bool starting = g_uiOpen && !g_uiReady && !g_homebrew && g_after == AfterNothing && nowSec() - g_uiStartedAt < 8;
     if (starting || g_menuWanted || g_coverNext == CoverMenu) { log("sleep (%s): when the menu is ready", why); g_sleepOnReady = true; return; }
     if (g_after == AfterStart || g_after == AfterResume) { sleepViaGame(why, false); sendEvent(1013); return; }   // гра вже на шляху до екрана
@@ -801,7 +814,9 @@ static void handleCommand(const Msg& m) {
         break;
     case CloseGame: closeGame(); reply(1); break;
     case Sleep:
-        if (m.a) { sleepViaGame("menu", true); closeUiFor(AfterSleep); } else startSleep("menu");
+        if (!m.a) startSleep("menu");                          // меню лишається (зайняте: перенесення гри, збереження)
+        else if (g_hasApp) { sleepViaGame("menu", true); closeUiFor(AfterSleep); }
+        else sleepAlone();
         break;
     case OpenNetwork:
     case OpenAlbum:
@@ -857,6 +872,11 @@ static void pollUi() {
     g_uiReady = false;
     if (g_windowPending) { g_windowPending = false; openSystemWindow(); return; }
     const After next = g_after; g_after = AfterNothing;
+    if (next == AfterSleep && !g_hasApp) {                 // меню закрилось для сну, гри немає (чи вона закрилась) — засинає саме ядро
+        g_viaGame = false; g_wakeToMenu = true;
+        startSleep("menu");
+        return;
+    }
     if (g_viaGame && !g_hasApp && !(next == AfterStart && g_created)) { g_viaGame = false; g_lockNext |= lockScreenOn(); }   // гра закрилась, поки засинали
     if (next == AfterStart && g_created) { startCreated(); return; }
     if ((next == AfterResume || next == AfterSleep) && g_hasApp) { gameToFront(); return; }   // гри вже немає — нижче знову запускаємо інтерфейс
