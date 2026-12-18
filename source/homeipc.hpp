@@ -9,7 +9,7 @@ enum Kind : u32 {
     // система -> інтерфейс
     Init       = 1,     // a: id запущеної гри (0 — немає), b: прапорці, c: для FlagGameFailed — id гри, для FlagStartFailed — код помилки
     AmEvent    = 2,     // a: повідомлення am (1, 2, 20, 21, 22, 23, 24, 26), 1005 вимкнути / 1006 перезавантажити,
-                        //    від onyxoverlay: 1010 відкрити налаштування, 1011 меню живлення, 1012 контролери; 1013 — екран накрито, можна закриватись
+                        //    від onyxoverlay: 1010 відкрити налаштування, 1011 меню живлення; 1013 — екран накрито, можна закриватись
     GameExited = 3,     // a: id гри, b: причина
     Reply      = 4,     // a: результат команди
     // інтерфейс -> система
@@ -27,7 +27,7 @@ enum : u64 { FlagBoot = 1, FlagAfterAlbum = 2, FlagAfterNetwork = 4, FlagNetwork
               FlagFromGame = 16,      // HOME у грі: гра призупинена, виділити її
               FlagLock = 32,          // після сну з гри: екран блокування, за ним — назад у гру
               FlagGameFailed = 64, FlagStartFailed = 128,
-              FlagOpenSettings = 256, FlagOpenPads = 512,
+              FlagOpenSettings = 256,
               FlagUnderLock = 1024 }; // меню стартує під екраном блокування onyxoverlay: без звуку   // з панелі onyxoverlay поверх гри
 struct Msg { u32 magic = MAGIC; u32 kind = 0; u64 a = 0, b = 0, c = 0; };
 constexpr const char* UI_NRO = "sdmc:/config/onyxshell/onyxshell.nro";

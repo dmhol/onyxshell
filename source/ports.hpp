@@ -18,7 +18,6 @@ constexpr const char* MENU_BG  = "onyx:bg";   // меню записало но�
 // приймає ядро
 constexpr const char* SLEEP    = "onyx:slp";
 constexpr const char* SETTINGS = "onyx:set";
-constexpr const char* PADS     = "onyx:pad";
 constexpr const char* OFF      = "onyx:off";
 constexpr const char* REBOOT   = "onyx:rbt";
 constexpr const char* QUIET_OK = "onyx:zz";   // оверлей затих, можна засинати

@@ -70,6 +70,7 @@ static const char* const EN[][2] = {
     { "Останній запуск", "Last played" },
     { "Час у грі", "Play time" },
     { "Вибрано", "Selected" },
+    { "Грає", "Playing" },
     { "Прочитати значення з RAM гри?", "Read a game RAM value?" },
     { "Видалити з SD-карти?", "Delete from SD card?" },
     { "Перемістити на SD-карті?", "Move on SD card?" },

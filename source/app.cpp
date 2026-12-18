@@ -791,11 +791,16 @@ void App::press(u64 k) {
     // Порядок зверху вниз: профіль, ряд, док — або профіль, док, ряд, коли док угорі (налаштування «Положення панелі»)
     const bool dockUp = cfg.dockTop;
     auto toDock = [&] { zone = ZDock; snd::play(di == DOCK_ALBUM ? snd::AlbumFocus : snd::AppletFocus); };
-    auto toTop = [&] { zone = ZTop; snd::play(snd::AccFocus); };
+    auto toTop = [&](bool pill) { zone = ZTop; topPill = pill && sys::game::active(); snd::play(snd::AccFocus); };
     if (zone == ZTop) {
-        if ((k & HidNpadButton_AnyDown) && dockUp) toDock();
-        else if ((k & HidNpadButton_AnyRight) && dockUp) { di = 0; toDock(); }   // док угорі — у тому ж рядку, праворуч від профілю
+        if (!sys::game::active()) topPill = false;           // гру закрили — пігулки вже немає
+        if ((k & HidNpadButton_AnyRight) && !topPill && sys::game::active()) { topPill = true; snd::play(snd::AccFocus); }   // профіль → пігулка «Грає»
+        else if ((k & HidNpadButton_AnyLeft) && topPill) { topPill = false; snd::play(snd::AccFocus); }
+        else if ((k & HidNpadButton_AnyDown) && dockUp) toDock();
+        else if ((k & HidNpadButton_AnyRight) && dockUp) { di = 0; toDock(); }   // док угорі — у тому ж рядку, праворуч
         else if (k & (HidNpadButton_AnyDown | HidNpadButton_B)) zone = ZRow;
+        else if (topPill && (k & HidNpadButton_X)) askCloseGame();
+        else if (topPill && (k & HidNpadButton_A)) { pressFx("playing", false); snd::play(snd::Resume); later([this] { resumeGame(); }, .16f); }
         else if (k & HidNpadButton_A) { pressFx("top"); later([this] { openProfiles(); }); }
     } else if (zone == ZRow) {
         if (k & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight)) {
@@ -804,7 +809,7 @@ void App::press(u64 k) {
             if (k & HidNpadButton_AnyLeft) gi = std::max(0, gi - 1);
             if (k & HidNpadButton_AnyRight) gi = std::min(n - 1, gi + 1);
         } else if (k & HidNpadButton_AnyUp) {
-            if (dockUp) toDock(); else toTop();
+            if (dockUp) toDock(); else toTop(false);
         } else if (k & HidNpadButton_AnyDown) {
             if (dockUp) snd::play(snd::Limit); else toDock();
         }
@@ -816,12 +821,12 @@ void App::press(u64 k) {
         if ((k & HidNpadButton_B) && !query.empty()) { snd::play(snd::Back); query.clear(); rebuildView(); }
     } else if (zone == ZDock) {
         if (k & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight)) {
-            if ((k & HidNpadButton_AnyLeft) && di == 0) { if (dockUp) toTop(); else snd::play(snd::Limit); }   // зліва від доку вгорі — профіль
+            if ((k & HidNpadButton_AnyLeft) && di == 0) { if (dockUp) toTop(true); else snd::play(snd::Limit); }   // зліва від доку вгорі — пігулка «Грає» чи профіль
             else if (k & HidNpadButton_AnyLeft) di = di - 1;
             if ((k & HidNpadButton_AnyRight) && di >= dockN() - 1) snd::play(snd::Limit);
             else if (k & HidNpadButton_AnyRight) di = std::min(dockN() - 1, di + 1);
         } else if (k & HidNpadButton_AnyUp) {
-            if (dockUp) toTop(); else zone = ZRow;
+            if (dockUp) toTop(false); else zone = ZRow;
         } else if ((k & HidNpadButton_AnyDown) && dockUp) {
             zone = ZRow;
         }
@@ -992,7 +997,13 @@ void App::handleTap(float x, float y) {
             pressFx("dock" + std::to_string(di)); dockIconT[di] = 0; int d = dockAt(di); later([this, d] { dockAction(d); }, .22f);
             return;
         }
-        case HAvatar: zone = ZTop; pressFx("top"); later([this] { openProfiles(); }); return;
+        case HPlaying:                                 // пігулка «Грає»: як плитки — перше торкання вибирає, друге — назад у гру
+            if (pending || !sys::game::active()) return;
+            if (zone != ZTop || !topPill) { zone = ZTop; topPill = true; snd::play(snd::AccFocus); return; }
+            pressFx("playing", false); snd::play(snd::Resume); later([this] { resumeGame(); }, .16f); return;
+        case HAvatar:                                  // як плитки: перше торкання вибирає профіль, друге — відкриває вибір
+            if (zone != ZTop || topPill) { zone = ZTop; topPill = false; snd::play(snd::AccFocus); return; }
+            pressFx("top"); later([this] { openProfiles(); }); return;
         case HGameSection: if (!pending && modal.gamePanel && zone==ZModal) { panel.right=false; gameSection(h.idx); } return;
         case HGameCycle: if (!pending && modal.gamePanel && zone==ZModal) gamePanelPress(h.idx<0 ? HidNpadButton_L : HidNpadButton_R); return;
         case HOpt: if (zone != ZModal || pending || h.idx >= int(modal.opts.size())) return; if (modal.gamePanel) panel.right=true; mi = h.idx; pressFx("opt" + std::to_string(mi)); if (modal.opts[mi].fn) later(modal.opts[mi].fn, .1f); return;
@@ -1201,7 +1212,6 @@ int App::run() {
             if (ev == 1005) powerDown(true);
             else if (ev == 1006) powerDown(false);
             else if (ev == 1010 && !contentWorker.joinable()) { if (zone == ZModal) closeModal(); openSettings(); }   // з панелі керування
-            else if (ev == 1012) sys::showControllers();
             else if (ev == 1013) running = false;                    // екран накрито — закриваємось, під заслінкою цього не видно
             else if (resuming) {}                                    // уже йдемо в гру: решта — не до нас
             else onMessage(ev);
@@ -1326,7 +1336,6 @@ int App::run() {
         lastPresentMs = msSince(tPresent);
         if (firstFrame) {
             sys::startupDone(); firstFrame = false; readyWait = framesOn = true; shownAt = time;
-            if (flags & homeipc::FlagOpenPads) sys::showControllers();   // «Контролери» з панелі поверх гри
         } else if (readyWait && menuSettled(frameMs)) {
             readyWait = false;
             sys::homeReady();

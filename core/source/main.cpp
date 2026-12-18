@@ -721,13 +721,13 @@ static void onHome() {
 }
 
 // ---------- команди від onyxoverlay (панель керування): підключення до служби — і є команда ----------
-enum OvCmd { OvSleep, OvSettings, OvPads, OvOff, OvReboot, OvQuiet, OvUnlock, OvCovered, OvCount };
+enum OvCmd { OvSleep, OvSettings, OvOff, OvReboot, OvQuiet, OvUnlock, OvCovered, OvCount };
 static ports::Port g_ovPort[OvCount];
 static double g_powerDeadline = -1;
 static bool g_powerOff = false;
 
 static void ovInit() {
-    const char* names[OvCount] = { ports::SLEEP, ports::SETTINGS, ports::PADS, ports::OFF, ports::REBOOT, ports::QUIET_OK, ports::UNLOCKED, ports::COVERED };
+    const char* names[OvCount] = { ports::SLEEP, ports::SETTINGS, ports::OFF, ports::REBOOT, ports::QUIET_OK, ports::UNLOCKED, ports::COVERED };
     for (int i = 0; i < OvCount; i++) {
         const Result rc = g_ovPort[i].open(names[i]);
         if (R_FAILED(rc)) log("overlay port %s: 0x%X", names[i], rc);
@@ -760,9 +760,9 @@ static void ovPoll() {
         case OvCovered: coverDone(); break;
         case OvQuiet: sleepNow(); break;                         // оверлей прибрав усе своє — можна засинати
         case OvOff: case OvReboot: powerCommand(i == OvOff); break;
-        case OvSettings: case OvPads:
-            if (g_uiReady) sendEvent(i == OvSettings ? 1010 : 1012);
-            else if (!g_uiOpen && g_hasApp) openMenu(FlagFromGame | (i == OvSettings ? FlagOpenSettings : FlagOpenPads));
+        case OvSettings:
+            if (g_uiReady) sendEvent(1010);
+            else if (!g_uiOpen && g_hasApp) openMenu(FlagFromGame | FlagOpenSettings);
             break;                                               // інакше на екрані Альбом чи hbmenu
         }
     }

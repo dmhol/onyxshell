@@ -181,9 +181,9 @@ const char* T(const char* uk) {
     { "Підключено", "Connected" },
     { "Режим польоту", "Airplane mode" },
     { "Сховати", "Hide" },
-    { "Контролери", "Controllers" }, { "Сон", "Sleep" }, { "Закрити гру", "Close game" },
+    { "Сон", "Sleep" }, { "Закрити гру", "Close game" },
     { "Налаштування", "Settings" }, { "Живлення", "Power" }, { "Автояскравість", "Auto-brightness" }, { "Режим польоту", "Airplane mode" },
-    { "Перезавантажити", "Restart" }, { "Вимкнути", "Power off" }, { "Змінити хват і порядок", "Change grip and order" },
+    { "Перезавантажити", "Restart" }, { "Вимкнути", "Power off" },
     { "Закрити гру?", "Close the game?" }, { "Ні", "No" }, { "Так", "Yes" }, { "Очистити все", "Clear all" }, { "ГБ", "GB" },
     { "Режим сну", "Sleep mode" }, { "Заряджено", "Charged" }, { "Заряджається", "Charging" }, { "Низький заряд", "Battery low" },
     { "Знімок збережено", "Screenshot saved" }, { "Знімок не вдався", "Screenshot failed" }, { "Відео збережено", "Video saved" }, { "Відео не вдалося", "Video failed" },
@@ -197,7 +197,7 @@ const char* T(const char* uk) {
 }
 
 // ---------- система ----------
-// Команди ядру onyxcore: підключення до його служби і є командою (закрити гру, сон, налаштування, живлення, контролери)
+// Команди ядру onyxcore: підключення до його служби і є командою (закрити гру, сон, налаштування, живлення)
 // Коротка плашка від onyxshell («гру видалено», «не вдалося запустити»…): один рядок у toast.txt
 std::string loadToast() {
     std::string msg;
@@ -335,9 +335,9 @@ std::string clockNow() {
 // ---------- стан панелі ----------
 // Панель керування — як швидкі налаштування Switch 2: справа на всю висоту, рядки пунктів, унизу круглі кнопки
 // налаштувань і живлення. Одна й та сама панель і в меню, і в грі; лаунчер лише відкриває її.
-// Рядки, як у швидких налаштуваннях Switch 2: сон, автояскравість, яскравість, гучність, режим польоту, контролери;
+// Рядки, як у швидких налаштуваннях Switch 2: сон, автояскравість, яскравість, гучність, режим польоту;
 // унизу — круглі кнопки налаштувань оболонки й живлення
-enum Row { RSleep, RAuto, RBright, RVol, RPlane, RPads, RSys };
+enum Row { RSleep, RAuto, RBright, RVol, RPlane, RSys };
 
 // Розмітка шару 520×720 (у пікселях екрана 1280×720)
 constexpr float LX = 1280 - gfx::W;                               // де стоїть панель на екрані
@@ -403,7 +403,7 @@ std::string sizeText(u64 b) {
 }
 
 void buildRows() {
-    ui.rows = { RSleep, RAuto, RBright, RVol, RPlane, RPads, RSys };
+    ui.rows = { RSleep, RAuto, RBright, RVol, RPlane, RSys };
     ui.row = std::clamp(ui.row, 0, std::max(0, int(ui.rows.size()) - 1));
 }
 int colsOf(int row) { return row == RSys ? (cp.button ? 3 : 2) : 1; }
@@ -440,7 +440,6 @@ struct OvPen : icons::Pen {
 #include "player_svg.hpp"
 void ico(icons::Id id, float cx, float cy, Col c, float k = 1) { OvPen p(c); icons::draw(p, id, cx, cy, 25 * k); }
 void iconPlane(float cx, float cy, Col c, float k = 1) { ico(icons::Plane, cx, cy, c, k); }
-void iconPad(float cx, float cy, Col c, float k = 1) { ico(icons::Controller, cx, cy, c, k); }
 void iconSpeaker(float cx, float cy, Col c, float k = 1) { ico(icons::Speaker, cx, cy, c, k); }
 void iconSun(float cx, float cy, Col c, float k = 1) { ico(icons::Sun, cx, cy, c, k); }
 void iconGear(float cx, float cy, Col c, float k = 1) { ico(icons::Settings, cx, cy, c, k); }
@@ -821,7 +820,7 @@ void draw(float dt) {
         circle(rx - 46 + 14 + 18 * f, cy, 11, ON);
     };
     const float RH = 62, RG = 8;
-    for (int r : { RSleep, RAuto, RBright, RVol, RPlane, RPads }) {
+    for (int r : { RSleep, RAuto, RBright, RVol, RPlane }) {
         const float pk = pressK(r), cy = y + RH / 2;
         round(X + MW * (1 - pk) / 2, y + RH * (1 - pk) / 2, MW * pk, RH * pk, R_S, CARD);
         const float ix = X + 32, tx = X + 62;
@@ -838,7 +837,6 @@ void draw(float dt) {
             iconPlane(ix, cy, INK2, 1.f); text(T("Режим польоту"), 17, Medium, tx, cy, INK);
             toggle(X + MW - 18, cy, ui.planeFill);
             break;
-        case RPads: iconPad(ix, cy, INK2, 1.f); text(T("Контролери"), 17, Medium, tx, cy, INK); break;
         default: {                                               // повзунки: яскравість; гучність — з числом рівня
             const bool vol = r == RVol;
             const float v = vol ? ui.vol : ui.bright;
@@ -1146,7 +1144,6 @@ Act activate(int row, int col) {
     case RSleep: pressFx(RSleep); osnd::play(snd::Decide); return ActSleep;
     case RAuto: pressFx(RAuto); ui.autoB = !ui.autoB; setAutoBrightness(ui.autoB); osnd::play(ui.autoB ? snd::ToggleOn : snd::ToggleOff); break;
     case RPlane: pressFx(RPlane); togglePlane(); osnd::play(ui.plane ? snd::ToggleOn : snd::ToggleOff); break;
-    case RPads: pressFx(RPads); osnd::play(snd::Decide); ports::knock(ports::PADS); return ActHide;
     case RSys: {
         const int b = sysBtn(col);
         pressFx(b == 0 ? 8 : 5 + b); osnd::play(snd::Decide);
@@ -1257,16 +1254,17 @@ int main(int argc, char** argv) {
         if (!osnd::g_ok || osnd::g_clips.empty()) osnd::init();             // файл звуків з'являється після першого старту onyxshell
     };
     // Кнопки — лише нам, гра й меню їх не бачать. Звичайний шлях — стежити за HOME, як системне вікно; відмовила система —
-    // вимикаємо ввід процесам напряму (hid:sys 503). Повертаємо завжди обидва: після стеження за HOME система сама віддавала
-    // ввід меню лише через 1–3 с (журнал: перше натискання до меню через 2 с після розблокування).
+    // вимикаємо ввід процесам напряму (hid:sys 503). Повертаємо тим самим шляхом, яким забрали: зайві виклики hid:sys для
+    // меню й гри (uLaunch і стоковий оверлей їх не роблять) лише заважають системі самій повернути їм кнопки.
+    bool tookAll = false;                                         // забрали через hid:sys 503, а не стеженням за HOME
     auto grabInput = [&] {
-        if (R_FAILED(appletBeginToWatchShortHomeButtonMessage())) takeInput(true);
+        tookAll = R_FAILED(appletBeginToWatchShortHomeButtonMessage());
+        if (tookAll) takeInput(true);
     };
     auto releaseInput = [&] {                                     // кнопки — знову грі й меню; ввід собі (для свайпу) вмикаємо наново
-        appletEndToWatchShortHomeButtonMessage();
-        takeInput(false);
-        hidsysExit(); hidsysInitialize();
-        if (!asleep) hiddenInput(true);
+        if (tookAll) { takeInput(false); tookAll = false; }
+        else appletEndToWatchShortHomeButtonMessage();
+        hiddenInput(true);
     };
     auto show = [&](int mode) {                                   // 0 панель, 1 вікно живлення, 2 вікно передачі
         const bool power = mode == 1, copy = mode == 2;
@@ -1389,13 +1387,12 @@ int main(int argc, char** argv) {
             if (lk.in) { lk.in = false; lk.a = 1; lockShow(); }   // заслінка ще проявлялась — уві сні анімацій немає
             music::pause();
             osnd::closeAudio();
-            hiddenInput(false);
-            asleep = true; touching = false;
+            asleep = true; touching = false;                      // ввід не чіпаємо: розподіл кнопок на сні й пробудженні — справа системи
             olog("sleep: quiet");
             ports::knock(ports::QUIET_OK);                        // ядро чекає на цю відповідь і лише тоді присипляє
         }
         if (pWoke.knocked() && asleep) {
-            asleep = false; hiddenInput(true);
+            asleep = false;
             lk.at = lk.polled = now;
             const bool locked = lk.on && !lk.plain;
             if (locked) {

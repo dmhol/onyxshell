@@ -17,7 +17,7 @@ Onyx Shell replaces the Switch HOME menu. It looks calm: true black for OLED scr
 ## What it does
 
 - **Recent games first.** The rest of the library, homebrew and your collections are one press of R away.
-- **Panel over your game.** Hold HOME for volume, brightness, Wi-Fi, headphones and controllers. The game doesn't pause.
+- **Panel over your game.** Hold HOME for volume, brightness, Wi-Fi and headphones. The game doesn't pause.
 - **Music while you play.** MP3s in `sd:/music`, with their own volume. The game keeps its sound.
 - **Save backups.** + on a closed game → Actions → Save data. Same format as DBI and Kefir Hub.
 - **Move games between memory and SD card**, manage updates and DLC, set a language per game. Also behind +.

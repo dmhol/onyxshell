@@ -20,7 +20,6 @@
  "service_host": [
   "onyx:slp",
   "onyx:set",
-  "onyx:pad",
   "onyx:off",
   "onyx:rbt",
   "onyx:zz",

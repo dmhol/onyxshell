@@ -106,7 +106,7 @@ struct Modal {
     bool gamePanel = false, partConfirm = false;
 };
 enum Zone { ZRow, ZDock, ZTop, ZModal, ZLock, ZSet, ZLib, ZBg };
-enum HitKind { HTile, HDock, HAvatar, HOpt, HShade, HBlock, HSetSec, HSetItem, HTopIcon, HLib, HLibTab, HGameSection, HGameCycle, HBgCard, HBgInfo };
+enum HitKind { HTile, HDock, HAvatar, HOpt, HShade, HBlock, HSetSec, HSetItem, HTopIcon, HPlaying, HLib, HLibTab, HGameSection, HGameCycle, HBgCard, HBgInfo };
 
 // Налаштування: розділи ліворуч, пункти праворуч.
 enum SetKind { SToggle, SChoice, SAction, SInfo, SVersion, SPair, SCommand };
@@ -358,6 +358,8 @@ private:
     u64 lockKey = 0; int lockN = 0; bool resumeAfterUnlock = false;
     Spring lockSp[3];
     std::string nameOf(u64 id) const { for (auto& t : tiles) if (t.g.id == id) return t.g.name; return T("гру"); }
+    bool topPill = false;                                 // у верхньому рядку фокус на пігулці «Грає», а не на профілі
+    void drawPlaying(float x, float cy);                  // пігулка «Грає» у верхньому рядку: обкладинка запущеної гри; дотик — назад у гру
     bool isActive(int idx) const {
         if (idx < 0 || idx >= int(view.size()) || !sys::game::active()) return false;
         const auto& t = tiles[view[idx]];

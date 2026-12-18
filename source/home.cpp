@@ -118,11 +118,12 @@ void App::drawTop() {
     fillCircle(acx, acy, ar + RING, rgb(0x000000, 110));                    // обводка — той самий прозорий чорний, що й капсула доку
     if (curUser >= 0 && avatars[curUser]) image(avatars[curUser], acx - ar, acy - ar, 2 * ar, 2 * ar, ar);
     else { fillCircle(acx, acy, ar, rgb(C_ROW_HI)); textCentered(firstLetter(uname), 17, Semi, acx, acy, INK); }
-    if (zone == ZTop) {
+    if (zone == ZTop && !(topPill && sys::game::active())) {
         const float fr = ar + RING + 4 + FOCUS_W;
         shimmerStroke(1.f, acx - fr, acy - fr, 2 * fr, 2 * fr, [&] { nvgCircle(vg, acx, acy, fr - FOCUS_W / 2); });
     }
     hits.push_back({ { acx - AV / 2 - 8, acy - AV / 2 - 8, AV + 16, AV + 16 }, HAvatar, 0, 0 });
+    drawPlaying(acx + AV / 2 + RING + 12, acy);
 
     // праворуч: годинник, Wi-Fi, відсоток, батарея (індикатор контролерів винесено вниз вліво, як на Switch 2)
     drawStatus(1280 - EDGE, TOP_Y, true, true);
@@ -286,7 +287,11 @@ void App::drawHints() {
         if (dockAt(di) == 4 && kefirRunning()) { add("X", T("Закрити")); add("A", T("Продовжити")); }
         else add("A", T("Відкрити"));
         break;
-    case ZTop:  add("B", T("Назад")); add("A", T("Змінити профіль")); break;
+    case ZTop:
+        add("B", T("Назад"));
+        if (topPill && sys::game::active()) { add("X", T("Закрити")); add("A", T("Продовжити")); }
+        else add("A", T("Змінити профіль"));
+        break;
     case ZModal: add("B", T("Назад")); add("A", "OK"); break;
     case ZSet:
         if (!setInItems) { add("B", T("Назад")); add("A", T("Вибрати")); }
@@ -781,6 +786,32 @@ void App::draw(float dt) {
         }
         lastFocusSig = sig; lastZone = zone;
     }
+}
+
+// Запущена гра — пігулка біля аватара: кругла обкладинка й «Грає»; та сама прозора чорна підкладка, що в обводки аватара.
+void App::drawPlaying(float x, float cy) {
+    if (!sys::game::active()) return;
+    const Image* cover = nullptr; Color tint = rgb(C_ROW_HI); std::string letter;
+    for (auto& t : tiles)
+        if (t.nro.empty() ? t.g.id == sys::game::id() && sys::game::id() != sys::kAppSlotId : activeNro(t.nro)) {
+            wantCover(t); cover = &t.icon; tint = t.tint; letter = firstLetter(t.g.name); break;
+        }
+    if (!cover) for (size_t i = 0; i < nros.size(); i++)
+        if (activeNro(nros[i].path)) { cover = i < nroIcon.size() ? &nroIcon[i] : nullptr; letter = firstLetter(nros[i].name); break; }
+    constexpr float H = 44, C = 34, PADR = 16;
+    const std::string label = T("Грає");
+    const float w = (H - C) / 2 + C + 10 + textWidth(label, 16, Medium) + PADR;
+    const float ps = pressScale("playing"), sh = H * ps, sw = w * ps, sx = x + (w - sw) / 2;
+    fillRound(sx, cy - sh / 2, sw, sh, sh / 2, rgb(0x000000, 110));
+    const float ccx = x + H / 2, cr = C / 2 * ps;
+    if (cover && *cover) image(*cover, ccx - cr, cy - cr, 2 * cr, 2 * cr, cr);
+    else { fillCircle(ccx, cy, cr, tint); if (!letter.empty()) textCentered(letter, 15, Semi, ccx, cy, INK); }
+    textMid(label, 16, Medium, x + H / 2 + C / 2 + 10, cy, INK);
+    if (zone == ZTop && topPill) {                         // фокус — та сама переливна рамка, що в аватара, по формі пігулки
+        const float g = 4 + FOCUS_W, fx = sx - g, fy = cy - sh / 2 - g, fw = sw + 2 * g, fh = sh + 2 * g;
+        shimmerStroke(1.f, fx, fy, fw, fh, [&] { nvgRoundedRect(vg, fx + FOCUS_W / 2, fy + FOCUS_W / 2, fw - FOCUS_W, fh - FOCUS_W, fh / 2 - FOCUS_W / 2); });
+    }
+    hits.push_back({ { x, cy - H / 2, w, H }, HPlaying, 0, 0 });
 }
 
 void App::lockPress(u64 key) {
