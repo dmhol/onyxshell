@@ -317,30 +317,24 @@ bool openDevice() {
     return true;
 }
 
-// На час Альбому або виходу звук закриваємо: audoutStopAudioOut + таймаут 100 мс гарантують вихід без зависань.
+// На час Альбому або виходу звук закриваємо: таймаут 100 мс у потоці гарантує вихід без зависань.
 void fadeForPower() {
     if (!devOpen) return;
     mutexLock(&audioMx); fade.start(); mutexUnlock(&audioMx);
 }
 
-// Перед закриттям інтерфейсу: дати дограти звуку дії (запуск, повернення в гру), але не довше 0,2 с
-void drain() {
-    for (int i = 0; i < 20 && devOpen; i++) {
-        mutexLock(&audioMx);
-        bool busy = false;
-        for (auto& v : voices) busy |= v.d != nullptr;
-        mutexUnlock(&audioMx);
-        if (!busy) return;
-        svcSleepThread(10'000'000ULL);
-    }
+// Інтерфейс почав закриватись: звук дії (запуск, повернення в гру) затухає, поки закривається решта, — чекати на його кінець не треба
+void fadeForClose() {
+    if (!devOpen) return;
+    mutexLock(&audioMx); fade.start(40); mutexUnlock(&audioMx);
 }
 
 void suspend() {
     if (!devOpen) return;
     audioRun.store(false, std::memory_order_relaxed);
+    threadWaitForExit(&audioThread);                          // спершу потік: він виходить на найближчому буфері (10 мс).
+    threadClose(&audioThread);                                // Після зупинки виводу буферів уже немає — він чекав би весь таймаут
     audoutStopAudioOut();
-    threadWaitForExit(&audioThread);
-    threadClose(&audioThread);
     audoutExit();
     mutexLock(&audioMx);
     for (auto& v : voices) v = {};
@@ -375,6 +369,11 @@ void play(Id id) {
 void setEnabled(bool on) { enabled = on; }
 
 void shutdown() {
+    for (int i = 0; i < 20 && devOpen; i++) {                  // решта закрилась швидше, ніж затух звук
+        mutexLock(&audioMx); const bool fading = fade.left > 0; mutexUnlock(&audioMx);
+        if (!fading) break;
+        svcSleepThread(5'000'000ULL);
+    }
     suspend();
     for (auto*& m : audioMem) { free(m); m = nullptr; }
 }

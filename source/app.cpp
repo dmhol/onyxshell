@@ -1069,7 +1069,7 @@ int App::run() {
     for (auto& u : users) avatars.push_back(u.avatarJpg.empty() ? Image{} : imageFromMemory(u.avatarJpg.data(), u.avatarJpg.size()));
     sys::startupMark("resources");
     bgs = bg::scan();
-    for (int i = 0; i < int(bgs.size()); i++) if (bgs[i].id == cfg.background) bgIndex = i;
+    bgIndex = tabBg(libTab);
     bg::apply(bgs[bgIndex]);
     sys::startupMark("background");
     sys::startScanNros();                                 // homebrew для бібліотеки — у фоні
@@ -1107,7 +1107,7 @@ int App::run() {
     sys::startWatchdog();                                 // діагностика: де застряг головний цикл, якщо застряг
     for (;;) {
         if (sys::quitRequested()) running = false;                  // просили ядро про гру чи Альбом — далі нічого не обробляємо
-        if (!running) { cfg.save(); dirty = false; sys::log("interface closing"); break; }
+        if (!running) { snd::fadeForClose(); cfg.save(); dirty = false; sys::log("interface closing"); break; }
         sys::stage("events");
         const auto handle = [this](u32 ev) {
             if (ev == 1005) powerDown(true);
@@ -1216,6 +1216,8 @@ int App::run() {
         sys::stage("prepare");
         pumpCovers();
         bgPrepare();                                          // мініатюри вбудованих фонів — у свої текстури, до кадру
+        lookThumbPoll();
+        bgSync();
         sys::stage("begin frame");
         hideUnderlay(setA > .99f && (zone == ZSet || zone == ZModal));   // та сама умова, що в draw(): налаштування закривають усе
         const auto msSince = [](u64 t) { return float(armTicksToNs(armGetSystemTick() - t)) / 1e6f; };
@@ -1248,7 +1250,9 @@ int App::run() {
     covers::stop();
     sys::cancelLoading();                                 // списки ігор і homebrew більше не потрібні — не чекати їх до кінця
     writeLockCard();
-    if (bgOpen) closeBgPicker(false);                     // зупинити потік мініатюр
+    if (bgOpen) closeBgPicker(false);
+    stopBgLoader();
+    freeImage(bgOld); freeImage(lookThumb);
     update::stop();
     bridge::finishSave(true);
     bridge::stop();
@@ -1261,7 +1265,7 @@ int App::run() {
     for (auto& a : avatars) freeImage(a);
     sys::log("exit: background");
     bg::shutdown();
-    soundsReady();                                        // сам звук закриває main() — останнім, щоб дограв, поки закривається решта
+    soundsReady();                                        // сам звук закриває main() — останнім, щоб затух, поки закривається решта
     sys::log("exit: done");
     return 0;
 }

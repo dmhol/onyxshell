@@ -69,8 +69,9 @@ void App::setLook(int tab, int code) {
 }
 
 // Вигляд вкладки — панель знизу: сітку над нею видно, і вона міняється одразу. Рядки: вмикач «Свій» (вимкнений —
-// вигляд із налаштувань), розкладка (1 · 2 · 3 ряди · сітка), плитки (малі · звичайні · великі). ↑↓ — рядок, ←→ — значення.
-// opts — для дотику: 0 вмикач, 1–4 розкладка, 5–7 розмір.
+// вигляд із налаштувань), розкладка (1 · 2 · 3 ряди · сітка), плитки (малі · звичайні · великі), фон. ↑↓ — рядок, ←→ — значення.
+// Фон від вмикача не залежить: A — вибрати, X — знову як усюди.
+// opts — для дотику: 0 вмикач, 1–4 розкладка, 5–7 розмір, 8 фон, 9 фон як усюди.
 int App::lookCode(int tab) const {
     const int c = lookOf(tab);
     return c >= 0 ? c : (cfg.libHoriz ? 100 : 0) + cfg.libRows * 10 + cfg.libSize;
@@ -88,6 +89,8 @@ void App::tabLookMenu() {
         } });
     for (int k = 0; k < 3; k++)
         m.opts.push_back({ "", "", false, [this, tab, k] { setLook(tab, lookCode(tab) / 10 * 10 + k); lookRow = 2; } });
+    m.opts.push_back({ "", "", false, [this, tab] { closeModal(); refreshBgs(); openBgPicker(tab); bgDip = .8f; } });
+    m.opts.push_back({ "", "", false, [this, tab] { setTabBg(tab, ""); lookRow = 3; } });
     lookRow = 1;
     openModal(std::move(m));
 }
@@ -97,10 +100,15 @@ void App::lookSheetPress(u64 k) {
     if (k & (HidNpadButton_B | HidNpadButton_Minus)) { snd::play(snd::Back); closeModal(); return; }
     const int row = lookRow;
     if (k & HidNpadButton_AnyUp) lookRow = std::max(0, lookRow - 1);
-    if (k & HidNpadButton_AnyDown) lookRow = std::min(2, lookRow + 1);
+    if (k & HidNpadButton_AnyDown) lookRow = std::min(3, lookRow + 1);
     if (lookRow != row) { snd::play(snd::AccFocus); return; }
     const int dir = (k & HidNpadButton_AnyRight) ? 1 : (k & HidNpadButton_AnyLeft) ? -1 : 0;
     if (lookRow == 0) { if (dir || (k & HidNpadButton_A)) { modal.opts[0].fn(); snd::play(snd::Decide); } return; }
+    if (lookRow == 3) {
+        if (k & HidNpadButton_A) { snd::play(snd::Decide); const auto open = modal.opts[8].fn; open(); }   // копія: вікно закриється
+        else if ((k & HidNpadButton_X) && ownBg(tab)) { modal.opts[9].fn(); snd::play(snd::Decide); }
+        return;
+    }
     if (!dir) return;
     if (lookRow == 1) {
         const int cur = c / 100 ? c / 10 % 10 - 1 : 3, next = cur + dir;
@@ -117,7 +125,7 @@ void App::lookSheetPress(u64 k) {
 void App::drawLookSheet(float a) {
     const int tab = libTab, c = lookCode(tab);
     const bool own = lookOf(tab) >= 0;
-    constexpr float W = 800, H = 206, X = (1280 - W) / 2, PAD = 32, SEG = 48, LBL = 148;
+    constexpr float W = 800, H = 270, X = (1280 - W) / 2, PAD = 32, SEG = 48, LBL = 148;
     const float y0 = 720 - H + 40 * (1 - a);
     fillRect(0, 0, 1280, 720, rgb(0x000000, Uint8(70 * a)));                   // сітку видно: лише легке затемнення
     hits.push_back({ { 0, 0, 1280, y0 }, HShade, 0, 0 });
@@ -154,6 +162,31 @@ void App::drawLookSheet(float a) {
     };
     seg(1, y0 + 100, "Розкладка", { "1 ряд", "2 ряди", "3 ряди", "Сітка" }, c / 100 ? c / 10 % 10 - 1 : 3, 1);
     seg(2, y0 + 164, "Плитки", { "Малі", "Звичайні", "Великі" }, c % 10, 5);
+    if (!bgs.empty()) {                                       // фон: мініатюра й назва; свій — з кнопкою повернути спільний
+        const float cy = y0 + 228, sx = X + PAD + LBL, sw = W - 2 * PAD - LBL, g = 6, th = SEG - 2 * g, tw = th * 16 / 9;
+        const bool mine = ownBg(tab) != nullptr;
+        const std::string name = T(bgs[tabBg(tab)].name.c_str());
+        textMid(T("Фон"), 17, Medium, X + PAD, cy, INK2);
+        fillRound(sx, cy - SEG / 2, sw, SEG, SEG / 2, rgb(0x000000, 90));
+        hits.push_back({ { sx, cy - SEG / 2, sw, SEG }, HOpt, 8, 0 });
+        const float ix = sx + g + 8;
+        if (lookThumb) imageFill(lookThumb, ix, cy - th / 2, tw, th, 8); else fillRound(ix, cy - th / 2, tw, th, 8, withA(rgb(0xffffff), .08f));
+        const float nx = ix + tw + 14; float right = sx + sw - 18;
+        if (mine) {
+            const int lw = textWidth(T("Як усюди"), 15, Medium); float kw = 0, kx = right - lw - 8 - 26;
+            textMid(T("Як усюди"), 15, Medium, right, cy, INK2, Right);
+            hits.push_back({ { kx - 10, cy - SEG / 2, right - kx + 28, SEG }, HOpt, 9, 0 });
+            right = kx - 12;
+            keyGlyph("X", kx, cy - 13, false, kw);
+            textMid(name, 16, Semi, nx, cy, INK, Left, int(right - nx));
+        } else {
+            textMid(T("Як усюди"), 16, Semi, nx, cy, INK);
+            const float x2 = nx + textWidth(T("Як усюди"), 16, Semi) + 12;
+            textMid(name, 16, Medium, x2, cy, INK3, Left, int(right - x2));
+        }
+        if (lookRow == 3) shimmerStroke(1.f, sx - 5, cy - SEG / 2 - 5, sw + 10, SEG + 10, [&] {
+            nvgRoundedRect(vg, sx - 5 + FOCUS_W / 2, cy - SEG / 2 - 5 + FOCUS_W / 2, sw + 10 - FOCUS_W, SEG + 10 - FOCUS_W, SEG / 2 + 5 - FOCUS_W / 2); });
+    }
     nvgRestore(vg);
 }
 
@@ -399,6 +432,7 @@ void App::nameCollection(int index, std::string key) {
     } else {
         if (cfg.mainTab == "c:" + collections[index].name) { cfg.mainTab = "c:" + name; markDirty(); }   // головна — перейменована колекція
         for (auto& e : cfg.looks) if (e.first == "c:" + collections[index].name) { e.first = "c:" + name; markDirty(); }
+        for (auto& e : cfg.tabBgs) if (e.first == "c:" + collections[index].name) { e.first = "c:" + name; markDirty(); }
         name.swap(collections[index].name);
     }
     if (!saveCollections()) {
@@ -434,7 +468,7 @@ void App::manageCollections() {
                         collections.insert(collections.begin()+idx,std::move(old));
                         notify(T("Не вдалося зберегти колекції")); return;
                     }
-                    libScrollTab.erase(libScrollTab.begin()+libTab);
+                    std::erase_if(cfg.looks, [&](const auto& e) { return e.first == "c:" + old.name; });   // вигляд і фон зникають разом із нею
                     libPrevTab = --libTab; libSwitch = 1; libScroll = libScrollTab[libTab];
                     refreshCollections();
                 }}};

@@ -17,8 +17,7 @@ int main(int, char**) {
     sys::log("exit: services");
     sys::exit();
     const u64 t = armGetSystemTick();
-    snd::drain();                // звук запуску чи повернення в гру: більшість його вже дограла, поки все закривалось
-    snd::shutdown();
+    snd::shutdown();             // звук уже затух, поки закривалось решта (snd::fadeForClose)
     sys::log("exit: sound %d ms", int(armTicksToNs(armGetSystemTick() - t) / 1'000'000ULL));
     romfsExit();
     return rc;

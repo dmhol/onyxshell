@@ -1,6 +1,7 @@
 #pragma once
 #include "gfx.hpp"
 #include <switch.h>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -21,6 +22,13 @@ constexpr const char* kDir = "sdmc:/config/onyxshell/backgrounds";
 
 std::vector<Option> scan();          // вбудовані + файли з kDir
 void apply(const Option& o);         // завантажує картинку / запускає відео
+// Зміна фону без зупинки меню: файл читається в окремому потоці, а доти лишається попередній фон
+bool prepare(const Option& o);       // false — потік ще зайнятий попереднім, спитати наступного кадру
+bool prepared();
+void applyPrepared();
+void dropCache();                    // список файлів перечитано: їх могли замінити чи видалити
+// Нинішній фон одним кадром (лише до кадру): з нього плавно проявляється новий. over — затемнення й решта поверх
+gfx::Image snapshot(int w, int h, Color ground, Color accent, Color ink, const std::function<void()>& over);
 void draw(float t, Color ground, Color accent, Color ink, bool paused);
 // Фон «Обкладинка гри»: картинку дає інтерфейс (App::pumpCovers), тут — плавна зміна однієї на іншу
 bool coverWanted();                  // вибрано саме цей фон, і попередня зміна вже завершилась

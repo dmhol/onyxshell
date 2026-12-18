@@ -5,10 +5,9 @@
 
 namespace ui {
 
-void App::applyBg() {
-    if (bgs.empty()) return;
-    bg::apply(bgs[bgIndex]);
-    cfg.background = bgs[bgIndex].id;
+void App::applyBg(int i) {
+    if (i < 0 || i >= int(bgs.size())) return;
+    cfg.background = bgs[i].id;                           // на екрані його змінить bgSync
     markDirty();
 }
 
@@ -77,7 +76,8 @@ void App::buildSettings() {
         s.items.push_back(ai);
         if (!bgs.empty()) {
             std::vector<std::string> names; for (auto& b : bgs) names.push_back(T(b.name.c_str()));
-            s.items.push_back(choice(T("Фон"), T(bgs[bgIndex].name.c_str()), [this](int d) { bgIndex = ((bgIndex + d) % int(bgs.size()) + int(bgs.size())) % int(bgs.size()); applyBg(); }, names, bgIndex));
+            const int cur = bgDefault();
+            s.items.push_back(choice(T("Фон"), T(bgs[cur].name.c_str()), [this, cur](int d) { const int n = int(bgs.size()); applyBg(((cur + d) % n + n) % n); }, names, cur));
             s.items.back().open = [this] { openBgPicker(); };   // A — екран з прев'ю, ← → — як і раніше, по черзі
         }
         SetItem dim = choice(T("Затемнення фону"), std::to_string(cfg.dim) + "%", [this](int d) { cfg.dim = std::clamp(cfg.dim + 10 * d, 0, 90); markDirty(); });
@@ -330,10 +330,7 @@ void App::openSettings() {
     settingsSwipe = navSwipe = {}; navScroll = -1; navFollow = true;
     versionTaps = 0;
     // нові файли в папці фонів підхоплюються при кожному відкритті
-    std::string cur = bgs.empty() ? cfg.background : bgs[bgIndex].id;
-    bgs = bg::scan();
-    bgIndex = 0;
-    for (int i = 0; i < int(bgs.size()); i++) if (bgs[i].id == cur) bgIndex = i;
+    refreshBgs();
     buildSettings();
     setInItems = false; sj = 0; setScroll = 0;
     zone = ZSet;

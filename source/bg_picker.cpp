@@ -13,7 +13,7 @@ constexpr float CW = 208, CH = 117, CGAP = 20, STRIP_Y = 532, VIEW_W = 1280 - 2 
 constexpr int TW = 416, TH = 234;            // мініатюри — удвічі більші за картку, щоб і на 1080p були чіткі
 constexpr int KEEP = 8;                      // мініатюри довкола фокуса; далекі звільняються
 
-enum Page { PBg = 0, PShot = 1, PFull = 2 };
+enum Page { PBg = 0, PShot = 1, PFull = 2, PLook = 3 };
 using LoadFn = std::function<bool(int&, int&, std::vector<uint8_t>&)>;
 struct Job { int gen, page, idx; LoadFn load; };
 struct Done { int gen = 0, page = 0, idx = 0, w = 0, h = 0; std::vector<uint8_t> px; bool ok = false; };
@@ -114,8 +114,86 @@ void App::freeBgThumbs() {
     freeImage(albumFull); albumFullFor = -1;
 }
 
-void App::openBgPicker() {
+// ---------- спільний фон і фони вкладок ----------
+int App::bgDefault() const {
+    for (int i = 0; i < int(bgs.size()); i++) if (bgs[i].id == cfg.background) return i;
+    return 0;
+}
+
+const std::string* App::ownBg(int tab) const {
+    if (cfg.tabBgs.empty()) return nullptr;
+    const std::string key = tabKey(tab);
+    for (const auto& [k, id] : cfg.tabBgs) if (k == key) return &id;
+    return nullptr;
+}
+
+int App::tabBg(int tab) const {
+    if (const std::string* own = ownBg(tab)) for (int i = 0; i < int(bgs.size()); i++) if (bgs[i].id == *own) return i;
+    return bgDefault();                                      // свого немає або його файл видалили з SD
+}
+
+void App::setTabBg(int tab, const std::string& id) {
+    const std::string key = tabKey(tab);
+    std::erase_if(cfg.tabBgs, [&](const auto& e) { return e.first == key; });
+    if (!id.empty()) cfg.tabBgs.push_back({ key, id });
+    markDirty();
+}
+
+void App::refreshBgs() {
+    const std::string cur = bgs.empty() ? cfg.background : bgs[bgIndex].id;
+    bgs = bg::scan(); bg::dropCache(); bgGen++;
+    bgIndex = -1;                                            // показаного файла вже немає — bgSync поставить потрібний
+    for (int i = 0; i < int(bgs.size()); i++) if (bgs[i].id == cur) bgIndex = i;
+    if (bgIndex < 0) { bgIndex = bgDefault(); bg::apply(bgs[bgIndex]); }
+    bgNext.clear();
+}
+
+void App::bgSync() {
+    if (bgs.empty() || bgOpen) return;                       // у виборі фону на екрані — прев'ю
+    const int want = tabBg(libTab);
+    if (want == bgIndex) return;
+    if (bgNext != bgs[want].id) { if (!bg::prepare(bgs[want])) return; bgNext = bgs[want].id; }
+    if (!bg::prepared()) return;                             // файл ще читається — поки що попередній фон
+    if (framesOn && zone != ZLock && setA < .5f) {           // попередній — одним кадром, далі він тане
+        const int k = pw.docked ? 3 : 2;
+        const Image was = bg::snapshot(640 * k, 360 * k, ground(), accent(), INK, [this] {
+            if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f));
+            if (bgOld) imageCover(bgOld, bgOldA);
+        });
+        freeImage(bgOld);
+        bgOld = was; bgOldA = 1;
+    }
+    bgIndex = want;
+    bg::applyPrepared();
+    bgNext.clear();
+}
+
+void App::drawBgFade(float dt) {
+    if (!bgOld) return;
+    bgOldA -= std::min(dt, 1 / 30.f) / .32f;
+    if (bgOldA <= 0) { bgOldA = 0; freeImage(bgOld); return; }
+    imageCover(bgOld, bgOldA);
+}
+
+void App::stopBgLoader() { thumbLoader.stop(); lookThumbFor.clear(); }
+
+void App::lookThumbPoll() {
+    if (bgOpen || bgs.empty() || zone != ZModal || !modal.lookSheet) return;
+    const bg::Option& o = bgs[tabBg(libTab)];
+    if (lookThumbFor != o.id) {
+        lookThumbFor = o.id; lookThumbGen++;
+        freeImage(lookThumb);
+        if (isFile(o)) thumbLoader.push({ bgGen, PLook, lookThumbGen, [o](int& w, int& h, std::vector<uint8_t>& px) { return bg::filePixels(o, 160, 90, w, h, px); } }, true);
+        else lookThumb = bg::builtinThumb(o, 160, 90, accent(), INK);
+    }
+    Done d;
+    while (thumbLoader.pop(d)) if (d.ok && d.page == PLook && d.idx == lookThumbGen) { freeImage(lookThumb); lookThumb = imageRGBA(d.w, d.h, d.px.data(), false); }
+}
+
+void App::openBgPicker(int tab) {
     if (bgs.empty()) return;
+    bgPickTab = tab; bgNext.clear();
+    if (const int cur = tab < 0 ? bgDefault() : tabBg(tab); cur != bgIndex) { bgIndex = cur; bg::apply(bgs[cur]); }   // у відкритої вкладки міг бути свій
     bgOpen = true; bgBack = false; bgAlbum = false; bgInfo = bgFree = false; bgInfoA = 0;
     bgWas = bgIndex; bgSel = bgIndex + 1; bgApplyAt = -1; bgDip = 0; bgPageA = 0;
     freeBgThumbs();
@@ -126,13 +204,12 @@ void App::openBgPicker() {
 }
 
 void App::closeBgPicker(bool keep) {
-    thumbLoader.stop();
+    stopBgLoader();
     if (keep) {
         if (bgSel > 0 && bgSel - 1 != bgIndex) { bgIndex = bgSel - 1; bg::apply(bgs[bgIndex]); }
-        cfg.background = bgs[bgIndex].id; markDirty();
-    } else if (bgIndex != bgWas && bgWas < int(bgs.size())) {
-        bgIndex = bgWas; bg::apply(bgs[bgIndex]);
-    }
+        if (bgPickTab < 0) applyBg(bgIndex);
+        else if (bgIndex != bgWas || ownBg(bgPickTab)) setTabBg(bgPickTab, bgs[bgIndex].id);   // той самий, що й був, — лишається «як усюди»
+    }                                                        // скасовано — фон вкладки поверне bgSync
     freeBgThumbs();
     albumShots.clear();
     bgOpen = bgAlbum = bgInfo = false; bgApplyAt = albumFullAt = -1;
@@ -141,7 +218,7 @@ void App::closeBgPicker(bool keep) {
 void App::rescanBgs(const std::string& previewId, const std::string& savedId) {
     thumbLoader.drop(PBg);
     for (auto& t : bgThumbs) freeImage(t.img);
-    bgs = bg::scan(); bgGen++;
+    bgs = bg::scan(); bg::dropCache(); bgGen++;
     bgIndex = bgWas = 0;
     for (int i = 0; i < int(bgs.size()); i++) { if (bgs[i].id == previewId) bgIndex = i; if (bgs[i].id == savedId) bgWas = i; }
     bgThumbs.assign(bgs.size() + 1, {});
@@ -174,9 +251,14 @@ void App::closeAlbumPage() {
     bgAlbum = bgFree = false; bgPageA = 0;
 }
 
-// назад у налаштування: keep — зберегти вибраний фон, інакше повернути попередній
+// назад, звідки відкрили (налаштування чи вигляд вкладки): keep — зберегти вибраний фон
 void App::leaveBgPicker(bool keep) {
     closeBgPicker(keep);
+    if (bgPickTab >= 0) {                                    // відкрили з вигляду вкладки — туди й назад, на той самий рядок
+        beforeModal = ZLib; zone = ZModal; bgA = 0;
+        tabLookMenu(); lookRow = 3;
+        return;
+    }
     bgBack = true; zone = ZSet;
     buildSettings();
 }
@@ -218,10 +300,11 @@ void App::deleteBg(int i) {
             closeModal();
             std::string preview = bgs[bgIndex].id, saved = bgs[bgWas].id;
             const bool wasPreview = preview == o.id, wasSaved = saved == o.id;
-            if (wasSaved) saved = bgs[0].id;
+            if (wasSaved) saved = cfg.background == o.id ? bgs[0].id : cfg.background;
             if (wasPreview) { preview = saved; for (auto& b : bgs) if (b.id == saved) bg::apply(b); }   // не тримати відкритим файл, що видаляється
             if (remove(o.path.c_str()) != 0) { snd::play(snd::Error); notify(T("Не вдалося видалити файл")); rescanBgs(preview, saved); return; }
-            if (wasSaved) { cfg.background = saved; markDirty(); }
+            if (cfg.background == o.id) { cfg.background = bgs[0].id; markDirty(); }
+            if (std::erase_if(cfg.tabBgs, [&](const auto& e) { return e.second == o.id; })) markDirty();   // вкладки з цим фоном — знову «як усюди»
             rescanBgs(preview, saved);
             if (wasPreview) bgDip = 1;
             bgApplyAt = -1;
@@ -394,7 +477,8 @@ void App::drawBgPicker(float dt) {
     shade(0, 150, .5f, 0);
     shade(380, 720, 0, .82f);
 
-    text(bgAlbum ? T("Альбом") : T("Фон"), 24, Semi, EDGE, 46, INK);
+    const std::string title = bgAlbum ? std::string(T("Альбом")) : bgPickTab < 0 ? std::string(T("Фон")) : T("Фон") + std::string(" · ") + tabName(bgPickTab);
+    text(title, 24, Semi, EDGE, 46, INK, Left, 900);
     if (!bgAlbum) {                                           // ⓘ — де лежать свої фони
         const float cx = 1280 - EDGE - 20, cy = 60;
         fillCircle(cx, cy, 20, withA(rgb(C_ROW), .55f + .4f * bgInfoA));

@@ -82,7 +82,7 @@ bool App::bridgeTools(const std::string& op) {
     if (op=="config") {
         std::string s="accent="+std::to_string(cfg.accent)+" dim="+std::to_string(cfg.dim)+
             " sounds="+std::to_string(cfg.sounds)+" haptics="+std::to_string(cfg.haptics)+
-            " sort="+std::to_string(cfg.sort)+" background="+std::to_string(bgIndex);
+            " sort="+std::to_string(cfg.sort)+" background="+std::to_string(bgDefault());
         for (int i=0;i<int(bgs.size());i++) s+="\n"+std::to_string(i)+" "+clean(bgs[i].name);
         return done(s);
     }
@@ -95,7 +95,7 @@ bool App::bridgeTools(const std::string& op) {
         else if (field=="dim" && v<=90) cfg.dim=v;
         else if (field=="sounds" && v<=1) {cfg.sounds=v;snd::setEnabled(cfg.sounds);}
         else if (field=="haptics" && v<=1) cfg.haptics=v;
-        else if (field=="background" && v<int(bgs.size())) {bgIndex=v;applyBg();}
+        else if (field=="background" && v<int(bgs.size())) applyBg(v);
         else if (field=="sort" && v<3) {
             cfg.sort=v;rebuildView();li=0;allCur=0;libScrollTab[TabAll]=0;syncSelection();
             if (libTab==TabAll) libScroll=0;

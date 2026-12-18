@@ -26,6 +26,7 @@ struct Config {
     int libSize = 2;                // розмір плиток: 0 — малі, 1 — звичайні, 2 — великі (типово)
     // свій вигляд вкладки (ключ як у mainTab): код = горизонтальна·100 + рядки·10 + розмір; немає запису — як вище
     std::vector<std::pair<std::string,int>> looks;
+    std::vector<std::pair<std::string,std::string>> tabBgs;   // свій фон вкладки: ключ вкладки — id фону; немає запису — background
     // Інтерфейс закривається перед кожною грою й стартує заново: що має це пережити
     std::string user;           // вибраний профіль (hex; після ввімкнення консолі — останній, хто грав)
     std::string updateShown;    // про яку нову версію вже сповістили
@@ -61,6 +62,10 @@ struct Config {
                 const size_t bar = v.find('|');
                 if (bar != std::string::npos) looks.push_back({ v.substr(bar + 1), atoi(v.substr(0, bar).c_str()) });
             }
+            else if (k == "tabbg") {                      // tabbg=фон|вкладка (у назві файла «|» бути не може)
+                const size_t bar = v.find('|');
+                if (bar != std::string::npos) tabBgs.push_back({ v.substr(bar + 1), v.substr(0, bar) });
+            }
             else if (k == "user") user = v;
             else if (k == "updshown") updateShown = v;
         }
@@ -76,6 +81,7 @@ struct Config {
         fprintf(f, "accent=%d\nbackground=%s\ndim=%d\nsort=%d\nhaptics=%d\nsounds=%d\nlock=%d\nlang=%d\n", accent, background.c_str(), dim, sort, haptics ? 1 : 0, sounds ? 1 : 0, lockScreen ? 1 : 0, lang);
         fprintf(f, "maintab=%s\nlibhoriz=%d\nlibrows=%d\nlibsize=%d\n", mainTab.c_str(), libHoriz ? 1 : 0, libRows, libSize);
         for (const auto& [tab, code] : looks) fprintf(f, "look=%d|%s\n", code, tab.c_str());
+        for (const auto& [tab, id] : tabBgs) fprintf(f, "tabbg=%s|%s\n", id.c_str(), tab.c_str());
         if (developer) fprintf(f, "developer=1\n");
         if (developer && bridgeEnabled) fprintf(f, "bridge=1\n");
         if (!user.empty()) fprintf(f, "user=%s\n", user.c_str());

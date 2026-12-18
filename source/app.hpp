@@ -399,7 +399,7 @@ private:
     void drawPeople(float a);
     void search();
     void dockAction(DockAct act);
-    void applyBg();
+    void applyBg(int i);                                  // фон для всіх вкладок, у яких немає свого
     void markDirty() { dirty = true; dirtyTimer = 1.f; }
 
     // --- налаштування ---
@@ -653,7 +653,21 @@ private:
     std::vector<Thumb> bgThumbs, albumThumbs;               // bgThumbs[0] — картка «З Альбому», далі — bgs
     std::vector<CapsAlbumEntry> albumShots;
     Image albumFull;
-    void openBgPicker();
+    // Фон: спільний (cfg.background) або свій у вкладки (cfg.tabBgs). bgIndex — той, що на екрані зараз
+    int bgDefault() const;
+    const std::string* ownBg(int tab) const;              // id свого фону вкладки чи nullptr — «як усюди»
+    int tabBg(int tab) const;
+    void setTabBg(int tab, const std::string& id);        // порожній id — як усюди
+    void refreshBgs();                                    // перечитати теку своїх фонів
+    void bgSync();                                        // перед кадром: показати фон відкритої вкладки
+    void drawBgFade(float dt);                            // попередній фон тане поверх нового
+    void lookThumbPoll();                                 // перед кадром: мініатюра для рядка «Фон» у вигляді вкладки
+    void stopBgLoader();
+    std::string bgNext;                                   // id фону, що готується
+    Image bgOld; float bgOldA = 0;
+    Image lookThumb; std::string lookThumbFor; int lookThumbGen = 0;
+    int bgPickTab = -1;                                   // для кого вибір: -1 — для всіх, інакше вкладка
+    void openBgPicker(int tab = -1);
     void closeBgPicker(bool keep);
     void bgPickerPress(u64 k);
     void bgFocus(int i);                                    // фокус на картці i сторінки фонів: прев'ю

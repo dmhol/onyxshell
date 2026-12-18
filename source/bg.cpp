@@ -137,7 +137,7 @@ namespace video {
                 fresh = true;
             }
             if (frames <= 1) {                                // звичайна (не анімована) картинка — декодувати раз і чекати
-                while (!stop) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                while (!stop) std::this_thread::sleep_for(std::chrono::milliseconds(10));   // коротко: на зміні фону close() чекає на потік
                 break;
             }
             WebPAnimDecoderReset(dec);
@@ -157,7 +157,7 @@ namespace video {
         th = std::thread(run, path);
     }
 
-    static void draw(float alpha) {
+    static bool draw(float alpha) {                            // false — першого кадру ще немає
         {
             std::lock_guard<std::mutex> lk(mx);
             if (fresh) {
@@ -167,6 +167,7 @@ namespace video {
             }
         }
         gfx::imageCover(img, alpha);
+        return bool(img);
     }
 }
 
@@ -180,16 +181,35 @@ static std::vector<Star> stars;
 static float frozenT = 0, lastT = 0;
 static void initStars();
 
-void apply(const Option& o) {
+// Останні фони-файли лишаються текстурами: L / R між вкладками не читає їх із SD щоразу (до 8 МБ кожен)
+constexpr size_t KEEP = 3;
+struct Kept { std::string id; gfx::Image img; };
+static std::vector<Kept> kept;                               // найсвіжіший — перший
+static std::string imageId;                                  // чия картинка зараз в image
+
+static bool isKept(const std::string& id) { return std::any_of(kept.begin(), kept.end(), [&](const Kept& k) { return k.id == id; }); }
+static gfx::Image takeKept(const std::string& id) {
+    for (auto it = kept.begin(); it != kept.end(); ++it) if (it->id == id) { const gfx::Image img = it->img; kept.erase(it); return img; }
+    return {};
+}
+static void keepImage(const std::string& next) {             // фон іде з екрана — у кеш; той самий файл перечитано — стара копія зайва
+    if (image && !imageId.empty() && imageId != next && !isKept(imageId)) kept.insert(kept.begin(), { imageId, image });
+    else gfx::freeImage(image);
+    image = {}; imageId.clear();
+    while (kept.size() > KEEP) { gfx::freeImage(kept.back().img); kept.pop_back(); }
+}
+void dropCache() { for (auto& k : kept) gfx::freeImage(k.img); kept.clear(); }
+
+static void start(const Option& o, const gfx::Image& ready) {
     gfx::setUnderlay(nullptr);
     video::close();
-    gfx::freeImage(image);
+    keepImage(o.id);
     gfx::freeImage(cover); gfx::freeImage(coverOld); coverFade = 1;
     kind = o.kind;
     coverFresh = kind == Cover;
+    image = ready;                                           // картинка; у WebP — перший кадр, поки потік не дасть свій
+    if (image) imageId = o.id;
     if (kind == Image) {
-        image = gfx::imageFromFile(o.path.c_str());
-        if (image && image.w <= 640) { gfx::Image px = gfx::imageFromFile(o.path.c_str(), true); gfx::freeImage(image); image = px; }
         if (!image) kind = Solid;
     } else if (kind == Video) {
         video::open(o.path);
@@ -198,6 +218,48 @@ void apply(const Option& o) {
     } else if (kind == Stars) {
         initStars();
     }
+}
+
+static bool isFile(const Option& o) { return o.kind == Image || o.kind == Video; }
+// маленьке (піксель-арт) — масштабуємо «по пікселях»
+static gfx::Image upload(int w, int h, const std::vector<uint8_t>& px) { return px.empty() ? gfx::Image{} : gfx::imageRGBA(w, h, px.data(), w <= 640); }
+constexpr int FILE_W = 1920, FILE_H = 1080;                  // більші файли зменшуються: екран не більший за 1080p
+
+void apply(const Option& o) {
+    gfx::Image img = takeKept(o.id);
+    if (!img && o.kind == Image) {
+        int w = 0, h = 0; std::vector<uint8_t> px;
+        filePixels(o, FILE_W, FILE_H, w, h, px);
+        img = upload(w, h, px);
+    }
+    start(o, img);
+}
+
+namespace next {
+    static std::thread th;
+    static std::atomic<bool> busy{ false };
+    static Option opt;
+    static int w = 0, h = 0;
+    static std::vector<uint8_t> px;
+}
+
+bool prepare(const Option& o) {
+    if (next::busy) return false;
+    if (next::th.joinable()) next::th.join();
+    next::opt = o; next::w = next::h = 0; next::px.clear();
+    if (isFile(o) && !isKept(o.id)) {
+        next::busy = true;
+        next::th = std::thread([] { filePixels(next::opt, FILE_W, FILE_H, next::w, next::h, next::px); next::busy = false; });
+    }
+    return true;
+}
+bool prepared() { return !next::busy; }
+void applyPrepared() {
+    if (next::th.joinable()) next::th.join();
+    gfx::Image img = takeKept(next::opt.id);
+    if (!img) img = upload(next::w, next::h, next::px);
+    start(next::opt, img);
+    next::px = {};
 }
 
 bool coverWanted() { return kind == Cover && coverFade >= 1; }
@@ -309,6 +371,8 @@ static void drawKind(Kind kind, float a, Color accent, Color ink) {
     }
 }
 
+static void paint(Color ground, Color accent, Color ink);
+
 void draw(float t, Color ground, Color accent, Color ink, bool paused) {
     video::paused = paused;
     if (coverFade < 1) {
@@ -318,11 +382,22 @@ void draw(float t, Color ground, Color accent, Color ink, bool paused) {
     // на паузі анімація завмирає, а не стрибає вперед після повернення
     if (paused) frozenT += 0; else frozenT += t - lastT;
     lastT = t;
+    paint(ground, accent, ink);
+}
 
+static void paint(Color ground, Color accent, Color ink) {
     if (kind != Contours && (kind != Topo || !gfx::topoAvailable())) gfx::fillRect(0, 0, gfx::W, gfx::H, ground);   // «Топографія» й «Контури» криють увесь екран самі
     if (kind == Image) gfx::imageCover(image);
-    else if (kind == Video) video::draw(1.f);
+    else if (kind == Video) {
+        if (!video::draw(1.f)) gfx::imageCover(image);
+    }
     else drawKind(kind, frozenT, accent, ink);
+}
+
+gfx::Image snapshot(int w, int h, Color ground, Color accent, Color ink, const std::function<void()>& over) {
+    std::function<void()> under;
+    if (kind == Topo) under = [] { gfx::drawTopoRaw(frozenT); };
+    return gfx::renderThumb(w, h, under, [&] { paint(ground, accent, ink); over(); });
 }
 
 gfx::Image builtinThumb(const Option& o, int w, int h, Color accent, Color ink) {
@@ -393,6 +468,8 @@ bool filePixels(const Option& o, int tw, int th, int& w, int& h, std::vector<uin
 }
 
 void shutdown() {
+    dropCache();
+    if (next::th.joinable()) next::th.join();
     video::close();
     gfx::freeImage(image); gfx::freeImage(cover); gfx::freeImage(coverOld);
 }

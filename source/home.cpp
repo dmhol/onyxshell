@@ -800,6 +800,7 @@ void App::draw(float dt) {
     bg::draw(time, ground(), accent(), INK, paused);
     if (zone == ZLock) { if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f)); drawLock(dt); return; }
     if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f));
+    drawBgFade(dt);
 
     // бібліотека — і є головний екран: сітка вкладки, над нею вкладки й верхній рядок
     drawLibrary(dt);
