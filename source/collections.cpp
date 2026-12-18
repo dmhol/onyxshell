@@ -131,7 +131,7 @@ void App::drawLookSheet(float a) {
     const float tx = X + W - PAD - 46, ty = y0 + 24;
     textMid(T("Свій"), 16, Medium, tx - 12, y0 + 38, INK2, Right);
     fillRound(tx, ty, 46, 28, 14, mix(rgb(C_TRACK), accent(), lookKnob));
-    fillCircle(tx + 14 + 18 * lookKnob, ty + 14, 11, INK);
+    fillCircle(tx + 14 + 18 * lookKnob, ty + 14, 11, mix(INK, knobOn(), lookKnob));
     hits.push_back({ { tx - 70, ty - 10, 116, 48 }, HOpt, 0, 0 });
     if (lookRow == 0) shimmerStroke(1.f, tx - 7, ty - 7, 60, 42, [&] { nvgRoundedRect(vg, tx - 7 + FOCUS_W / 2, ty - 7 + FOCUS_W / 2, 60 - FOCUS_W, 42 - FOCUS_W, 21 - FOCUS_W / 2); });
     // ряди-сегменти

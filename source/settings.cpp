@@ -512,7 +512,7 @@ void App::drawSettings(float dt) {
             setKnob[i] = approach(setKnob[i], it.on ? 1.f : 0.f, dt, 18);
             const float kv = setKnob[i], sx = rx - 46, sy = cy - 14;
             fillRound(sx, sy, 46, 28, 14, mix(TRK, accent(), kv));
-            fillCircle(sx + 14 + 18 * kv, sy + 14, 11, INK);
+            fillCircle(sx + 14 + 18 * kv, sy + 14, 11, mix(INK, knobOn(), kv));
             break;
         }
         case SChoice:

@@ -156,24 +156,34 @@ Image imageRGBA(int w, int h, const uint8_t* rgba, bool nearest) {
 void updateImage(const Image& img, const uint8_t* rgba) { if (img.id) nvgUpdateImage(vg, img.id, rgba); }
 void freeImage(Image& img) { if (img.id) nvgDeleteImage(vg, img.id); img = {}; }
 
-// Колір картинки для акценту: середнє з вагою за насиченістю, потім підняти яскравість і насиченість,
-// щоб колір годився для рамки фокуса на чорному тлі.
+// Колір картинки для акценту: переважний відтінок (за насиченістю і яскравістю), далі підняти яскравість і насиченість,
+// щоб колір годився для рамки фокуса на чорному тлі. Не середнє всіх кольорів: у різнобарвної обкладинки воно сіре.
 static uint32_t vividTone(const uint8_t* px, int w, int h) {
-    double r = 0, g = 0, b = 0, wsum = 0;
+    constexpr int N = 24;                                     // відтінки по 15°
+    struct Bin { double wt = 0, c[3] = {}; } bins[N];
+    int count = 0;
     for (int y = 0; y < h; y += 4)
-        for (int x = 0; x < w; x += 4) {
+        for (int x = 0; x < w; x += 4, count++) {
             const uint8_t* p = px + (size_t(y) * w + x) * 4;
-            int mx = std::max({ p[0], p[1], p[2] }), mn = std::min({ p[0], p[1], p[2] });
-            double sat = mx ? double(mx - mn) / mx : 0, wt = sat * sat * (mx / 255.0) + 1e-4;
-            r += p[0] * wt; g += p[1] * wt; b += p[2] * wt; wsum += wt;
+            const int mx = std::max({ p[0], p[1], p[2] }), mn = std::min({ p[0], p[1], p[2] }), d = mx - mn;
+            if (!d) continue;
+            const double sat = double(d) / mx, wt = sat * sat * (mx / 255.0);
+            double hue = mx == p[0] ? double(p[1] - p[2]) / d : mx == p[1] ? 2 + double(p[2] - p[0]) / d : 4 + double(p[0] - p[1]) / d;   // 0..6
+            if (hue < 0) hue += 6;
+            Bin& b = bins[int(hue / 6 * N) % N];
+            b.wt += wt;
+            for (int k = 0; k < 3; k++) b.c[k] += p[k] * wt;
         }
-    if (wsum <= 0) return 0xece8e1;
-    r /= wsum; g /= wsum; b /= wsum;
-    double mx = std::max({ r, g, b }), mn = std::min({ r, g, b });
-    if (mx < 1) return 0xece8e1;
-    double sat = (mx - mn) / mx;
-    if (sat < .18) return 0xece8e1;                           // майже сіра картинка — нейтральний світлий
-    double s = std::max(sat, .55), v = 235;                   // насиченість не нижче 55 %, яскравість висока
+    Bin best;                                                 // відтінок разом із сусідніми — колір не рветься на межі
+    for (int i = 0; i < N; i++) {
+        Bin sum;
+        for (int j : { i + N - 1, i, i + 1 }) { const Bin& b = bins[j % N]; sum.wt += b.wt; for (int k = 0; k < 3; k++) sum.c[k] += b.c[k]; }
+        if (sum.wt > best.wt) best = sum;
+    }
+    if (!count || best.wt / count < .01) return 0xece8e1;     // майже сіра картинка — нейтральний світлий
+    const double r = best.c[0] / best.wt, g = best.c[1] / best.wt, b = best.c[2] / best.wt;
+    const double mx = std::max({ r, g, b }), mn = std::min({ r, g, b });
+    const double s = std::max((mx - mn) / mx, .55), v = 235;  // насиченість не нижче 55 %, яскравість висока
     auto ch = [&](double c) { double t = (c - mn) / (mx - mn + 1e-6); return int(v * (1 - s) + v * s * t); };
     return uint32_t(ch(r)) << 16 | uint32_t(ch(g)) << 8 | uint32_t(ch(b));
 }

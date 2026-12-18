@@ -301,6 +301,8 @@ private:
 
     Color accCur = rgb(0xece8e1);                     // поточний акцент (плавно перетікає до цільового)
     Color accent() const { return accCur; }
+    // кружечок увімкненого перемикача: на світлому акценті (білий, жовтий, сіра обкладинка) — темний, інакше його не видно
+    Color knobOn() const { return .299f * accCur.r + .587f * accCur.g + .114f * accCur.b > 205 ? rgb(C_INK_DARK) : INK; }
     void updateAccent(float dt) {
         Color tgt = rgb(ACCENTS[std::clamp(cfg.accent, 0, ACCENT_N - 1)]);
         if (cfg.accent == ACCENT_GAME) {
