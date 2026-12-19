@@ -234,7 +234,7 @@ void App::drawHints() {
             const bool active = libraryActive();
             add("+", T("Опції"));
             if (active) add("X",T("Закрити"));
-            add("A", active ? T("Продовжити") : homebrewSelected() ? T("Відкрити") : T("Запустити"));
+            add("A", active ? T("Продовжити") : T("Запустити"));
         } else if (collOf(libTab) >= 0) add("A",T("Змінити склад"));
         break;
     case ZLock: break;
