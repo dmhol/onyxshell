@@ -70,7 +70,6 @@ void shutdown();
 
 bool keyboard(std::string& inout, const char* guide);
 Result showControllers();
-u64 appletPoolFreeMB();                    // вільно в пулі програм (меню, оверлей, системні вікна)
 Result showAlbum();                       // Альбом відкриває саме меню й чекає, поки його закриють (як контролери)
 // Поки відкрите системне вікно (клавіатура, Альбом, контролери…), викликається цей «насос» повідомлень;
 // якщо він повертає true (натиснуто HOME) — вікно просимо закритися, як у стандартному меню.
@@ -126,10 +125,10 @@ void vibratePress();
 void vibrateUpdate();                     // кожен кадр: гасить вібрацію після короткого імпульсу
 
 void init();
-void exit();
 
 void log(const char* fmt, ...);
 std::string nroTitle(const char* path);
+bool nroAssets(FILE* f, u32& size, u8 (&aset)[0x38]);   // розмір програми .nro і заголовок ASET за нею
 // Homebrew для бібліотеки: усі .nro у sdmc:/switch і на рівень глибше (як hbmenu / Kefir Hub). Шукаються у фоновому потоці.
 struct Nro { std::string path, name; std::vector<u8> iconJpg; u64 size = 0, mtime = 0; bool same = false; };   // mtime — дата файлу (для сортування ще не запущених)
 // Пошук іде у фоні. Файли з тим самим шляхом і розміром, що в prev, не перечитуються: такий запис повертається
@@ -158,7 +157,7 @@ namespace game {
     int  start(u64 id, u8 startupUser, AccountUid user = {});   // user — уже вибраний профіль; 1 — запущено, 0 — скасовано, -1 — помилка
     bool active();                        // гра запущена (на екрані чи призупинена)
     u64  id();
-    bool resume();                        // повернутися в гру: ядро віддасть їй екран, коли інтерфейс закриється
+    void resume();                        // повернутися в гру: ядро віддасть їй екран, коли інтерфейс закриється
     void close();                         // закрити гру
     int  poll();                          // -1 — нічого; інакше гра завершилась (код причини)
 }
@@ -177,7 +176,7 @@ void startupDone();
 bool popEvent(u32& ev);                   // наступне повідомлення системи від ядра (номери — як у am; 1005/1006 — вимкнути/перезавантажити)
 void homeReady();
 void parkUntilShown();                    // меню живе, але не на екрані: повертається, коли ядро показує його знову
-u64  homeFlags();                         // homeipc::FlagBoot / FlagAfterAlbum — з чим ядро нас запустило
+u64  homeFlags();                         // homeipc::FlagBoot / FlagAfterHomebrew — з чим ядро нас запустило
 u64  homeArg();                           // для FlagGameFailed — id гри, для FlagStartFailed — код помилки
 bool quitRequested();                     // інтерфейс має закритися (Альбом чи hbmenu відкриються після нас)
 }

@@ -5,7 +5,7 @@
 #include "CMemPool.h"
 
 // onyxshell: пам'ять блоків — з графічної ділянки (gfx_arena.cpp), яку можна цілком віддати системі; nullptr — deko3d бере сам
-extern "C" void* onyxGpuStorage(uint32_t size, uint32_t align);
+#include "../../gfx_arena.hpp"
 
 inline auto CMemPool::_newSlice() -> Slice*
 {

@@ -12,6 +12,6 @@ bool dead();                                  // потік меню скінч�
 void toCore(const homeipc::Msg& m);
 bool fromCore(homeipc::Msg& m);
 void park();                                  // сказати ядру, що завмерли
-bool takeInit(homeipc::Msg& m, u64 ns);       // дочекатись, поки покажуть знову
+homeipc::Msg waitInit();                      // дочекатись, поки покажуть знову
 bool onUiThread();
 }

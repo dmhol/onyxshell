@@ -23,9 +23,8 @@ static Thread thread; static bool started = false;
 static bool mountRomfs() {
     FILE* f = fopen(homeipc::UI_NRO, "rb");
     if (!f) return false;
-    u32 size = 0; u8 aset[0x38] = {}; u64 off = 0;
-    const bool ok = fseek(f, 0x18, SEEK_SET) == 0 && fread(&size, 4, 1, f) == 1 && fseek(f, size, SEEK_SET) == 0 &&
-                    fread(aset, sizeof aset, 1, f) == 1 && memcmp(aset, "ASET", 4) == 0;
+    u32 size = 0; u8 aset[0x38]; u64 off = 0;
+    const bool ok = sys::nroAssets(f, size, aset);
     fclose(f);
     if (!ok) return false;
     memcpy(&off, aset + 0x28, 8);
@@ -63,10 +62,10 @@ bool fromCore(Msg& m) { return pop(in, m); }
 bool parked() { return isParked; }
 bool dead() { return isDead; }
 void park() { isParked = true; }
-bool takeInit(Msg& m, u64 ns) {
+Msg waitInit() {
     for (;;) {
-        { std::lock_guard<std::mutex> lk(mx); if (hasInit) { m = init; hasInit = false; return true; } }
-        if (R_FAILED(waitSingle(waiterForUEvent(&wake), ns))) return false;
+        { std::lock_guard<std::mutex> lk(mx); if (hasInit) { hasInit = false; return init; } }
+        waitSingle(waiterForUEvent(&wake), UINT64_MAX);
     }
 }
 bool onUiThread() { return armGetTls() == uiTls.load(); }

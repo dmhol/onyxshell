@@ -239,9 +239,16 @@ class Tests(unittest.TestCase):
             m.invoke("onyx_save",{"action":"backup","index":2,"title_id":"a"*16})
             req.assert_called_with("save backup AAAAAAAAAAAAAAAA 2")
 
-    @unittest.skipUnless((m.ROOT/"onyxshell.nro").exists(),"Build UI first")
+    @unittest.skipUnless((m.ROOT/"onyxshell.nro").exists() and (m.ROOT/"core"/"onyxcore.nsp").exists(),"Build core and UI first")
     def test_deploy(self):
         build=m.read_build()
+        core,=struct.unpack_from("<I",build,4)
+        self.assertEqual(build[:4],b"OXB1")
+        self.assertEqual(build[8:8+core],(m.ROOT/"core"/"onyxcore.nsp").read_bytes())
+        self.assertEqual(build[8+core:],(m.ROOT/"onyxshell.nro").read_bytes())
+        for bad in (b"",build[8+core:],b"PFS0"+b"\0"*0x200):
+            with self.assertRaises(ValueError): m.check_core(bad)
+        with self.assertRaises(ValueError): m.check_resources(build[8:8+core])
         digest=hashlib.sha256(build).hexdigest().encode()
         with patch.object(m,"request",return_value=b"pending "+digest) as req:
             m.invoke("onyx_deploy",{})

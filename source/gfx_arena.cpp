@@ -9,7 +9,7 @@
 namespace {
 constexpr u64 RESERVE = 256ull << 20;        // адреси під ділянку; самі сторінки беруться в міру потреби
 constexpr u64 STEP = 2ull << 20;             // беремо сторінки шматками по 2 МБ
-u64 base = 0, used = 0, mapped = 0, peak = 0;
+u64 base = 0, used = 0, mapped = 0;
 // для журналу: що сталось з останнім виділенням (ділянка лишалась порожньою — треба знати, на якому кроці)
 u64 aliasAddr = 0, aliasSize = 0; u32 calls = 0, served = 0; Result lastRc = 0; const char* lastFail = "";
 
@@ -46,7 +46,6 @@ extern "C" void* onyxGpuStorage(uint32_t size, uint32_t align) {
         mapped = need;
     }
     used = off + size; served++;
-    if (mapped > peak) peak = mapped;
     return (void*)(base + off);
 }
 

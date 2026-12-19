@@ -2,8 +2,8 @@
 // Система сама запускає його на старті й шле йому утримання HOME (21), утримання живлення (23/24), коротке HOME (20)
 // і сповіщення ovln (гучність, заряд, знімки). Поруч з Ultrahand / Tesla, нічого в них не змінюючи.
 // Відкат: python tools/home.py off або видалити теку atmosphere/contents/010000000000100C — повернеться системний оверлей.
-// Відкрити: утримати HOME у грі (onyxshell як HOME-меню подає сигнал через службу «onyx:ov») або свайп униз від верхнього краю (як в Android).
-// Сховати: B, свайп угору, HOME, кнопка живлення, торкання поза панеллю. Це єдина панель керування — і в меню, і в грі.
+// Відкрити: утримати HOME (onyxshell як HOME-меню подає сигнал через службу «onyx:ov») або кнопка − у меню.
+// Сховати: B, свайп управо, HOME, кнопка живлення, торкання поза панеллю. Це єдина панель керування — і в меню, і в грі.
 #include <switch.h>
 #include <sys/stat.h>
 #include "../../source/dates.hpp"
@@ -341,6 +341,7 @@ enum Row { RSleep, RAuto, RBright, RVol, RPlane, RSys };
 
 // Розмітка шару 520×720 (у пікселях екрана 1280×720)
 constexpr float LX = 1280 - gfx::W;                               // де стоїть панель на екрані
+constexpr float PX = (1280 - gfx::W) / 2.f;                        // вікно живлення — по центру
 constexpr float MX0 = 22, MX1 = gfx::W - 22, MW = MX1 - MX0;
 
 struct Hit { float x, y, w, h; int kind, row, col; };          // kind: 0 пункт, 2 пункт живлення
@@ -361,6 +362,9 @@ struct Ui {
     std::vector<Hit> hits;
     int dragRow = -1;
 } ui;
+// Де на екрані смуга того, що зараз відкрите
+float layerX() { return ui.power && !ui.copy ? PX : LX; }
+void openPower() { ui.power = true; ui.prow = 0; ui.ringInit = false; ui.slide = { 0, 0 }; }   // з панелі — картка з'являється сама
 float pressK(int k) { return 1.f + ui.press[k].x * .03f; }      // масштаб кнопки, що «підстрибує»
 void pressFx(int k) { ui.press[k].v = -2.5f; }
 
@@ -526,17 +530,22 @@ void focusRing(float rt[5], bool has, float dt) {
                        style::SHIMMER_HA, w * .5f, h * .35f);
 }
 
-// ---------- вікно живлення (утримання кнопки живлення або значок на смузі) ----------
+// ---------- вікно живлення (утримання кнопки живлення або значок на панелі): картка по центру екрана ----------
+namespace pw {
+constexpr float W = 400, PAD = 18, ROW = 72, GAP = 12, H = 2 * PAD + 3 * ROW + 2 * GAP;
+constexpr float X = (gfx::W - W) / 2, Y = (gfx::H - H) / 2;       // у смузі 520×720, що стоїть посередині екрана
+}
+
 void drawPower(float dt) {
     setActiveRows(gfx::H);
     begin();
     ui.hits.clear();
-    const float ox = (1 - ui.slide.x) * (gfx::W + 40);
-    rect(ox, 0, gfx::W, gfx::H, PANEL);
-    rect(ox, 0, 1, gfx::H, LINE);
+    const float k = std::clamp(ui.slide.x, 0.f, 1.f), oy = (1 - k) * 18;
+    round(pw::X, pw::Y + oy, pw::W, pw::H, R_L, PANEL);
+    roundStroke(pw::X, pw::Y + oy, pw::W, pw::H, R_L, 1, LINE);   // тонкий край — щоб картку було видно й на темній грі
     const char* names[3] = { "Режим сну", "Перезавантажити", "Вимкнути" };
-    const float h = 76, gap = 12, x = ox + 22, w = gfx::W - 44;
-    float y = (gfx::H - (3 * h + 2 * gap)) / 2, rt[5] = {};
+    const float x = pw::X + pw::PAD, w = pw::W - 2 * pw::PAD, h = pw::ROW;
+    float y = pw::Y + pw::PAD + oy, rt[5] = {};
     for (auto& sp : ui.press) sp.step(0, dt, 6.f, .45f);
     for (int i = 0; i < 3; i++) {
         const float pk = pressK(9 + i);
@@ -546,9 +555,11 @@ void drawPower(float dt) {
         text(T(names[i]), 20, Medium, x + 72, iy, INK);
         if (ui.prow == i) { rt[0] = x - 6; rt[1] = y - 6; rt[2] = w + 12; rt[3] = h + 12; rt[4] = R_S + 6; }
         ui.hits.push_back({ x, y, w, h, 2, i, 0 });
-        y += h + gap;
+        y += h + pw::GAP;
     }
+    if (k < 1) ui.ringInit = false;                               // поки картка з'являється, рамка їде разом із нею
     focusRing(rt, true, dt);
+    fade(k);
     end();
 }
 
@@ -1149,7 +1160,7 @@ Act activate(int row, int col) {
         pressFx(b == 0 ? 8 : 5 + b); osnd::play(snd::Decide);
         if (b == 0) { ui.copy = true; cp.autoOpened = false; ui.ringInit = false; break; }   // вікно передачі файлів
         if (b == 1) { ports::knock(ports::SETTINGS); return ActHide; }     // налаштування оболонки
-        ui.power = true; ui.prow = 0; ui.ringInit = false;            // вікно живлення — тут же
+        openPower();
         break;
     }
     }
@@ -1163,7 +1174,7 @@ Act powerAction(int i) {
     return ActHide;
 }
 
-void drawCurrent(float dt) { if (ui.copy) drawCopy(dt); else if (ui.power) drawPower(dt); else if (player.open) drawMusic(dt,music::view(),false); else draw(dt); }
+void drawCurrent(float dt) { gfx::setLayerX(layerX()); if (ui.copy) drawCopy(dt); else if (ui.power) drawPower(dt); else if (player.open) drawMusic(dt,music::view(),false); else draw(dt); }
 
 Act handleButtons(u64 down) {
     if (ui.copy) {
@@ -1213,8 +1224,7 @@ int main(int argc, char** argv) {
     rotateLog("overlay");
     olog("onyxoverlay start (system overlay)");
     startDog();
-    // Ввід поверх гри потрібен схованій панелі лише заради свайпу від краю екрана. Стоковий оверлей так не робить ніколи,
-    // тож на час сну вимикаємо його (onyx:sl / onyx:wk): система засинає й прокидається в тому самому стані, що зі стоковим.
+    // Ввід собі лишається ввімкненим і в схованої панелі: саме в такому стані перевірено блокування й сон
     bool asleep = false;
     auto hiddenInput = [&](bool on) { hidsysEnableAppletToGetInput(on); };
     hiddenInput(true);
@@ -1239,10 +1249,10 @@ int main(int argc, char** argv) {
     const bool okPower = R_SUCCEEDED(hidsysAcquireSleepButtonEventHandle(&powerEv, false));
 
     bool lockTouch = false;
-    bool visible = false, closing = false, gfxOk = false, touching = false, edgeSwipe = false, buzz = true;
+    bool visible = false, closing = false, gfxOk = false, touching = false, buzz = true;
     float lastBright = -1; u64 brightPoll = 0, brightOwnAt = 0;
     float t0x = 0, t0y = 0, tx = 0, ty = 0;
-    u64 lastTick = armGetSystemTick(), refreshTick = 0, touchStart = 0, shownAt = 0;
+    u64 lastTick = armGetSystemTick(), refreshTick = 0, shownAt = 0;
     bool dirty = true;
     std::string lastSig;
 
@@ -1261,7 +1271,7 @@ int main(int argc, char** argv) {
         tookAll = R_FAILED(appletBeginToWatchShortHomeButtonMessage());
         if (tookAll) takeInput(true);
     };
-    auto releaseInput = [&] {                                     // кнопки — знову грі й меню; ввід собі (для свайпу) вмикаємо наново
+    auto releaseInput = [&] {                                     // кнопки — знову грі й меню; ввід собі вмикаємо наново
         if (tookAll) { takeInput(false); tookAll = false; }
         else appletEndToWatchShortHomeButtonMessage();
         hiddenInput(true);
@@ -1269,7 +1279,7 @@ int main(int argc, char** argv) {
     auto show = [&](int mode) {                                   // 0 панель, 1 вікно живлення, 2 вікно передачі
         const bool power = mode == 1, copy = mode == 2;
         cp.autoOpened = false;
-        if (visible) { if (ui.power != power || ui.copy != copy) { ui.power = power; ui.copy = copy; ui.prow = 0; ui.ringInit = false; dirty = true; } return; }
+        if (visible) { if (ui.power != power || ui.copy != copy) { if (power) openPower(); ui.power = power; ui.copy = copy; ui.prow = 0; ui.ringInit = false; dirty = true; } return; }
         if (!gfxOk) { gfxOk = gfx::init(); olog("gfx init: %s%s%s", gfxOk ? "ok" : "FAILED at ", gfx::g_why, gfx::g_fullLayer ? " (applet layer)" : ""); }   // шар — коли панель уперше потрібна
         if (!gfxOk || lk.on) return;                              // заблоковано: панель — після розблокування
         asleep = false;                                           // панель відкривають — отже, вже прокинулись
@@ -1277,7 +1287,6 @@ int main(int argc, char** argv) {
         vui.on = false; closing = false;
         if (lui.on) { lui.on = false; launchHide(); }
         if (!player.open || power || copy) osnd::play(snd::DialogOpen);
-        gfx::setLayerX(LX);
         visible = true; ui.slide = { 0, 0 }; ui.ringInit = false; ui.row = 0; ui.col = 0;
         ui.power = power; ui.copy = copy; ui.prow = 0;
         if (!power && !copy && player.open) player.unavailable=!music::scan();
@@ -1542,17 +1551,17 @@ int main(int argc, char** argv) {
         if (powerHit) eventClear(&powerEv);
         if ((homeHit || powerHit) && armTicksToNs(now - shownAt) > 1'500'000'000ULL) { hide(); continue; }   // не те натискання, що відкрило
 
-        // дотик: свайп від правого краю відкриває, свайп управо по панелі — ховає, торкання поза панеллю — ховає
+        // дотик: свайп управо по панелі чи торкання поза нею — ховає. Відкрити панель дотиком не можна
         ostage("input: touch");
         HidTouchScreenState ts{};
         const bool touchNow = hidGetTouchScreenStates(&ts, 1) && ts.count > 0;
         ostage("input: touch handling");
         static int listOrigin=0;
-        if (touchNow) {
+        if (!visible) touching = false;                           // дотик до гри чи меню — не наш
+        else if (touchNow) {
             tx = ts.touches[0].x; ty = ts.touches[0].y;
             if (!touching) {
-                touching = true; t0x = tx; t0y = ty; touchStart = now; ui.dragRow = -1;
-                edgeSwipe = !visible && t0x > 1280 - 24;
+                touching = true; t0x = tx; t0y = ty; ui.dragRow = -1;
                 if (visible && player.open && !ui.power && !ui.copy && tx>=LX+MX0 && tx<=LX+MX1) {
                     if (ty>=pl::WAVE_TOP && ty<pl::WAVE_BOT) ui.dragRow=20;
                     if (ty>=pl::VOL_Y && ty<=pl::VOL_Y+pl::VOL_H) ui.dragRow=21;
@@ -1562,8 +1571,7 @@ int main(int argc, char** argv) {
                     for (auto& h : ui.hits)
                         if (h.kind == 0 && (h.row == RBright || h.row == RVol) && h.col == 0 && tx - LX >= h.x && tx - LX <= h.x + h.w && ty >= h.y && ty <= h.y + h.h) ui.dragRow = h.row;
             }
-            if (edgeSwipe && t0x - tx > 70 && armTicksToNs(now - touchStart) < 800'000'000ULL) { edgeSwipe = false; show(0); continue; }
-            if (visible && ui.dragRow < 0 && t0x > LX && tx - t0x > 90 && std::fabs(ty - t0y) < 120) { hide(); touching = false; continue; }
+            if (visible && !ui.power && ui.dragRow < 0 && t0x > LX && tx - t0x > 90 && std::fabs(ty - t0y) < 120) { hide(); touching = false; continue; }
             if (visible && player.open && !ui.copy && !ui.power && t0x>=LX && t0y>=pl::LIST_Y && std::fabs(ty-t0y)>14) {
                 auto v=music::view();
                 if (v.count>pl::ROWS) {
@@ -1669,11 +1677,8 @@ int main(int argc, char** argv) {
                 gfx::waitVsync();
                 continue;
             }
-            if (!touchNow) touching = false;
-            // дотик події не має: поки екран під рукою, дивимось на нього 30 разів на секунду (це лише читання спільної пам'яті).
-            // У доку, уві сні чи без вводу — тільки яскравість, 4 рази на секунду
-            const bool watchTouch = !asleep && appletGetOperationMode() == AppletOperationMode_Handheld;
-            idle(touching ? 10'000'000 : cp.polling || watchTouch ? 33'000'000 : 250'000'000);
+            // сигнали й повідомлення будять одразу; за годинником — лише передача файлу і яскравість (4 рази на секунду)
+            idle(cp.polling ? 33'000'000 : 250'000'000);
             continue;
         }
 
@@ -1686,10 +1691,11 @@ int main(int argc, char** argv) {
                 player.preview=-1;
             }
             if (ui.dragRow < 0 && std::fabs(tx - t0x) < 14 && std::fabs(ty - t0y) < 14) {
-                if (tx < LX) act = ActHide;                            // торкання поза панеллю
+                const float lx = tx - layerX();
+                const bool outside = ui.power ? lx < pw::X || lx > pw::X + pw::W || ty < pw::Y || ty > pw::Y + pw::H : lx < 0;
+                if (outside) act = ActHide;                            // торкання поза панеллю чи карткою
                 else for (int i = int(ui.hits.size()) - 1; i >= 0; i--) {
                     const Hit& h = ui.hits[i];
-                    const float lx = tx - LX;
                     if (lx < h.x || ty < h.y || lx > h.x + h.w || ty > h.y + h.h) continue;
                     if (h.kind==3 || h.kind==4) player.tick=true; else haptics::press();
                     if (h.kind==3) musicTab(h.row!=0);

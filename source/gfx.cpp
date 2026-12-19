@@ -159,12 +159,9 @@ bool acquire() {
     if (vg) return true;
     const u64 t0 = armGetSystemTick();
     const bool ok = init();
-    char arena[200]; gfxArenaDescribe(arena, sizeof arena);
-    sys::log("gfx: acquired %s in %d ms, arena %lu MB (%s)", ok ? "ok" : "FAILED", int(armTicksToNs(armGetSystemTick() - t0) / 1'000'000ULL),
-             (unsigned long)(gfxArenaMapped() >> 20), arena);
+    sys::log("gfx: acquired %s in %d ms", ok ? "ok" : "FAILED", int(armTicksToNs(armGetSystemTick() - t0) / 1'000'000ULL));
     return ok;
 }
-bool released() { return vg == nullptr; }
 void setDocked(bool value) { if (value != docked) { docked = value; resizePending = true; } }
 void setUnderlay(std::function<void()> f) { g_underlay = std::move(f); }
 void hideUnderlay(bool on) { g_underlayHidden = on; }

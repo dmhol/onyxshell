@@ -469,6 +469,7 @@ void App::manageCollections() {
                         notify(T("Не вдалося зберегти колекції")); return;
                     }
                     std::erase_if(cfg.looks, [&](const auto& e) { return e.first == "c:" + old.name; });   // вигляд і фон зникають разом із нею
+                    markDirty();
                     libPrevTab = --libTab; libSwitch = 1; libScroll = libScrollTab[libTab];
                     refreshCollections();
                 }}};

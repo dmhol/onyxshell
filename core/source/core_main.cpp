@@ -35,7 +35,6 @@ u32 __nx_fs_num_sessions = 3;
 TimeServiceType __nx_time_service_type = TimeServiceType_Menu;
 void __nx_win_init(void);
 
-// Ядру потрібно кілька мегабайт; решту спільної пам'яті отримують інтерфейс і системні вікна.
 extern char* fake_heap_start;
 extern char* fake_heap_end;
 void __libnx_initheap(void) {
@@ -47,8 +46,8 @@ void __libnx_initheap(void) {
     fake_heap_end = (char*)addr + size;
 }
 
-// Лише потрібні служби. Стандартний старт libnx відкриває ще й службу часу (і hid): з'єднань у неї мало,
-// і без вільного Kefir Hub у режимі гри падав на старті (2345-0038, InitFail_Time).
+// Лише потрібні служби. Стандартний старт libnx тримав би ще й службу часу (меню відкриває її лише на час показу):
+// з'єднань у неї мало, і без вільного Kefir Hub у режимі гри падав на старті (2345-0038, InitFail_Time).
 void __appInit(void) {
     if (R_FAILED(smInitialize())) diagAbortWithResult(MAKERESULT(Module_Libnx, LibnxError_InitFail_SM));
     if (R_SUCCEEDED(setsysInitialize())) {
@@ -97,10 +96,21 @@ static void dogLoop(void*) {
         else if (ms <= 2000 && stuck) { stuck = false; log("watchdog: core moving again"); }
     }
 }
+// На іншому ядрі процесора й з вищим пріоритетом, як у меню й оверлеї: інакше сторож стоїть разом із тим, за ким стежить
 static void startWatchdog() {
-    Result rc = threadCreate(&g_dog, dogLoop, nullptr, nullptr, 0x4000, 0x2C, -2);
-    if (R_SUCCEEDED(rc)) rc = threadStart(&g_dog);
-    if (R_FAILED(rc)) log("watchdog: 0x%X", rc);
+    for (int core : { 1, 2, -2 }) {
+        if (R_FAILED(threadCreate(&g_dog, dogLoop, nullptr, nullptr, 0x4000, 0x20, core))) continue;
+        if (R_SUCCEEDED(threadStart(&g_dog))) { log("watchdog: core %d", core); return; }
+        threadClose(&g_dog);
+    }
+    log("watchdog: not started");
+}
+
+// Головний потік — вище за звичайні потоки гри (0x2C): Hades, поки вантажиться, займає процесорне ядро 0 на 12–16 с, і HOME та
+// кнопка живлення весь цей час чекали. Потік цей майже весь час спить, грі він не заважає. Потік меню лишається на 0x2C.
+static void raisePriority() {
+    const Result rc = svcSetThreadPriority(CUR_THREAD_HANDLE, 0x20);
+    log("main thread priority: 0x%X", rc);
 }
 
 static double nowSec() { return double(armTicksToNs(armGetSystemTick()) / 1000000ULL) / 1000.0; }
@@ -221,13 +231,12 @@ static void closeGame() {
     forgetGame();
 }
 
-// ---------- вікна: інтерфейс і Альбом ----------
-static AppletId g_windowId = AppletId_LibraryAppletPhotoViewer;
+// ---------- вікна: меню, вибір мережі, homebrew ----------
+static AppletId g_windowId = AppletId_LibraryAppletMiiEdit;   // яке вікно ядра: мережа чи homebrew (слот редактора Mii)
 static AppletHolder g_window;
 static bool g_uiOpen = false, g_uiReady = false, g_windowOpen = false, g_windowPending = false;
 static double g_uiStartedAt = 0, g_uiExitAskedAt = -1;
 static int g_uiQuickFails = 0;
-static bool g_homebrew = false;                    // у вікні інтерфейсу зараз hbmenu чи інша .nro (onyxloader поверне інтерфейс після неї)
 static bool g_front = false;                       // ядро (HOME) на передньому плані — повідомлення 1 / 2
 enum After { AfterNothing, AfterStart, AfterResume };
 static After g_after = AfterNothing;               // що зробити, коли інтерфейс закриється
@@ -239,7 +248,6 @@ static int g_menuTries = 0;
 static bool g_asleep = false, g_wokeByHome = false;   // заснули без інтерфейсу: сон і пробудження веде саме ядро
 static bool g_bootMarked = false;
 static double g_readyAt = -1;
-static const char* kWantAlbum = "sdmc:/config/onyxshell/want_album";
 
 static void send(const Msg& m) { if (g_uiOpen) uiport::toUi(m); }
 static void sendEvent(u64 ev) { Msg m; m.kind = AmEvent; m.a = ev; send(m); }
@@ -247,8 +255,8 @@ static void reply(u64 v) { Msg m; m.kind = Reply; m.a = v; send(m); }
 
 // ---------- onyxloader без постійної підміни редактора Mii ----------
 // Atmosphère дозволяє на мить віддати системі код для програми («зовнішній код», ldr:shel 65000 / 65001).
-// Ядро реєструє onyxloader для слоту редактора Mii лише на час створення вікна інтерфейсу і саме роздає його файли
-// (з config/onyxshell/onyxloader.nsp). Решту часу редактор Mii — справжній. Що запускати, onyxloader отримує
+// Ядро реєструє onyxloader для слоту Альбому лише на час створення вікна homebrew і саме роздає його файли
+// (з config/onyxshell/onyxloader.nsp). Решту часу Альбом — справжній. Що запускати, onyxloader отримує
 // як аргументи програми (ldr:shel SetProgramArguments), без файла-запиту.
 // Системний завантажувач у такої файлової системи лише відкриває файли й читає їх: обслуговуємо OpenFile, Read, GetSize.
 // Слот Альбому — як у uLaunch, OmniLaunch і SwitchU. Справжній Альбом від цього не страждає: система сама прибирає
@@ -350,7 +358,7 @@ static void ecsServe(void*) {
     log("loader code: server done");
 }
 
-// Перед створенням вікна інтерфейсу: віддати onyxloader системі й передати, що йому запускати.
+// Перед створенням вікна homebrew: віддати onyxloader системі й передати, що йому запускати.
 static bool loaderBegin(const char* nro) {
     if (!g_ldrOk) g_ldrOk = R_SUCCEEDED(ldrShellInitialize());
     if (!g_ldrOk || (g_nsp.empty() && !loadLoaderNsp())) { log("loader code: not available (ldr %d, nsp %d)", int(g_ldrOk), int(!g_nsp.empty())); return false; }
@@ -370,7 +378,7 @@ static bool loaderBegin(const char* nro) {
     return true;
 }
 
-// Після старту вікна: прибрати свій код і аргументи — наступне відкриття редактора Mii (наприклад, грою) буде справжнім.
+// Після старту вікна: прибрати свій код і аргументи — наступне відкриття Альбому буде справжнім.
 static void loaderEnd() {
     Result rc = serviceDispatchIn(ldrShellGetServiceSession(), 65001, kUiSlot);
     const char none[1] = { 0 };
@@ -397,6 +405,18 @@ static void applyUiUpdate() {
     log("ui: new version applied: %d", r);
 }
 
+// Нова onyxshell.nro не дійшла до Ready — повернути попередню
+static void restorePreviousUi() {
+    if (!uiTrial || access(uiBackup, F_OK) != 0) return;
+    constexpr char failed[] = "sdmc:/config/onyxshell/onyxshell.nro.failed";
+    remove(failed);
+    if (rename(UI_NRO, failed) == 0) {
+        if (rename(uiBackup, UI_NRO) != 0) rename(failed, UI_NRO);
+        else log("ui: restored previous build after failure before Ready");
+    }
+    uiTrial = false;
+}
+
 // onyxloader постійно в слоті редактора Mii (так на Kefir, де зареєстрований код не працює) — homebrew одразу через нього.
 // Без нього (звичайний Atmosphère) — зареєстрований код у слоті Альбому, як у uLaunch, OmniLaunch і SwitchU.
 static bool staticLoader() {
@@ -405,7 +425,6 @@ static bool staticLoader() {
 }
 
 static bool launchUi(u64 flags) {
-    remove(kWantAlbum);
     static bool first = true;
     if (first) { applyUiUpdate(); first = false; }          // шрифти, значки й шейдери меню — у romfs onyxshell.nro; поки меню живе, вона відкрита
     if (access(UI_NRO, F_OK) != 0) fallBackToStockMenu("onyxshell.nro is missing");
@@ -413,7 +432,7 @@ static bool launchUi(u64 flags) {
     if (!uiport::open(init)) return false;
     log("ui: show (flags %lu, front %d)", (unsigned long)flags, int(g_front));
     g_noteFlag = g_noteArg = 0;
-    g_homebrew = false; g_menuWanted = false;
+    g_menuWanted = false;
     g_uiOpen = true; g_uiReady = false; g_uiStartedAt = nowSec(); g_uiExitAskedAt = -1;
     return true;
 }
@@ -456,9 +475,9 @@ static void coverDone() {
     if (next == CoverMenu) takeFront(g_menuFlags);
 }
 
-// Меню закривається понад пів секунди (останній кадр лишається на екрані, доки процес не зник), а заслінка проявляється
-// за ~0,15 с. Тож закривати починаємо одразу, разом із заслінкою, а не після неї: гра однаково стартує лише тоді, коли
-// процесу меню вже немає (pollUi), — під повністю непрозорою заслінкою.
+// Меню завмирає не одразу (звук затухає, останній кадр лишається на екрані), а заслінка проявляється за ~0,15 с.
+// Тож присипляємо його одразу, разом із заслінкою, а не після неї: гра однаково стартує лише тоді, коли меню
+// вже завмерло (pollUi), — під повністю непрозорою заслінкою.
 static void coverAndClose() {
     cover(CoverNothing);
     sendEvent(1013);
@@ -601,7 +620,7 @@ static void pollSleep() {
 
 static void onSleepKey(const char* why) {
     if (sleeping() || g_sleepBy >= 0 || g_viaGame || g_pauseSince >= 0) { log("sleep (%s): already", why); return; }
-    const bool starting = g_uiOpen && !g_uiReady && !g_homebrew && g_after == AfterNothing && nowSec() - g_uiStartedAt < 8;
+    const bool starting = g_uiOpen && !g_uiReady && g_after == AfterNothing && nowSec() - g_uiStartedAt < 8;
     if (starting || g_menuWanted || g_coverNext == CoverMenu) { log("sleep (%s): when the menu is ready", why); g_sleepOnReady = true; return; }
     if (g_after == AfterStart || g_after == AfterResume) { sleepViaGame(why, false); sendEvent(1013); return; }   // гра вже на шляху до екрана
     if (g_uiReady) { sendEvent(22); return; }              // меню саме вирішує, чи може закритися (команда Sleep)
@@ -651,17 +670,22 @@ static void onWake() {
     else openMenu(flags);
 }
 
-// Альбом і налаштування мережі використовують один слот після виходу інтерфейсу.
+static void logMemory(const char* name) {
+    u64 used = 0, total = 0;
+    svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
+    svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
+    log("%s: memory limit %lu MB, menu holds %lu MB", name, (unsigned long)(total >> 20), (unsigned long)(used >> 20));
+}
+
+// Вікна, для яких меню має завмерти: вибір мережі й homebrew. Альбом відкриває саме меню (sys::showAlbum).
 static void openSystemWindow() {
     const bool net = g_windowId == AppletId_LibraryAppletNetConnect;
-    const bool hb = g_windowId == AppletId_LibraryAppletMiiEdit;
-    const char* name = net ? "netConnect" : hb ? "homebrew" : "album";
-    { u64 used = 0, total = 0; svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0); svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
-      log("%s: memory limit %lu MB, menu holds %lu MB", name, (unsigned long)(total >> 20), (unsigned long)(used >> 20)); }
+    const char* name = net ? "netConnect" : "homebrew";
+    logMemory(name);
     // homebrew без onyxloader у слоті редактора Mii: onyxloader на час створення вікна — у слоті Альбому, .nro йому — аргументом
     bool ecs = false;
-    if (hb && !staticLoader() && !g_ecsBroken)
-        if (FILE* f = fopen("sdmc:/config/onyxshell/launch.txt", "r")) {
+    if (!net && !staticLoader() && !g_ecsBroken)
+        if (FILE* f = fopen(LAUNCH_REQUEST, "r")) {
             char nro[512] = {};
             if (fgets(nro, sizeof nro, f)) { nro[strcspn(nro, "\r\n")] = 0; ecs = nro[0] && loaderBegin(nro); }
             fclose(f);
@@ -672,17 +696,15 @@ static void openSystemWindow() {
     log("%s: create 0x%X%s", name, rc, ecs ? " in album slot" : "");
     if (R_SUCCEEDED(rc)) {
         LibAppletArgs args;
-        libappletArgsCreate(&args, net ? 1 : hb && !ecs ? 0 : 0x10000);
+        libappletArgsCreate(&args, net ? 1 : ecs ? 0x10000 : 0);
         libappletArgsSetPlayStartupSound(&args, true);
         rc = libappletArgsPush(&args, &g_window);
-        if (R_SUCCEEDED(rc) && (!hb || ecs)) {                // справжній Альбом замість нашого коду — хай отримає свої дані й просто відкриється
-            if (net) {
-                const u32 homeMenuMode = 1; // повний список мереж, навіть за активного з'єднання
-                rc = libappletPushInData(&g_window, &homeMenuMode, sizeof homeMenuMode);
-            } else {
-                const u8 mode = AlbumLaArg_ShowAllAlbumFilesForHomeMenu;
-                rc = libappletPushInData(&g_window, &mode, sizeof mode);
-            }
+        if (R_SUCCEEDED(rc) && net) {
+            const u32 homeMenuMode = 1; // повний список мереж, навіть за активного з'єднання
+            rc = libappletPushInData(&g_window, &homeMenuMode, sizeof homeMenuMode);
+        } else if (R_SUCCEEDED(rc) && ecs) {                  // справжній Альбом замість нашого коду — хай отримає свої дані й просто відкриється
+            const u8 mode = AlbumLaArg_ShowAllAlbumFilesForHomeMenu;
+            rc = libappletPushInData(&g_window, &mode, sizeof mode);
         }
         if (R_SUCCEEDED(rc)) rc = appletHolderStart(&g_window);
         log("%s: start 0x%X", name, rc);
@@ -696,12 +718,12 @@ static void openSystemWindow() {
                 openSystemWindow();
                 return;
             }
-            remove("sdmc:/config/onyxshell/launch.txt");          // інакше onyxloader у слоті редактора Mii відкрив би її замість редактора для гри
+            remove(LAUNCH_REQUEST);                               // інакше onyxloader у слоті редактора Mii відкрив би її замість редактора для гри
         }
         if (R_SUCCEEDED(rc)) { g_windowOpen = true; return; }
         appletHolderClose(&g_window);
     }
-    launchUi(net ? (FlagAfterNetwork | FlagNetworkError) : FlagAfterAlbum);
+    launchUi(net ? (FlagAfterNetwork | FlagNetworkError) : FlagAfterHomebrew);
 }
 
 // ---------- кнопка HOME ----------
@@ -720,12 +742,7 @@ static void onHome() {
     if (g_asleep && !g_uiOpen) { log("HOME while asleep -> wake"); g_wokeByHome = true; onWake(); return; }   // HOME будить консоль
     if (!g_uiOpen) { openMenu(g_hasApp ? FlagFromGame : 0); return; }
     if (g_after != AfterNothing) { log("HOME: ignored, interface is closing"); return; }
-    if (!g_uiReady && !g_homebrew && nowSec() - g_uiStartedAt < 8) { log("HOME: ignored, interface is starting"); return; }
-    if (!g_uiReady) {                                           // у вікні зараз hbmenu чи інша .nro — закрити її, onyxloader поверне інтерфейс
-        Result rc = 0; g_uiExitAskedAt = nowSec();
-        log("HOME: close homebrew 0x%X", rc);
-        return;
-    }
+    if (!g_uiReady) { log("HOME: ignored, interface is not ready"); return; }   // стартує або ось-ось відкриється вікно
     sendEvent(20);
 }
 
@@ -792,10 +809,16 @@ static void closeUiFor(After next) {
     g_closeAt = g_uiExitAskedAt = nowSec();
 }
 
+// Меню просить вікно ядра: відкриється, щойно воно завмре (pollUi)
+static void requestWindow(AppletId id) {
+    g_windowId = id; g_windowPending = true; g_uiReady = false; g_uiExitAskedAt = nowSec();
+    log("ui requests system applet %u", unsigned(id));
+}
+
 static void handleCommand(const Msg& m) {
     switch (m.kind) {
     case Ready:
-        uiTrial = false; g_homebrew = false;
+        uiTrial = false;
         g_uiReady = true; g_uiQuickFails = 0;
         if (g_readyAt < 0) g_readyAt = nowSec();
         if (!g_locked) uncover();
@@ -821,19 +844,8 @@ static void handleCommand(const Msg& m) {
         // блокування після сну — у ньому. Мережу на час сну меню закриває саме (App::pauseNet).
         startSleep("menu");
         break;
-    case OpenNetwork:
-    case OpenAlbum:
-        remove(kWantAlbum);
-        g_windowId = m.kind == OpenNetwork ? AppletId_LibraryAppletNetConnect : AppletId_LibraryAppletPhotoViewer;
-        g_windowPending = true;
-        g_uiReady = false;
-        g_uiExitAskedAt = nowSec();
-        log("ui requests system applet %u", unsigned(g_windowId));
-        break;
-    case Leaving:
-        g_windowId = AppletId_LibraryAppletMiiEdit; g_windowPending = true; g_uiReady = false; g_uiExitAskedAt = nowSec();
-        log("ui asks for homebrew");
-        break;
+    case OpenNetwork: requestWindow(AppletId_LibraryAppletNetConnect); break;
+    case Leaving: requestWindow(AppletId_LibraryAppletMiiEdit); break;
     case Power: {
         // Як стандартне меню: система сама закриває програми й служби (і звук), а тоді вимикає живлення.
         // Пряме bpc — лише запасний шлях: різке скидання клацає динаміком.
@@ -850,33 +862,16 @@ static void handleCommand(const Msg& m) {
 
 static void pollUi() {
     if (!g_uiOpen) return;
-    for (Msg m; uiport::fromUi(m);) if (m.magic == MAGIC) handleCommand(m);
-    if (uiport::dead()) {
-        if (uiTrial && access(uiBackup, F_OK) == 0) {          // нова onyxshell.nro не піднялась — наступний старт із попередньою
-            constexpr char failed[] = "sdmc:/config/onyxshell/onyxshell.nro.failed";
-            remove(failed);
-            if (rename(UI_NRO, failed) == 0) {
-                if (rename(uiBackup, UI_NRO) != 0) rename(failed, UI_NRO);
-                else log("ui: restored previous build after failure before Ready");
-            }
-        }
-        fallBackToStockMenu("interface did not start");
-    }
-    if (!g_windowPending && access(kWantAlbum, F_OK) == 0) {
-        remove(kWantAlbum);
-        g_windowId = AppletId_LibraryAppletPhotoViewer;
-        g_windowPending = true; g_uiReady = false; g_uiExitAskedAt = nowSec();
-        log("ui asks for album (flag)");
-    }
-    if (g_uiExitAskedAt >= 0 && nowSec() - g_uiExitAskedAt > (g_windowPending ? 3.0 : g_after != AfterNothing ? 5.0 : 6.0)) {   // вікно не закрилось по проханню
-        log("%s did not exit, terminate", g_windowPending ? "ui (system applet)" : g_after != AfterNothing ? "ui (game next)" : "homebrew");
-        g_uiExitAskedAt = -1;                              // потік не вбити: лише запис у журнал
+    for (Msg m; uiport::fromUi(m);) handleCommand(m);
+    if (uiport::dead()) { restorePreviousUi(); fallBackToStockMenu("interface did not start"); }
+    if (g_uiExitAskedAt >= 0 && nowSec() - g_uiExitAskedAt > (g_windowPending ? 3.0 : 5.0)) {   // потік не вбити: лише запис у журнал
+        log("ui did not park in time (%s)", g_windowPending ? "system applet" : "game next");
+        g_uiExitAskedAt = -1;
     }
     if (!uiport::parked()) return;
-    const int why = 0;
     g_uiOpen = false;
     const bool quick = !g_uiReady && !g_windowPending && g_after == AfterNothing && nowSec() - g_uiStartedAt < 10;
-    log("ui finished, reason %d%s", int(why), quick ? " (before ready)" : "");
+    log("ui finished%s", quick ? " (before ready)" : "");
     if (g_after != AfterNothing) log("ui closed in %d ms", int((nowSec() - g_closeAt) * 1000));
     g_uiReady = false;
     if (g_windowPending) { g_windowPending = false; openSystemWindow(); return; }
@@ -884,15 +879,7 @@ static void pollUi() {
     if (g_viaGame && !g_hasApp && !(next == AfterStart && g_created)) { g_viaGame = false; g_lockNext |= lockScreenOn(); }   // гра закрилась, поки засинали
     if (next == AfterStart && g_created) { startCreated(); return; }
     if (next == AfterResume && g_hasApp) { gameToFront(); return; }   // гри вже немає — нижче знову запускаємо інтерфейс
-    if (uiTrial && access(uiBackup,F_OK) == 0) {
-        constexpr char failed[] = "sdmc:/config/onyxshell/onyxshell.nro.failed";
-        remove(failed);
-        if (rename(UI_NRO,failed) == 0) {
-            if (rename(uiBackup,UI_NRO) != 0) rename(failed,UI_NRO);
-            else log("ui: restored previous build after failure before Ready");
-        }
-        uiTrial = false;
-    }
+    restorePreviousUi();
     if (quick && ++g_uiQuickFails >= 3) fallBackToStockMenu("interface fails to start");
     const bool lock = g_lockNext; g_lockNext = false;
     launchUi(lock ? FlagLock : 0);
@@ -904,7 +891,7 @@ static void pollSystemWindow() {
     log("system applet %u finished, reason %d", unsigned(g_windowId), int(reason));
     appletHolderClose(&g_window);
     g_windowOpen = false;
-    u64 flags = FlagAfterAlbum;
+    u64 flags = FlagAfterHomebrew;
     if (g_windowId == AppletId_LibraryAppletNetConnect) {
         flags = FlagAfterNetwork;
         if (reason == LibAppletExitReason_Abnormal || reason == LibAppletExitReason_Unexpected) flags |= FlagNetworkError;
@@ -961,6 +948,7 @@ int main(int, char**) {
     log("onyxcore start");
     startWatchdog();
     cacheMenuSounds();
+    raisePriority();
     { Result r = appletSetHandlesRequestToDisplay(false); log("handles request to display off: 0x%X", r); }
     { Result r = appletLoadAndApplyIdlePolicySettings(); log("idle policy: 0x%X", r); }
     {

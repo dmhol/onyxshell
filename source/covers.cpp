@@ -16,7 +16,6 @@ std::mutex mx;
 std::condition_variable cv;
 std::deque<Job> jobs;
 std::deque<Done> ready;
-bool quit = false;
 
 void loop() {
     sys::onCore(1);
@@ -24,8 +23,7 @@ void loop() {
         Job job;
         {
             std::unique_lock<std::mutex> lk(mx);
-            cv.wait(lk, [] { return quit || !jobs.empty(); });
-            if (quit) return;
+            cv.wait(lk, [] { return !jobs.empty(); });
             job = std::move(jobs.front());
             jobs.pop_front();
         }
@@ -57,12 +55,5 @@ bool pop(Done& d) {
     d = std::move(ready.front());
     ready.pop_front();
     return true;
-}
-
-void stop() {
-    { std::lock_guard<std::mutex> lk(mx); quit = true; jobs.clear(); }
-    cv.notify_all();
-    if (worker.joinable()) worker.join();
-    ready.clear();
 }
 } // namespace covers

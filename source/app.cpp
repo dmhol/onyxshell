@@ -1,4 +1,3 @@
-#include <malloc.h>
 // Інтерфейс Onyx Shell: головний цикл, повідомлення ядра, кнопки й дотики, ігри та вікна-дії.
 #include "app.hpp"
 #include "bridge.hpp"
@@ -6,6 +5,7 @@
 #include "bridge_saves.hpp"
 #include "covers.hpp"
 #include "dates.hpp"
+#include <malloc.h>
 #include <thread>
 
 namespace ui {
@@ -14,7 +14,6 @@ namespace ui {
 void App::loadResources() {
     hasHb = access("sdmc:/hbmenu.nro", F_OK) == 0;
     kefir = hasHb && sys::nroTitle("sdmc:/hbmenu.nro").find("Kefir") != std::string::npos;
-    loader = true;                                   // інтерфейс завжди працює всередині onyxloader (його запускає ядро)
 }
 
 void App::rebuildView() {
@@ -153,11 +152,9 @@ void App::updateStatus() {
 
 // ---------- дії ----------
 // Слот спільний для всіх .nro. Після системного аплета інтерфейс стартує заново.
-static constexpr auto RUNNING_NRO = "sdmc:/config/onyxshell/running_nro.txt";
 
 void App::finishNro() {
     runningNro.clear();
-    remove(RUNNING_NRO);
     sys::setAppRequest("");
     sys::restoreKefir();
     // The confirmation may still be fading out with the temporary tile's image.
@@ -269,11 +266,6 @@ void App::startGame(int idx) {
         else {
             runningNro = appNro;
             query.clear();
-            if (runningNro.empty()) remove(RUNNING_NRO);
-            else if (FILE* f = fopen(RUNNING_NRO, "wb")) {
-                fwrite(runningNro.data(), 1, runningNro.size(), f);
-                fclose(f);
-            }
         }
     }
     // вибір гравця скасовано або помилка — екран запуску прибираємо
@@ -376,11 +368,10 @@ void App::startBridge() {
     notify(T("Не вдалося запустити Onyx Bridge"));
 }
 
-// Альбом і hbmenu відкриває ядро onyxcore, коли інтерфейс закрився (на екрані немає нічого нашого — як у uLaunch).
-void App::closeFor(const std::function<void()>& f) {
-    // f() просить ядро відкрити Альбом/hbmenu й закриває інтерфейс; спершу дати дограти звук відкриття
+// hbmenu та інші .nro відкриває ядро, коли меню завмре; спершу дати дограти звук відкриття
+void App::closeToLoader() {
     svcSleepThread(350000000ULL);
-    f();
+    sys::openLoader();
 }
 
 // Перед перезавантаженням чи вимкненням екран плавно темніє, по центру — значок і підпис (як у стандартного меню).
@@ -455,7 +446,7 @@ void App::openNro(const std::string& path, bool applet) {
         return;
     }
     if (!sys::launchNro(path.c_str())) { snd::play(snd::Error); return; }
-    closeFor([] { sys::openLoader(); });
+    closeToLoader();
 }
 
 void App::libraryOptions() {
@@ -560,34 +551,25 @@ void App::openKefir() {
         appNro.clear(); launch(kefirIdx);
         return;
     }
-    if (loader) {                                         // onyxloader запускає sdmc:/hbmenu.nro напряму, без R і форвардера
-        if (!sys::launchNro("sdmc:/hbmenu.nro")) { snd::play(snd::Error); notify(T("Не вдалося записати запит на SD-карту")); return; }
-        closeFor([] { sys::openLoader(); });
-        return;
-    }
-    if (hbl.needHeld && hbl.key && !keyHeld(hbl.key)) {     // hbmenu відкривається лише з утриманою кнопкою
-        Modal m{ i18n::fmt("Утримуй %s", sys::keyName(hbl.key).c_str()), T("і натисни значок ще раз, щоб відкрити hbmenu."), {
-            { T("Зрозуміло"), "", false, [this] { closeModal(); } } } };
-        m.badge = MIKefir;
-        openModal(std::move(m));
-        return;
-    }
-    albumHere();
+    // onyxloader запускає sdmc:/hbmenu.nro напряму, без R і форвардера
+    if (!sys::launchNro("sdmc:/hbmenu.nro")) { snd::play(snd::Error); notify(T("Не вдалося записати запит на SD-карту")); return; }
+    closeToLoader();
 }
 
-// Альбом (чи hbmenu через нього, з утриманою кнопкою) — вікном onyxloader
+// Альбом (чи hbmenu через нього, з утриманою кнопкою) — відкриває саме меню
 void App::albumHere() {
     // Альбом не виходить на екран, поки меню тримає відеокарту: на його час відпускаємо її цілком і віддаємо пам'ять
     gfx::release();
     sys::showAlbum();
-    restoreGraphics();
+    gfx::acquire();
+    graphicsReset();
     snd::play(snd::EntAlbum);
 }
 
-bool App::restoreGraphics() {
-    const bool ok = gfx::acquire();
-    graphicsReset();
-    return ok;
+void App::loadAvatars() {
+    for (auto& a : avatars) freeImage(a);
+    avatars.clear();
+    for (auto& u : users) avatars.push_back(u.avatarJpg.empty() ? Image{} : imageFromMemory(u.avatarJpg.data(), u.avatarJpg.size()));
 }
 
 void App::graphicsReset() {
@@ -599,8 +581,7 @@ void App::graphicsReset() {
     for (auto& th : albumThumbs) th = {};
     albumFull = {}; bgOld = {}; lookThumb = {}; lookThumbFor.clear();
     modal.icon = {}; modal.cover2 = {}; modal.avatar = {};
-    avatars.clear();
-    for (auto& u : users) avatars.push_back(u.avatarJpg.empty() ? Image{} : imageFromMemory(u.avatarJpg.data(), u.avatarJpg.size()));
+    loadAvatars();
     bg::graphicsReset();
     bgForce = true; bgNext.clear();                           // bgSync заново поставить фон вкладки
     bgCoverFor = 0; bgCoverAsked = false;
@@ -861,7 +842,7 @@ void App::input(float dt) {
         lastInputAt = time;
         if (!touching) {
             touching = true; tx0 = tx; ty0 = ty; dragMoved = false; velX = 0; lastTx = tx; flingT = 0;
-            // ряд ігор і бібліотека тягнуться пальцем (свайп від правого краю ловить сам onyxoverlay)
+            // ряд ігор і бібліотека тягнуться пальцем
             drag = DNone;
             if (const int sec = zone == ZSet && !pending ? sectionAt(tx, ty) : -1; sec >= 0) {
                 drag = DSetNav;                               // торкання відкриває розділ, палець гортає список
@@ -1016,39 +997,19 @@ void App::onMessage(u32 msg) {
 }
 
 void App::loadState() {
-    cfg.load();
+    if (!cfg.load()) markDirty();                            // перший запуск: створити файл і теку фонів
     sys::syncLockScreen(cfg.lockScreen);
     loadLaunchTimes();
     loadCollections();
     applyLibraryLayout();
     mainTab = tabFromKey(cfg.mainTab); libTab = mainTab;
-    if (sys::game::id() == sys::kAppSlotId) {
-        if (FILE* f = fopen(RUNNING_NRO, "rb")) {
-            char path[FS_MAX_PATH];
-            if (fgets(path, sizeof path, f)) runningNro = path;
-            fclose(f);
-        }
-    }
-    if (sys::homeFlags() & homeipc::FlagGameFailed) {
-        failedId = sys::homeArg();
-        if (failedId == sys::kAppSlotId)                  // homebrew: у списку ігор його немає — назва файла
-            if (FILE* f = fopen(RUNNING_NRO, "rb")) {
-                char path[FS_MAX_PATH];
-                if (fgets(path, sizeof path, f)) { failedGame = path; failedGame.erase(0, failedGame.find_last_of('/') + 1); }
-                fclose(f);
-            }
-    }
-    // гра завершилась, поки інтерфейсу не було (або не запустилась): прибрати запит homebrew, як після звичайного закриття
-    if (sys::game::id() != sys::kAppSlotId) { remove(RUNNING_NRO); sys::setAppRequest(""); }
+    sys::setAppRequest("");                                // меню стартує раз, з консоллю: запит homebrew міг лишитись лише від минулого ввімкнення
     i18n::set(cfg.lang);
     users = sys::users();
     AccountUid last = sys::lastUser();
     for (int i = 0; i < int(users.size()); i++) if (accountUidIsValid(&last) && users[i].uid.uid[0] == last.uid[0] && users[i].uid.uid[1] == last.uid[1]) curUser = i;
     if (curUser < 0 && !users.empty()) curUser = 0;
-    if (!(sys::homeFlags() & homeipc::FlagBoot)) {            // повернулись із гри чи Альбому: той самий профіль, без повтору сповіщення про заряд
-        for (int i = 0; i < int(users.size()); i++) if (userKey(users[i].uid) == cfg.user) curUser = i;
-        lowWarned = sys::powerNow().percent <= 15;
-    } else if (!cfg.user.empty()) { cfg.user.clear(); markDirty(); }
+    if (!cfg.user.empty()) { cfg.user.clear(); markDirty(); }
 
     // Ігри з кешу картки — одразу, з першого кадру; ns лише звіряє у фоні й міняє те, що змінилось
     if (auto cached = sys::cachedGames(); !cached.empty()) applyGames(std::move(cached));
@@ -1073,7 +1034,7 @@ void App::openStart(u64 flags) {
     if (zone != ZLock) goMainTab(true);                     // меню відкривається на головній вкладці
     focusRunning();                                         // курсор — на запущену гру
     snapLibrary = true;                                     // меню живе між показами: прокрутка лишилась старою — без анімації центрування
-    if (flags & homeipc::FlagAfterAlbum) snd::play(snd::EntAlbum);   // повернулись з Альбому
+    if (flags & homeipc::FlagAfterHomebrew) snd::play(snd::EntAlbum);   // повернулись із hbmenu чи іншої .nro
     if (flags & homeipc::FlagStartFailed) { snd::play(snd::Error); notify(sys::operationError("Помилка запуску гри", Result(sys::homeArg()))); }
     if ((flags & homeipc::FlagOpenSettings) && zone != ZLock) openSettings();
     if (flags & homeipc::FlagAfterNetwork) {
@@ -1096,7 +1057,7 @@ void App::park() {
     modal = {}; modalA = 0; pending = nullptr;
     stopAudioScan();
     bridge::finishSave(true);
-    cfg.save(); dirty = false;
+    if (dirty) { cfg.save(); dirty = false; }
     pauseNet();
     bg::pause();
     soundsReady();
@@ -1111,7 +1072,7 @@ void App::park() {
     drag = DNone; flingT = 0; setA = 0; zone = ZLib;
     snd::resume();
     resumeNet();
-    if (sys::game::id() != sys::kAppSlotId) { runningNro.clear(); remove(RUNNING_NRO); sys::setAppRequest(""); }
+    if (sys::game::id() != sys::kAppSlotId) { runningNro.clear(); sys::setAppRequest(""); }
     if (sys::homeFlags() & homeipc::FlagGameFailed) {
         failedId = sys::homeArg();
         if (failedId == sys::kAppSlotId) failedGame = "Homebrew";
@@ -1137,7 +1098,7 @@ int App::run() {
     padInitializeAny(&pad);
     hidInitializeTouchScreen();
     loadResources();
-    for (auto& u : users) avatars.push_back(u.avatarJpg.empty() ? Image{} : imageFromMemory(u.avatarJpg.data(), u.avatarJpg.size()));
+    loadAvatars();
     sys::startupMark("resources");
     bgs = bg::scan();
     bgIndex = tabBg(libTab);
@@ -1281,17 +1242,6 @@ int App::run() {
 
         if (!running || sys::quitRequested()) continue;       // закриваємось (гра, Альбом, вимкнення) — без зайвого кадру
         sys::stage("prepare");
-        if (framesOn && !gfxCycleChecked) {                  // самоперевірка «відпустити → підняти»: файл-прапорець, одноразово
-            gfxCycleChecked = true;
-            if (remove("sdmc:/config/onyxshell/gfxcycle") == 0) { gfxCycles = 50; sys::log("gfx cycle test: start, pool free %lu MB", (unsigned long)sys::appletPoolFreeMB()); }
-        }
-        if (gfxCycles > 0 && zone == ZLib && !pending) {
-            gfx::release();
-            const u64 low = sys::appletPoolFreeMB();
-            const bool ok = restoreGraphics();
-            sys::log("gfx cycle %d: released -> pool free %lu MB; back %s -> %lu MB", 51 - gfxCycles, (unsigned long)low, ok ? "ok" : "FAILED", (unsigned long)sys::appletPoolFreeMB());
-            if (--gfxCycles == 0 || !ok) { gfxCycles = 0; sys::log("gfx cycle test: done"); }
-        }
         pumpCovers();
         bgPrepare();                                          // мініатюри вбудованих фонів — у свої текстури, до кадру
         lookThumbPoll();
@@ -1323,30 +1273,6 @@ int App::run() {
         if (shown && !firstFrame) { shown = false; sys::homeReady(); sys::log("shown in %d ms", int(armTicksToNs(armGetSystemTick() - shownTick) / 1'000'000ULL)); }
         captureFrame = false;
     }
-
-    sys::stage("closing");
-    if (framesOn) reportFrames(1);                       // що назбиралось до закриття — інакше коротка поява меню лишається без звіту
-    covers::stop();
-    sys::cancelLoading();                                 // списки ігор і homebrew більше не потрібні — не чекати їх до кінця
-    writeLockCard();
-    if (bgOpen) closeBgPicker(false);
-    stopBgLoader();
-    freeImage(bgOld); freeImage(lookThumb);
-    update::stop();
-    bridge::finishSave(true);
-    bridge::stop();
-    stopAudioScan();
-    stopSizes = true;
-    if (contentWorker.joinable()) contentWorker.join();
-    if (sizeThread.joinable()) sizeThread.join();
-    if (dirty) cfg.save();
-    for (auto& t : tiles) freeImage(t.icon);
-    for (auto& a : avatars) freeImage(a);
-    sys::log("exit: background");
-    bg::shutdown();
-    soundsReady();                                        // сам звук закриває main() — останнім, щоб затух, поки закривається решта
-    sys::log("exit: done");
-    return 0;
 }
 
 } // namespace ui

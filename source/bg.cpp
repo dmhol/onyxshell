@@ -1,5 +1,6 @@
 #include "bg.hpp"
 #include <thread>
+#include <condition_variable>
 #include <mutex>
 #include <atomic>
 #include <chrono>
@@ -96,6 +97,7 @@ static std::vector<uint8_t> readFile(const std::string& path) {
 namespace video {
     static std::thread th;
     static std::atomic<bool> stop{ false }, paused{ false };
+    static std::mutex ctlMx; static std::condition_variable ctl;   // зміна stop / paused: потік спить, а не перепитує
     static std::mutex mx;
     static std::vector<uint8_t> rgba;
     static int w = 0, h = 0;
@@ -128,7 +130,11 @@ namespace video {
                 frames++;
                 auto due = start + std::chrono::milliseconds(ts);
                 while (!stop && (paused || clock::now() < due)) {
-                    if (paused) { auto p0 = clock::now(); std::this_thread::sleep_for(std::chrono::milliseconds(50)); start += clock::now() - p0; due += clock::now() - p0; }
+                    if (paused) {
+                        const auto p0 = clock::now();
+                        { std::unique_lock<std::mutex> lk(ctlMx); ctl.wait(lk, [] { return stop || !paused; }); }
+                        const auto d = clock::now() - p0; start += d; due += d;
+                    }
                     else std::this_thread::sleep_for(std::min<clock::duration>(due - clock::now(), std::chrono::milliseconds(20)));
                 }
                 std::lock_guard<std::mutex> lk(mx);
@@ -137,7 +143,7 @@ namespace video {
                 fresh = true;
             }
             if (frames <= 1) {                                // звичайна (не анімована) картинка — декодувати раз і чекати
-                while (!stop) std::this_thread::sleep_for(std::chrono::milliseconds(10));   // коротко: на зміні фону close() чекає на потік
+                std::unique_lock<std::mutex> lk(ctlMx); ctl.wait(lk, [] { return stop.load(); });
                 break;
             }
             WebPAnimDecoderReset(dec);
@@ -145,8 +151,15 @@ namespace video {
         WebPAnimDecoderDelete(dec);
     }
 
+    static void setPaused(bool on) {                           // кличеться щокадру: будити лише на зміну
+        if (paused == on) return;
+        { std::lock_guard<std::mutex> lk(ctlMx); paused = on; }
+        ctl.notify_all();
+    }
+
     static void close() {
-        stop = true;
+        { std::lock_guard<std::mutex> lk(ctlMx); stop = true; }
+        ctl.notify_all();
         if (th.joinable()) th.join();
         stop = false;
         gfx::freeImage(img); fresh = false;
@@ -266,7 +279,7 @@ void applyPrepared() {
     next::px = {};
 }
 
-void pause() { video::paused = true; }
+void pause() { video::setPaused(true); }
 bool coverWanted() { return kind == Cover && coverFade >= 1; }
 bool coverReset() { const bool r = coverFresh; coverFresh = false; return r; }
 void setCover(const gfx::Image& img) { gfx::freeImage(coverOld); coverOld = cover; cover = img; coverFade = 0; }
@@ -379,7 +392,7 @@ static void drawKind(Kind kind, float a, Color accent, Color ink) {
 static void paint(Color ground, Color accent, Color ink);
 
 void draw(float t, Color ground, Color accent, Color ink, bool paused) {
-    video::paused = paused;
+    video::setPaused(paused);
     if (coverFade < 1) {
         coverFade = std::min(1.f, coverFade + std::max(0.f, t - lastT) / .35f);
         if (coverFade >= 1) gfx::freeImage(coverOld);
@@ -470,13 +483,6 @@ bool filePixels(const Option& o, int tw, int th, int& w, int& h, std::vector<uin
     if (px.empty()) return false;
     shrink(w, h, px, tw, th);
     return true;
-}
-
-void shutdown() {
-    dropCache();
-    if (next::th.joinable()) next::th.join();
-    video::close();
-    gfx::freeImage(image); gfx::freeImage(cover); gfx::freeImage(coverOld);
 }
 
 } // namespace bg

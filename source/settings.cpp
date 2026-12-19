@@ -14,10 +14,8 @@ void App::applyBg(int i) {
 // ---------- налаштування ----------
 void App::reloadUsers() {
     AccountUid keep = curUser >= 0 ? users[curUser].uid : AccountUid{};
-    for (auto& a : avatars) freeImage(a);
-    avatars.clear();
     users = sys::users();
-    for (auto& u : users) avatars.push_back(u.avatarJpg.empty() ? Image{} : imageFromMemory(u.avatarJpg.data(), u.avatarJpg.size()));
+    loadAvatars();
     curUser = users.empty() ? -1 : 0;
     for (int i = 0; i < int(users.size()); i++) if (users[i].uid.uid[0] == keep.uid[0] && users[i].uid.uid[1] == keep.uid[1]) curUser = i;
 }

@@ -31,6 +31,7 @@ constexpr auto readyFile = "sdmc:/config/onyxshell/update/version.txt";   // є 
 constexpr auto apiHost = "api.github.com";
 constexpr auto apiPath = "/repos/dmhol/onyxshell/releases/latest";
 constexpr long kDay = 24 * 60 * 60;
+constexpr u64 kRetry = 60 * 60;                                   // невдалу автоматичну спробу повторюємо не частіше ніж раз на годину, с
 
 // Файли релізу й куди вони стають. Ті, де need == false, ставимо, лише якщо на картці вже є свій (наприклад, хтось лишив
 // стандартний оверлей або onyxloader запускається без файлу в contents).
@@ -63,7 +64,11 @@ int compare(const std::string& a, const std::string& b) {
     return 0;
 }
 
+std::atomic<long> checkedAt{ 0 };   // коли востаннє дістали відповідь GitHub
+u64 triedAt = 0;                    // тік останньої спроби
+
 void save(long when, const std::string& tag) {
+    checkedAt = when;
     if (FILE* f = fopen(stateFile, "w")) { fprintf(f, "%ld %s\n", when, tag.c_str()); fclose(f); }
 }
 
@@ -295,6 +300,7 @@ void spawn(bool manual) {
     if (live) { threadWaitForExit(&worker); threadClose(&worker); live = false; }
     quit = false;
     runManual = manual;
+    triedAt = armGetSystemTick();
     state = Checking;
     if (R_SUCCEEDED(threadCreate(&worker, run, manual ? (void*)1 : nullptr, nullptr, 0x10000, 0x3B, -2))) {
         if (R_SUCCEEDED(threadStart(&worker))) { live = true; return; }
@@ -321,6 +327,18 @@ bool copyTo(const std::string& from, const char* to) {
 }
 }
 
+// Автоматична перевірка раз на добу. Меню живе, доки ввімкнена консоль, тож питаємо не лише на старті, а й щоразу, як воно
+// повертається на екран (resume).
+static void daily() {
+    if (state == Checking || state == Downloading || state == Ready || state == Installed) return;
+    const long now = long(time(nullptr)), when = checkedAt;
+    std::string known;
+    mutexLock(&mx); known = latest; mutexUnlock(&mx);
+    if (now > when && now - when < kDay && compare(known, NXS_VERSION) <= 0) return;   // уже перевіряли сьогодні, новішої немає
+    if (triedAt && armTicksToNs(armGetSystemTick() - triedAt) / 1'000'000'000ULL < kRetry) return;
+    spawn(false);
+}
+
 void start() {
     static bool once = false;
     if (once) return;
@@ -333,9 +351,8 @@ void start() {
     if (have[0] && compare(have, NXS_VERSION) > 0) { ready = have; state = Ready; return; }   // уже завантажено — чекає на «Встановити»
     struct stat st;
     if (stat(dir, &st) == 0) clearDir();                   // стара чи недокачана версія
-    const long now = long(time(nullptr));
-    if (now > when && now - when < kDay && compare(latest, NXS_VERSION) <= 0) return;   // уже перевіряли сьогодні, новішої немає
-    spawn(false);
+    checkedAt = when;
+    daily();
 }
 
 void checkNow() { spawn(true); }
@@ -361,9 +378,8 @@ void pause() {
 }
 
 void resume() {
-    if (!interrupted) return;
-    interrupted = false;
-    spawn(runManual);
+    if (interrupted) { interrupted = false; spawn(runManual); }
+    else daily();
 }
 
 std::string available() {

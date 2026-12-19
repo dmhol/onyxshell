@@ -58,8 +58,8 @@ Keep the shell unlocked and in the foreground. Finish any open dialog or touch g
 | `onyx_profile` | Request profile creation, rename, avatar change or deletion. Deletion requires typing the name locally. |
 | `onyx_save` | Request backup or restore with a profile index and 16-digit hexadecimal title ID. |
 | `onyx_system` | Request HOME switching, a reboot, NFC or USB 3 settings. Each needs confirmation on the Switch. |
-| `onyx_restart` | Restart the UI after local confirmation with no active game. |
-| `onyx_deploy` | Stage the local UI build for verification and approval on the console. |
+| `onyx_restart` | Reboot the console after local confirmation with no active game. |
+| `onyx_deploy` | Send the local core and resources for verification and approval, then reboot the console. |
 | `onyx_ram` | Show process RAM, heap allocation, decoded icon estimates and application, applet and system memory pools. |
 | `onyx_clear_cache` | Release decoded game and NRO icons. Visible icons reload on demand. |
 | `onyx_game_info` | Check the current title, application pool and availability of game value inspection. |
@@ -99,7 +99,7 @@ Press HOME to bring the shell forward while leaving the game open. Check `onyx_g
 
 When the result is `not_attached`, use `onyx_game_attach` and confirm on the Switch. [Atmosphère can load existing cheat files and toggles](https://github.com/Atmosphere-NX/Atmosphere/blob/master/stratosphere/dmnt/source/cheat/impl/dmnt_cheat_api.cpp#L766-L770) during attachment. Review them first. Calling attach on an existing session leaves it alone.
 
-Use `onyx_game_detach` before restarting the UI if you want to end monitoring. Only a matching process that this Bridge instance attached can be detached. Atmosphère shares its session across clients, so detachment can affect other tools and active cheats. Closing the MCP client does not detach the game.
+Use `onyx_game_detach` before rebooting the console if you want to end monitoring. Only a matching process that this Bridge instance attached can be detached. Atmosphère shares its session across clients, so detachment can affect other tools and active cheats. Closing the MCP client does not detach the game.
 
 For a known variable in a matching build, specify `main` or `heap`, a hexadecimal byte offset and a numeric format. Supported formats are signed and unsigned integers of 8, 16, 32 or 64 bits and 32- or 64-bit floats. Confirm on the console for each sample. A change of process or memory region invalidates the request. There is no memory write command.
 
@@ -113,6 +113,6 @@ Backups live in `sd:/config/onyxshell/backups` as `.osv` files. The last backup 
 
 ## Deploy and recover
 
-Only request deployment with the owner's permission. Close the game and build `onyxshell.nro` in the repository root. The bridge checks the UI file format, the 16 MiB limit and the written file's SHA-256 digest. Approve the update on the console. After the UI restarts, use `onyx_status` to verify the running version.
+Only request deployment with the owner's permission. Close the game and build both `core/onyxcore.nsp` (the core with the menu) and `onyxshell.nro` (fonts, icons and shaders). The bridge sends them together, checks both formats, the 16 MiB limit and the SHA-256 digests of the written files. Approve the update on the console: it installs both files and reboots, because the menu lives in the HOME process and can't restart alone. Afterwards use `onyx_status` to verify the running version.
 
-The core attempts rollback if the new UI fails before reporting ready. A bridge deployment updates only the interface. For a matching recovery package, build the core, loader, overlay and UI before running `make -C switcher`. Keep the resulting `switcher/onyxshell.nro` in `sd:/switch/onyxshell/`. If a firmware pack update removes HOME components, launch that recovery app from hbmenu and follow the on-screen restore prompt.
+The previous core is kept as `sd:/config/onyxshell/onyxcore.nsp.previous`. If the new one doesn't boot, use Hekate's USB Tools to copy it back to `sd:/atmosphere/contents/0100000000001000/exefs.nsp`. The core attempts rollback of the resources if the menu fails before reporting ready. A bridge deployment doesn't touch the loader or the overlay. For a matching recovery package, build the core, loader, overlay and UI before running `make -C switcher`. Keep the resulting `switcher/onyxshell.nro` in `sd:/switch/onyxshell/`. If a firmware pack update removes HOME components, launch that recovery app from hbmenu and follow the on-screen restore prompt.

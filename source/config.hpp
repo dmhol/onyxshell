@@ -27,16 +27,15 @@ struct Config {
     // свій вигляд вкладки (ключ як у mainTab): код = горизонтальна·100 + рядки·10 + розмір; немає запису — як вище
     std::vector<std::pair<std::string,int>> looks;
     std::vector<std::pair<std::string,std::string>> tabBgs;   // свій фон вкладки: ключ вкладки — id фону; немає запису — background
-    // Інтерфейс закривається перед кожною грою й стартує заново: що має це пережити
     std::string user;           // вибраний профіль (hex; після ввімкнення консолі — останній, хто грав)
     std::string updateShown;    // про яку нову версію вже сповістили
     int lang = 0;          // мова оболонки: 0 — українська, 1 — English
 
     static constexpr const char* kPath = "sdmc:/config/onyxshell/config.ini";
 
-    void load() {
+    bool load() {                // false — файлу ще немає
         FILE* f = fopen(kPath, "r");
-        if (!f) return;
+        if (!f) return false;
         char line[512];
         while (fgets(line, sizeof line, f)) {
             char* eq = strchr(line, '=');
@@ -70,6 +69,7 @@ struct Config {
             else if (k == "updshown") updateShown = v;
         }
         fclose(f);
+        return true;
     }
 
     void save() const {

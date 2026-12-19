@@ -31,7 +31,6 @@ namespace sys {
 static std::vector<homeipc::Msg> g_inbox;
 static u64 g_flags = 0, g_arg = 0;
 static bool g_quit = false;
-static bool ipcSend(const homeipc::Msg& m);
 static void ipcDrain();
 static bool waitReply(u64& out, u64 ms);
 static void homeStart();
@@ -47,7 +46,6 @@ static std::atomic<int> g_card{ -1 };                    // -1 — ще не з�
 static std::atomic<bool> g_cardQuit{ false };
 static UEvent g_quitEv;                                  // закриваємось: будить фонові потоки одразу, а не за їхнім тайм-аутом
 static Thread g_cardThread;
-static bool g_cardLive = false;
 static void cardLoop(void*) {
     bool ask = true;
     while (!g_cardQuit.load(std::memory_order_relaxed)) {
@@ -63,17 +61,10 @@ static void cardLoop(void*) {
 }
 static void startCardWatch() {
     if (R_SUCCEEDED(threadCreate(&g_cardThread, cardLoop, nullptr, nullptr, 0x4000, 0x3B, -2))) {
-        if (R_SUCCEEDED(threadStart(&g_cardThread))) { g_cardLive = true; return; }
+        if (R_SUCCEEDED(threadStart(&g_cardThread))) return;
         threadClose(&g_cardThread);
     }
     log("card watch: thread failed");
-}
-static void stopCardWatch() {
-    if (!g_cardLive) return;
-    g_cardQuit = true;
-    // Чекаємо до кінця: код інтерфейсу зніме з пам'яті onyxloader, живий потік тоді впав би. Застряг у службі — вікно закриє ядро.
-    threadWaitForExit(&g_cardThread); threadClose(&g_cardThread);
-    g_cardLive = false;
 }
 
 // Заряд і мережа для рядка статусу — так само у фоновому потоці (раз на секунду): після сну з призупиненою грою
@@ -83,16 +74,21 @@ static Power g_statPower;
 static Net g_statNet;
 static std::atomic<bool> g_statQuit{ false };
 static Thread g_statThread;
-static bool g_statLive = false;
 // Колір рамки для onyxoverlay: пише фоновий потік. З «кольором від гри» він міняється майже на кожен рух по ряду,
 // а запис на SD у головному потоці — це пропущені кадри.
 static std::atomic<s64> g_accentWant{ -1 };
 static void flushAccent() { const s64 v = g_accentWant.exchange(-1); if (v >= 0) theme::writeAccent(unsigned(v)); }
 void saveAccent(unsigned rgb) { g_accentWant = rgb; }
 static std::atomic<bool> g_parked{ false };
+static UEvent g_unparkEv;                                // меню знову показують: будить потік статусу
 static void statusLoop(void*) {
     while (!g_statQuit.load(std::memory_order_relaxed)) {
-        if (g_parked) { flushAccent(); waitSingle(waiterForUEvent(&g_quitEv), 100'000'000ULL); continue; }
+        if (g_parked) {                                      // за грою — спати до показу меню
+            flushAccent();
+            s32 idx = 0;
+            waitMulti(&idx, UINT64_MAX, waiterForUEvent(&g_quitEv), waiterForUEvent(&g_unparkEv));
+            continue;
+        }
         const Power p = power();
         const Net n = net();
         mutexLock(&g_statMx); g_statPower = p; g_statNet = n; mutexUnlock(&g_statMx);
@@ -103,17 +99,10 @@ static void statusLoop(void*) {
 static void startStatusWatch() {
     g_statPower = power(); g_statNet = net();            // на старті служби відповідають — перший знімок одразу
     if (R_SUCCEEDED(threadCreate(&g_statThread, statusLoop, nullptr, nullptr, 0x4000, 0x3B, -2))) {
-        if (R_SUCCEEDED(threadStart(&g_statThread))) { g_statLive = true; return; }
+        if (R_SUCCEEDED(threadStart(&g_statThread))) return;
         threadClose(&g_statThread);
     }
     log("status watch: thread failed");
-}
-static void stopStatusWatch() {
-    if (!g_statLive) return;
-    g_statQuit = true;
-    threadWaitForExit(&g_statThread); threadClose(&g_statThread);
-    flushAccent();
-    g_statLive = false;
 }
 Power powerNow() { mutexLock(&g_statMx); const Power p = g_statPower; mutexUnlock(&g_statMx); return p; }
 Net netNow() { mutexLock(&g_statMx); const Net n = g_statNet; mutexUnlock(&g_statMx); return n; }
@@ -145,6 +134,7 @@ bool pollLibrary(CardChange& change) {
 void init() {
     startupMark("");
     ueventCreate(&g_quitEv, false);
+    ueventCreate(&g_unparkEv, true);
     okNs     = R_SUCCEEDED(nsInitialize());
     okPdm    = R_SUCCEEDED(pdmqryInitialize());
     okAcc    = R_SUCCEEDED(accountInitialize(AccountServiceType_System));
@@ -172,33 +162,8 @@ static std::vector<Game> loaded;
 static bool snapshotValid;
 static std::atomic<bool> ready{ false };
 
-static void nroJoin();
-static void stopWatchdog();
 static std::atomic<bool> g_cancel{ false };            // інтерфейс закривається: сканування ігор і .nro — обірвати
 void cancelLoading() { g_cancel = g_cardQuit = g_statQuit = true; ueventSignal(&g_quitEv); }
-void exit() {
-    cancelLoading();
-    stopCardWatch();                                       // фонові потоки — до закриття служб, якими вони користуються
-    stopStatusWatch();
-    if (loader.joinable()) loader.join();
-    nroJoin();
-    if (okSetcal) setcalExit();
-    if (okSet) setExit();
-    if (okCaps) capsaExit();
-    if (okBpc) bpcExit();
-    if (okSpl) splExit();
-    if (okSetsys) setsysExit();
-    if (okNifm) nifmExit();
-    if (okPsm) psmExit();
-    if (okAcc) accountExit();
-    if (okPdm) pdmqryExit();
-    if (eventActive(&recordsEvent)) eventClose(&recordsEvent);
-    if (eventActive(&cardFailure)) eventClose(&cardFailure);
-    if (eventActive(&cardUpdate)) eventClose(&cardUpdate);
-    if (okNs) nsExit();
-    stopWatchdog();
-}
-
 static void fillStats(Game& g, AccountUid user) {
     if (!okPdm) return;
     PdmPlayStatistics st{};
@@ -637,7 +602,7 @@ std::string macAddress() {
 bool showNetworkSettings() {
     homeipc::Msg msg;
     msg.kind = homeipc::OpenNetwork;
-    if (!ipcSend(msg)) return false;
+    uiport::toCore(msg);
     g_quit = true;
     return true;
 }
@@ -807,13 +772,6 @@ Result showControllers() {
     return rc;
 }
 
-u64 appletPoolFreeMB() {
-    u64 total = 0, used = 0;
-    svcGetSystemInfo(&total, 0, INVALID_HANDLE, PhysicalMemorySystemInfo_Applet);
-    svcGetSystemInfo(&used, 1, INVALID_HANDLE, PhysicalMemorySystemInfo_Applet);
-    return (total - used) >> 20;
-}
-
 Result showAlbum() {
     // Меню живе в ядрі, тож Альбом відкривається звідси, як контролери: ядро й присипляння меню не потрібні.
     // Доступ до знімків Альбом бере сам — на час вікна віддаємо наш.
@@ -845,36 +803,33 @@ static AppletHolder* g_asked = nullptr;               // вікно, яке вж
 void setAppletPump(std::function<bool()> pump) { g_pump = std::move(pump); }
 void setAppletHooks(std::function<void()> opened, std::function<void()> closed) { g_appletOpened = std::move(opened); g_appletClosed = std::move(closed); }
 
-static AppletId g_lastId = AppletId_None;
-
 // Кожне системне вікно меню створюється тут і закривається в appletHolderClose (libnx кличе його після кожного вдалого
 // створення) — одна пара хуків на всі вікна (контролери, клавіатура, вибір профілю).
 extern "C" Result __real_appletCreateLibraryApplet(AppletHolder* h, AppletId id, LibAppletMode mode);
 extern "C" Result __wrap_appletCreateLibraryApplet(AppletHolder* h, AppletId id, LibAppletMode mode) {
-    g_lastId = id;
     // Системні вікна показують позаду себе кадр того, хто їх відкрив; без нього Альбом ~30 с чекав і падав
     const Result cap = appletUpdateCallerAppletCaptureImage();
     log("applet %d: caller capture 0x%X", int(id), cap);
     Result rc = __real_appletCreateLibraryApplet(h, id, mode);
     log("applet %d: create 0x%X", int(id), rc);
-    if (R_SUCCEEDED(rc) && uiport::onUiThread()) waiting("system applet");   // меню чекає, поки вікно відкрите — це не зупинка
-    if (R_SUCCEEDED(rc) && g_appletOpened && uiport::onUiThread()) g_appletOpened();
+    if (R_FAILED(rc) || !uiport::onUiThread()) return rc;   // вікна самого ядра меню не стосуються (так само й нижче)
+    waiting("system applet");                              // меню чекає, поки вікно відкрите — це не зупинка
+    if (g_appletOpened) g_appletOpened();
     return rc;
 }
 
 extern "C" void __real_appletHolderClose(AppletHolder* h);
 extern "C" void __wrap_appletHolderClose(AppletHolder* h) {
     __real_appletHolderClose(h);
-    if (g_appletClosed && uiport::onUiThread()) g_appletClosed();
+    if (uiport::onUiThread() && g_appletClosed) g_appletClosed();
 }
 
 extern "C" bool __real_appletHolderCheckFinished(AppletHolder* h);
 extern "C" bool __wrap_appletHolderCheckFinished(AppletHolder* h) {
     bool done = __real_appletHolderCheckFinished(h);
-    if (!done && g_pump && uiport::onUiThread() && g_asked != h && g_pump()) {
-        // homebrew з onyxloader (на місці редактора Mii) часто не слухає прохання закритися — довго не чекаємо
-        const u64 wait = g_lastId == AppletId_LibraryAppletMiiEdit ? 600000000ULL : 15000000000ULL;
-        Result rc = appletHolderRequestExitOrTerminate(h, wait);
+    if (!uiport::onUiThread()) return done;
+    if (!done && g_pump && g_asked != h && g_pump()) {
+        Result rc = appletHolderRequestExitOrTerminate(h, 15000000000ULL);
         log("HOME while applet open: request exit 0x%X", rc);
         g_asked = h;
     }
@@ -883,7 +838,8 @@ extern "C" bool __wrap_appletHolderCheckFinished(AppletHolder* h) {
 
 extern "C" void __real_appletHolderJoin(AppletHolder* h);
 extern "C" void __wrap_appletHolderJoin(AppletHolder* h) {
-    if (g_pump && uiport::onUiThread()) while (!appletHolderCheckFinished(h)) svcSleepThread(10000000ULL);   // поки чекаємо — слухаємо HOME
+    if (!uiport::onUiThread()) { __real_appletHolderJoin(h); return; }
+    if (g_pump) while (!appletHolderCheckFinished(h)) svcSleepThread(10000000ULL);   // поки чекаємо — слухаємо HOME
     __real_appletHolderJoin(h);
     if (g_asked == h) g_asked = nullptr;
 }
@@ -920,7 +876,7 @@ int start(u64 appId, u8 startupUser, AccountUid uid) {
         if (R_FAILED(rc) || !accountUidIsValid(&uid)) return 0;
     }
     homeipc::Msg m; m.kind = homeipc::StartGame; m.a = appId; m.b = uid.uid[0]; m.c = uid.uid[1];
-    ipcSend(m);
+    uiport::toCore(m);
     u64 r = 0;
     if (!waitReply(r, 15000)) { log("start: no reply from core"); return -2; }
     const int res = int(s64(r));
@@ -929,15 +885,14 @@ int start(u64 appId, u8 startupUser, AccountUid uid) {
 }
 bool active() { return curId != 0; }
 u64 id() { return curId; }
-bool resume() {                                                     // закриємось за подією 1013, коли екран накрито
+void resume() {                                                     // закриємось за подією 1013, коли екран накрито
     homeipc::Msg m; m.kind = homeipc::ResumeGame;
-    const bool ok = ipcSend(m);
-    log("resume game: asked core %d", int(ok));
-    return ok;
+    uiport::toCore(m);
+    log("resume game: asked core");
 }
 void close() {
     if (!curId) return;
-    homeipc::Msg m; m.kind = homeipc::CloseGame; ipcSend(m);
+    homeipc::Msg m; m.kind = homeipc::CloseGame; uiport::toCore(m);
     u64 r; waitReply(r, 6000);
     curId = 0; exitPending = false;
 }
@@ -956,28 +911,29 @@ void setInitial(u64 id) { curId = id; }
 bool powerSequence(bool off) {
     homeipc::Msg m; m.kind = homeipc::Power; m.a = off ? 1 : 0;
     u64 r = 0;
-    if (ipcSend(m) && waitReply(r, 1500) && r == 1) { log("power: system %s sequence", off ? "shutdown" : "reboot"); return true; }
+    uiport::toCore(m);
+    if (waitReply(r, 1500) && r == 1) { log("power: system %s sequence", off ? "shutdown" : "reboot"); return true; }
     log("power: no system sequence, bpc");
     if (off) shutdown(); else reboot();
     return false;
 }
 
-void sleepNow() { homeipc::Msg m; m.kind = homeipc::Sleep; ipcSend(m); log("sleep: asked core"); }
+void sleepNow() { homeipc::Msg m; m.kind = homeipc::Sleep; uiport::toCore(m); log("sleep: asked core"); }
 // Сторож: головний цикл позначає, де він зараз (stage), окремий потік пише в журнал, якщо позначка стоїть понад 2 с.
 static std::atomic<const char*> g_stage{ "" };
 static std::atomic<u64> g_stageTick{ 0 };
 static Thread g_dog;
-static std::atomic<bool> g_dogQuit{ false };
-static bool g_dogLive = false;
 // Найдовший крок головного циклу з минулого виклику slowestStage(): кожен stage() закриває попередній крок
 static const char* g_slowName = ""; static u64 g_slowTicks = 0;
+static UEvent g_movingEv;                             // навмисне чекання скінчилось: будить сторожа
 static std::atomic<bool> g_waiting{ false };          // меню навмисно чекає (системне вікно, присипляння) — це не зупинка
-void waiting(const char* where) { stage(where); g_waiting.store(true, std::memory_order_relaxed); }
+void waiting(const char* where) { stage(where); g_waiting = true; }
 void stage(const char* where) {
-    g_waiting.store(false, std::memory_order_relaxed);
+    const bool waited = g_waiting.exchange(false);
     const u64 now = armGetSystemTick(), prev = g_stageTick.load(std::memory_order_relaxed);
     if (prev && now - prev > g_slowTicks) { g_slowTicks = now - prev; g_slowName = g_stage.load(std::memory_order_relaxed); }
     g_stage.store(where, std::memory_order_relaxed); g_stageTick.store(now, std::memory_order_relaxed);
+    if (waited) ueventSignal(&g_movingEv);                // після нової позначки: сторож не побачить стару
 }
 void slowestStage(const char*& name, float& ms) {
     name = g_slowName; ms = float(armTicksToNs(g_slowTicks)) / 1e6f;
@@ -985,10 +941,15 @@ void slowestStage(const char*& name, float& ms) {
 }
 static void watchdog(void*) {
     bool stuck = false;
-    while (!g_dogQuit) {
+    for (;;) {
         svcSleepThread(100'000'000ULL);
+        if (g_waiting) {                                  // навмисно (гра, системне вікно) — спати, поки меню не рушить
+            if (stuck) { stuck = false; log("watchdog: main loop moving again"); }
+            waitSingle(waiterForUEvent(&g_movingEv), UINT64_MAX);
+            continue;
+        }
         const u64 at = g_stageTick.load(std::memory_order_relaxed);
-        if (!at || g_waiting.load(std::memory_order_relaxed)) { if (stuck) { stuck = false; log("watchdog: main loop moving again"); } continue; }
+        if (!at) continue;
         const u64 ms = armTicksToNs(armGetSystemTick() - at) / 1'000'000ULL;
         if (ms > 2000 && !stuck) { stuck = true; log("watchdog: main loop stuck %lu ms at \"%s\"", (unsigned long)ms, g_stage.load()); }
         else if (ms <= 2000 && stuck) { stuck = false; log("watchdog: main loop moving again"); }
@@ -997,17 +958,13 @@ static void watchdog(void*) {
 // На іншому ядрі процесора й з вищим пріоритетом, ніж головний потік: якщо той крутиться в циклі, а не чекає,
 // сторож на тому ж ядрі не отримав би часу (так і було — після сну він мовчав).
 void startWatchdog() {
+    ueventCreate(&g_movingEv, true);
     for (int core : { 1, 2, -2 }) {
         if (R_FAILED(threadCreate(&g_dog, watchdog, nullptr, nullptr, 0x4000, 0x20, core))) continue;
-        if (R_SUCCEEDED(threadStart(&g_dog))) { g_dogLive = true; log("watchdog: core %d", core); return; }
+        if (R_SUCCEEDED(threadStart(&g_dog))) { log("watchdog: core %d", core); return; }
         threadClose(&g_dog);
     }
     log("watchdog: not started");
-}
-
-static void stopWatchdog() {
-    if (!g_dogLive) return;
-    g_dogQuit = true; threadWaitForExit(&g_dog); threadClose(&g_dog); g_dogLive = false;
 }
 
 void onCore(int core) { svcSetThreadCoreMask(CUR_THREAD_HANDLE, core, 1u << core); }   // не дозволено — лишається, де був
@@ -1034,8 +991,6 @@ void syncLockScreen(bool on) {
     log("lock screen flag: was %d (0x%X), want %d, set 0x%X", int(cur), rg, int(on), rs);
 }
 
-static bool ipcSend(const homeipc::Msg& m) { uiport::toCore(m); return true; }
-
 static void ipcDrain() {
     for (homeipc::Msg m; uiport::fromCore(m);) {
         if (m.kind == homeipc::GameExited) { log("core: game %016lX exited, reason %lu", m.a, (unsigned long)m.b); game::onExited(m.a, m.b); }
@@ -1058,7 +1013,7 @@ static void takeInit(const homeipc::Msg& m) {
     g_flags = m.b; g_arg = m.c; game::setInitial(m.a);
     log("core init: game %016lX, flags %lu", m.a, (unsigned long)m.b);
 }
-static void homeStart() { homeipc::Msg m; if (uiport::takeInit(m, 1'000'000'000ULL)) takeInit(m); }
+static void homeStart() { takeInit(uiport::waitInit()); }
 
 // Меню завмирає: від цієї миті до показу — жодного кадру, звуку й запиту до служб
 void parkUntilShown() {
@@ -1066,17 +1021,17 @@ void parkUntilShown() {
     if (okCaps) { capsaExit(); okCaps = false; }           // доступ до знімків потрібен самому Альбому
     timeExit();                                            // з'єднань у служби часу мало: без вільного Kefir Hub падав на старті
     uiport::park();
-    homeipc::Msg m;
     waiting("parked");                                     // до показу меню стоїть навмисно
-    while (!uiport::takeInit(m, 2'000'000'000ULL)) {}
+    const homeipc::Msg m = uiport::waitInit();
     timeInitialize();
     okCaps = R_SUCCEEDED(capsaInitialize());
     g_parked = false;
+    ueventSignal(&g_unparkEv);
     takeInit(m);
 }
 
 void homeReady() {
-    homeipc::Msg r; r.kind = homeipc::Ready; ipcSend(r);
+    homeipc::Msg r; r.kind = homeipc::Ready; uiport::toCore(r);
 }
 
 u64 homeFlags() { return g_flags; }
@@ -1095,14 +1050,18 @@ bool popEvent(u32& ev) {
 namespace sys {
 // Форвардер — встановлена програма, у romfs якої лежить файл nextNroPath зі шляхом до .nro.
 
-// .nro: розмір програми записаний у заголовку (0x18); за нею — блок ASET, де лежить NACP з назвою.
+// .nro: розмір програми записаний у заголовку (0x18); за нею — блок ASET: зсув і розмір значка (0x08), NACP (0x18), romfs (0x28).
+bool nroAssets(FILE* f, u32& size, u8 (&aset)[0x38]) {
+    return fseek(f, 0x18, SEEK_SET) == 0 && fread(&size, 4, 1, f) == 1 && fseek(f, size, SEEK_SET) == 0 &&
+           fread(aset, sizeof aset, 1, f) == 1 && memcmp(aset, "ASET", 4) == 0;
+}
+
 std::string nroTitle(const char* path) {
     FILE* f = fopen(path, "rb");
     if (!f) return "";
     std::string out;
-    u32 size = 0; u8 aset[0x28] = {};
-    if (fseek(f, 0x18, SEEK_SET) == 0 && fread(&size, 4, 1, f) == 1 && fseek(f, size, SEEK_SET) == 0 &&
-        fread(aset, sizeof aset, 1, f) == 1 && memcmp(aset, "ASET", 4) == 0) {
+    u32 size = 0; u8 aset[0x38];
+    if (nroAssets(f, size, aset)) {
         u64 off = 0; memcpy(&off, aset + 0x18, 8);
         char name[0x201] = {};
         if (fseek(f, long(size + off), SEEK_SET) == 0 && fread(name, 1, 0x200, f) > 0) out = name;
@@ -1111,14 +1070,13 @@ std::string nroTitle(const char* path) {
     return out;
 }
 
-// .nro: за кодом програми (розмір — у заголовку, 0x18) лежить блок ASET: значок (JPEG) і NACP з назвою.
+// Значок (JPEG) і назва з NACP
 static bool readNro(const char* path, Nro& out) {
     FILE* f = fopen(path, "rb");
     if (!f) return false;
     bool ok = false;
-    u32 size = 0; u8 aset[0x38] = {};
-    if (fseek(f, 0x18, SEEK_SET) == 0 && fread(&size, 4, 1, f) == 1 && fseek(f, size, SEEK_SET) == 0 &&
-        fread(aset, sizeof aset, 1, f) == 1 && memcmp(aset, "ASET", 4) == 0) {
+    u32 size = 0; u8 aset[0x38];
+    if (nroAssets(f, size, aset)) {
         u64 iconOff = 0, iconSize = 0, nacpOff = 0, nacpSize = 0;
         memcpy(&iconOff, aset + 0x08, 8); memcpy(&iconSize, aset + 0x10, 8);
         memcpy(&nacpOff, aset + 0x18, 8); memcpy(&nacpSize, aset + 0x20, 8);
@@ -1217,7 +1175,6 @@ void startScanNros(const std::vector<Nro>& prev) {
         nroReady = true; nroBusy = false;
     });
 }
-static void nroJoin() { if (nroThread.joinable()) nroThread.join(); }
 bool nrosReady() { return nroReady; }
 std::vector<Nro> takeNros() {
     std::lock_guard<std::mutex> lk(nroMx);
@@ -1246,7 +1203,7 @@ bool setAppRequest(const std::string& path, bool* slotConflict) {
 }
 
 bool launchNro(const char* path) {
-    FILE* f = fopen("sdmc:/config/onyxshell/launch.txt", "w");   // запит для onyxloader; вікно відкриє ядро, коли меню завмре
+    FILE* f = fopen(homeipc::LAUNCH_REQUEST, "w");   // запит для onyxloader; вікно відкриє ядро, коли меню завмре
     if (!f) return false;
     fprintf(f, strchr(path, ' ') ? "%s\n\"%s\"\n" : "%s\n%s\n", path, path);
     fclose(f);
@@ -1255,7 +1212,7 @@ bool launchNro(const char* path) {
 
 void openLoader() {
     homeipc::Msg m; m.kind = homeipc::Leaving;       // onyxloader запустить .nro після нас, а потім знову інтерфейс
-    ipcSend(m);
+    uiport::toCore(m);
     g_quit = true;
 }
 

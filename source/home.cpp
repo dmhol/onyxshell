@@ -684,7 +684,8 @@ void App::writeLockBg() {
 void App::resumeGame() {
     if (resuming) return;
     writeLockBg();
-    resuming = sys::game::resume();
+    sys::game::resume();
+    resuming = true;
 }
 
 void App::writeLockCard() {

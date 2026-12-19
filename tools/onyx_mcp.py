@@ -122,19 +122,41 @@ def request(command, pair=None):
         return exchange(sock, secret, data)
 
 
-def read_build():
-    p = ROOT / "onyxshell.nro"
-    if not 128 <= p.stat().st_size <= 16 * 1024 * 1024:
-        raise ValueError("Unexpected build size")
-    b = p.read_bytes()
+def check_core(b):
+    if len(b) < 0x100 or b[:4] != b"PFS0":
+        raise ValueError("Not a core build")
+    count, names = struct.unpack_from("<II", b, 4)
+    table = 16 + 24 * count
+    files = {}
+    for i in range(count):
+        off, size, name = struct.unpack_from("<QQI", b, 16 + 24 * i)
+        title = b[table+name:table+names].split(b"\0")[0]
+        files[title] = b[table+names+off:table+names+off+size]
+    meta = files.get(b"main.npdm", b"")
+    if count != 2 or files.get(b"main", b"")[:4] != b"NSO0" or meta[0x20:0x29] != b"onyxcore\0":
+        raise ValueError("Expected onyxcore.nsp")
+
+
+def check_resources(b):
+    if len(b) < 128 or b[16:20] != b"NRO0":
+        raise ValueError("Not a shell build")
     off, = struct.unpack_from("<I", b, 24)
-    if b[16:20] != b"NRO0" or b[off:off+4] != b"ASET" or off+56 > len(b):
+    if b[off:off+4] != b"ASET" or off+56 > len(b):
         raise ValueError("Not a shell build")
     nacp, size, rom, length = struct.unpack_from("<4Q", b, off+24)
-    title = b[off+nacp:off+nacp+11]                      # "Onyx Shell" since 1.0.217, "onyxshell" before
-    if (size != 16384 or not (title == b"Onyx Shell\0" or title[:10] == b"onyxshell\0") or not length
-            or off+rom+length != len(b) or b"sdmc:/config/onyxshell/bridge.key" not in b[:off]):
-        raise ValueError("Expected the OnyxShell UI build with Bridge")
+    if size != 16384 or b[off+nacp:off+nacp+11] != b"Onyx Shell\0" or not length or off+rom+length != len(b):
+        raise ValueError("Expected the Onyx Shell resource NRO")
+
+
+def read_build():
+    """Core with the menu and its resources in one package, so their versions always match."""
+    core = (ROOT / "core" / "onyxcore.nsp").read_bytes()
+    nro = (ROOT / "onyxshell.nro").read_bytes()
+    check_core(core)
+    check_resources(nro)
+    b = b"OXB1" + struct.pack("<I", len(core)) + core + nro
+    if len(b) > 16 * 1024 * 1024:
+        raise ValueError("Unexpected build size")
     return b
 
 
@@ -185,8 +207,8 @@ tool("save", "Request a verified SD backup or layout-compatible restore of one a
       "title_id": {"type": "string", "pattern": "^[0-9a-fA-F]{16}$"}}, read=False, destructive=True)
 tool("system", "Request a local confirmation for HOME component switching, a plain reboot, or NFC/USB 3 settings.",
      {"action": enum("stock", "onyx", "reboot", "nfc_on", "nfc_off", "usb3_on", "usb3_off")}, read=False, destructive=True)
-tool("restart", "Request a UI restart, confirmed on Switch. Requires no active game.", read=False)
-tool("deploy", "Send only the local project UI NRO for verification and local approval. Requires explicit user authorization.",
+tool("restart", "Request a console reboot, confirmed on Switch: the menu lives in the HOME process and cannot restart alone. Requires no active game.", read=False)
+tool("deploy", "Send the local core (with the menu) and resource NRO for verification and local approval. The console reboots after approval. Requires explicit user authorization.",
      read=False, destructive=True)
 
 

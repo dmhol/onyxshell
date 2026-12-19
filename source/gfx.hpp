@@ -32,7 +32,6 @@ namespace gfx {
     // Після acquire усі старі Image порожні: меню довантажує їх само (App::graphicsReset).
     void release();
     bool acquire();
-    bool released();
     bool ready();     // графіка зараз є
     void setDocked(bool docked);
 void beginFrame();

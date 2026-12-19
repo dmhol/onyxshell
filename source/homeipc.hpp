@@ -1,10 +1,8 @@
 #pragma once
-// Обмін між onyxcore (ядро на місці qlaunch, без екрана) та інтерфейсом (вікно через onyxloader).
-// Кожне повідомлення — одне «сховище» am фіксованого розміру.
+// Повідомлення між ядром (HOME-процес) і меню — двома потоками одного процесу; черги — uiport.cpp.
 #include <switch.h>
 
 namespace homeipc {
-constexpr u32 MAGIC = 0x58594E4F;   // "ONYX"
 enum Kind : u32 {
     // система -> інтерфейс
     Init       = 1,     // a: id запущеної гри (0 — немає), b: прапорці, c: для FlagGameFailed — id гри, для FlagStartFailed — код помилки
@@ -18,17 +16,17 @@ enum Kind : u32 {
     ResumeGame = 12,    // ядро накриває екран і відповідає подією 1013 — тоді інтерфейс закривається, і ядро повертає екран грі
     CloseGame  = 13,
     Sleep      = 15,    // присипити консоль; інтерфейс лишається живим весь сон
-    OpenAlbum  = 16,    // після цього інтерфейс закривається; система відкриває Альбом, потім знову інтерфейс
     OpenNetwork = 18,   // системний вибір мережі після закриття інтерфейсу
-    Leaving    = 17,    // інтерфейс закривається сам (наприклад, щоб onyxloader запустив hbmenu)
+    Leaving    = 17,    // меню завмирає, і ядро відкриває onyxloader з .nro із LAUNCH_REQUEST
     Power      = 19,    // a: 0 перезавантажити, 1 вимкнути — системною послідовністю, як стандартне меню; відповідь 1 — почалась
 };
-enum : u64 { FlagBoot = 1, FlagAfterAlbum = 2, FlagAfterNetwork = 4, FlagNetworkError = 8,
+enum : u64 { FlagBoot = 1, FlagAfterHomebrew = 2, FlagAfterNetwork = 4, FlagNetworkError = 8,
               FlagFromGame = 16,      // HOME у грі: гра призупинена, виділити її
               FlagLock = 32,          // після сну з гри: екран блокування, за ним — назад у гру
               FlagGameFailed = 64, FlagStartFailed = 128,
               FlagOpenSettings = 256,
               FlagUnderLock = 1024 }; // меню стартує під екраном блокування onyxoverlay: без звуку   // з панелі onyxoverlay поверх гри
-struct Msg { u32 magic = MAGIC; u32 kind = 0; u64 a = 0, b = 0, c = 0; };
+struct Msg { u32 kind = 0; u64 a = 0, b = 0, c = 0; };
 constexpr const char* UI_NRO = "sdmc:/config/onyxshell/onyxshell.nro";
+constexpr const char* LAUNCH_REQUEST = "sdmc:/config/onyxshell/launch.txt";   // меню пише, який .nro запустити; читають ядро й onyxloader
 }

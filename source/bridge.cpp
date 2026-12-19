@@ -20,6 +20,12 @@ namespace bridge {
 namespace {
 constexpr char keyPath[] = "sdmc:/config/onyxshell/bridge.key";
 constexpr size_t maxBuild = 16 * 1024 * 1024;
+// Прийнята збірка чекає тут на згоду; ресурси далі стають як .nro.new — їх поставить ядро на старті
+constexpr char candidate[] = "sdmc:/config/onyxshell/bridge.part";
+constexpr char coreCandidate[] = "sdmc:/config/onyxshell/bridge.core.part";
+constexpr char staged[] = "sdmc:/config/onyxshell/onyxshell.nro.new";
+constexpr char coreFile[] = "sdmc:/atmosphere/contents/0100000000001000/exefs.nsp";
+constexpr char coreBackup[] = "sdmc:/config/onyxshell/onyxcore.nsp.previous";
 constexpr int port = 49736;
 Thread worker;
 int listener = -1;
@@ -118,31 +124,55 @@ Bytes compress(const Bytes& rgba) {
     return out;
 }
 
-bool validBuild(const u8* data, size_t size) {
-    // The recovery NRO has the same title but no bridge in its executable.
-    if (size < 0x80 || size > maxBuild || memcmp(data+16, "NRO0", 4)) return false;
+// Збірка з ПК — два файли разом: "OXB1", розмір ядра (u32), ядро з меню (onyxcore.nsp), контейнер ресурсів (onyxshell.nro)
+constexpr size_t packHead = 8;
+
+bool validCore(const u8* data, size_t size) {                  // PFS0 з main (NSO) і main.npdm саме нашого ядра
+    if (size < 0x100 || memcmp(data, "PFS0", 4)) return false;
+    u32 count, names;
+    memcpy(&count, data+4, 4); memcpy(&names, data+8, 4);
+    if (count != 2 || names > 0x1000) return false;
+    const size_t table = 16+24*count, body = table+names;
+    if (body > size) return false;
+    bool code = false, meta = false;
+    for (u32 i = 0; i < count; ++i) {
+        u64 off, len; u32 name;
+        memcpy(&off, data+16+24*i, 8); memcpy(&len, data+24+24*i, 8); memcpy(&name, data+32+24*i, 4);
+        if (off > size-body || len > size-body-off || name >= names || !memchr(data+table+name, 0, names-name)) return false;
+        const char* title = reinterpret_cast<const char*>(data+table+name);
+        const u8* file = data+body+off;
+        if (!strcmp(title, "main")) code = len > 0x100 && !memcmp(file, "NSO0", 4);
+        else if (!strcmp(title, "main.npdm") && len >= 0x80 && !memcmp(file, "META", 4) && !memcmp(file+0x20, "onyxcore", 9)) {
+            u32 aci; u64 id;
+            memcpy(&aci, file+0x70, 4);
+            if (aci > len || len-aci < 0x18 || memcmp(file+aci, "ACI0", 4)) return false;
+            memcpy(&id, file+aci+0x10, 8);
+            meta = id == 0x0100000000001000ULL;
+        }
+    }
+    return code && meta;
+}
+bool validResources(const u8* data, size_t size) {             // .nro з назвою оболонки й romfs до самого кінця файла
+    if (size < 0x80 || memcmp(data+16, "NRO0", 4)) return false;
     u32 off;
     memcpy(&off, data+24, 4);
-    if (off < 0x80 || off > size-56 || memcmp(data+off,"ASET",4)) return false;
+    if (off < 0x80 || size < 56 || off > size-56 || memcmp(data+off,"ASET",4)) return false;
     u64 nacp[2], rom[2];
     memcpy(nacp, data+off+24, 16);
     memcpy(rom, data+off+40, 16);
-    if (!memmem(data,off,keyPath,sizeof(keyPath)-1)) return false;
     size -= off;
-    // назва в NACP: «Onyx Shell» (з 1.0.217) або «onyxshell» (старіші збірки), з нулем у кінці
     return nacp[0] >= 56 && nacp[0] <= size && nacp[1] == 16384 && nacp[1] <= size-nacp[0] &&
            rom[0] >= nacp[0]+nacp[1] && rom[0] < size && rom[1] && rom[1] == size-rom[0] &&
-           (!memcmp(data+off+nacp[0], "Onyx Shell", 11) || !memcmp(data+off+nacp[0], "onyxshell", 10));
+           !memcmp(data+off+nacp[0], "Onyx Shell", 11);
 }
-bool saveBuild(const u8* data, size_t size, std::string& digest) {
-    if (!validBuild(data,size) || access(staged,F_OK)==0) return false;
-    FILE* f = fopen(candidate,"wb");
+bool writeVerified(const char* path, const u8* data, size_t size) {
+    FILE* f = fopen(path,"wb");
     if (!f) return false;
     bool ok = fwrite(data,1,size,f)==size;
-    if (fclose(f) || !ok) { remove(candidate); return false; }
+    if (fclose(f) || !ok) return false;
     u8 hash[32],stored[32];
     sha256CalculateHash(hash,data,size);
-    f=fopen(candidate,"rb");
+    f=fopen(path,"rb");
     if (!f) return false;
     Sha256Context ctx;
     sha256ContextCreate(&ctx);
@@ -155,7 +185,19 @@ bool saveBuild(const u8* data, size_t size, std::string& digest) {
     ok=!ferror(f) && total==size;
     fclose(f);
     sha256ContextGetHash(&ctx,stored);
-    if (!ok || !equalMac(hash,stored)) { remove(candidate); return false; }
+    return ok && equalMac(hash,stored);
+}
+bool saveBuild(const u8* data, size_t size, std::string& digest) {
+    if (size <= packHead || size > maxBuild || memcmp(data,"OXB1",4) || access(staged,F_OK)==0) return false;
+    u32 core;
+    memcpy(&core, data+4, 4);
+    if (core >= size-packHead) return false;
+    const u8* nsp = data+packHead; const u8* nro = nsp+core;
+    const size_t rest = size-packHead-core;
+    if (!validCore(nsp,core) || !validResources(nro,rest)) return false;
+    if (!writeVerified(coreCandidate,nsp,core) || !writeVerified(candidate,nro,rest)) { dropBuild(); return false; }
+    u8 hash[32];
+    sha256CalculateHash(hash,data,size);
     const char hex[] = "0123456789abcdef";
     for (u8 v : hash) { digest += hex[v>>4]; digest += hex[v&15]; }
     return true;
@@ -426,7 +468,20 @@ void stop() {
     memset(secret,0,sizeof(secret));
     command.clear();
     Bytes{}.swap(response);
-    remove(candidate);
+    dropBuild();
+}
+bool updatePending() { return access(staged,F_OK)==0; }
+void dropBuild() { remove(candidate); remove(coreCandidate); }
+bool applyBuild() {
+    if (updatePending() || access(candidate,F_OK) || access(coreCandidate,F_OK)) return false;
+    remove(coreBackup);
+    if (rename(coreFile,coreBackup)) return false;
+    if (rename(coreCandidate,coreFile)==0) {
+        if (rename(candidate,staged)==0) return true;
+        remove(coreFile);
+    }
+    rename(coreBackup,coreFile);
+    return false;
 }
 void forget() { stop(); remove(keyPath); remove("sdmc:/config/onyxshell/bridge.key.old"); remove("sdmc:/config/onyxshell/bridge.key.tmp"); }
 std::string take() {

@@ -15,7 +15,8 @@ Onyx Shell replaces the Switch HOME menu. It looks calm: true black for OLED scr
 ## What it does
 
 - **Your library is the home screen.** Games you played last come first. Homebrew and your collections are tabs that show up when you press L or R. Add the homebrew you play to All games with +.
-- **Your layout.** One big row, two or three rows, or a grid, with small, normal or large tiles. Each tab can have its own: press − on a tab.
+- **No waiting after a game.** The menu stays ready behind the game, so HOME brings it back at once.
+- **Your layout.** One big row, two or three rows, or a grid, with small, normal or large tiles. Each tab can have its own layout and background: press − on a tab.
 - **Quiet top, dock below.** Your profile and the game you're playing sit top left, the status top right. Album, Kefir Hub, Search and Settings are in a dock under your games. Messages open in a small island next to your profile.
 - **Panel over your game.** Hold HOME for volume, brightness, Wi-Fi and headphones. The game doesn't pause.
 - **Music while you play.** MP3s in `sd:/music`, with their own volume. The game keeps its sound.
@@ -49,7 +50,7 @@ You need Atmosphère on emuMMC. Tested on firmware 23.6 with Atmosphère 1.12.3 
 
 **Kefir, Ultrahand, Tesla?** They keep working. Onyx Shell doesn't touch their files.
 
-**Where is the Mii editor?** Onyx Shell starts from its slot, so the editor is unavailable.
+**Where is the Mii editor?** Onyx Shell opens homebrew from its slot, so the editor is unavailable.
 
 **Homebrew won't start as a full app.** It needs signature patches. Without them, choose **As applet**.
 

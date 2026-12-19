@@ -401,6 +401,12 @@ static inline u32 unpremul(u32 px) {
     return (r > 255 ? 255 : r) | (g > 255 ? 255 : g) << 8 | (b > 255 ? 255 : b) << 16 | a << 24;
 }
 
+void fade(float k) {
+    const u32 m = u32(std::clamp(k, 0.f, 1.f) * 256.f + .5f);
+    if (m == 256) return;
+    for (u8 *p = g_px, *e = g_px + size_t(W) * g_rows * 4; p < e; p++) *p = u8(*p * m >> 8);   // колір уже помножено на альфу
+}
+
 void end(int first,int last) {
     if (!g_ok) return;
     if (first==0 && last==H) ++generation;

@@ -41,7 +41,7 @@ bool pathOK(const std::string& s) {
         auto part=s.substr(i,j-i);
         if (part.empty() || part.back()=='.' || part.back()==' ') return false;
         std::transform(part.begin(),part.end(),part.begin(),[](unsigned char c){return c>='A' && c<='Z' ? c+32 : c;});
-        if (part.starts_with("bridge.key") || part=="bridge-upload.part") return false;
+        if (part.starts_with("bridge.") || part=="bridge-upload.part") return false;
         if (j==std::string::npos) break;
         i=j+1;
     }

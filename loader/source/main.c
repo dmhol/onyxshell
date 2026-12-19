@@ -168,31 +168,13 @@ static bool requestReturn(void) {
 }
 
 // ---------- пам'ять ----------
+// Уся вільна пам'ять: на старті й заново перед кожною програмою. Пул спільний з HOME-меню — якщо стільки не дають, пробуємо менше.
 static void setupHeap(void) {
-    u64 total = 0, used = 0;
-    svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
-    svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
-    u64 size = total > used + 0x200000 ? (total - used - 0x200000) & ~0x1FFFFFULL : 0;
-    // Пул спільний з HOME-меню: якщо стільки не дають, пробуємо менше.
-    for (; size >= 0x2000000; size -= 0x200000) {
-        void* addr = NULL;
-        if (R_SUCCEEDED(svcSetHeapSize(&addr, size)) && addr) { g_heap = addr; g_heapSize = size; return; }
-    }
-    diagAbortWithResult(MAKERESULT(Module_HomebrewLoader, 9));
-}
-
-// Пам'ять під кожну програму окремо. Пул спільний з усіма системними вікнами: якщо інтерфейс onyxshell забере все,
-// гра не зможе відкрити навіть вікно помилки чи контролерів (і системному оверлею стане тісно). Інтерфейсу вистачає 192 МБ
-// (пік ~116 МБ); hbmenu та інші програми отримують усе вільне, як і раніше.
-#define UI_NRO   "sdmc:/config/onyxshell/onyxshell.nro"
-#define UI_HEAP  (192ULL << 20)
-static void heapFor(const char* path) {
     u64 total = 0, used = 0;
     svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
     svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
     const u64 others = used > g_heapSize ? used - g_heapSize : 0;          // усе, крім кучі
     u64 size = total > others + 0x200000 ? (total - others - 0x200000) & ~0x1FFFFFULL : 0;
-    if (strcmp(path, UI_NRO) == 0 && size > UI_HEAP) size = UI_HEAP;
     for (; size >= 0x2000000; size -= 0x200000) {
         void* addr = NULL;
         if (R_SUCCEEDED(svcSetHeapSize(&addr, size)) && addr) { g_heap = addr; g_heapSize = size; return; }
@@ -274,7 +256,7 @@ static void NX_NORETURN run(const char* path, const char* argv) {
 
     if (path != g_curPath) strcpy(g_curPath, path);
     if (argv != g_argv) { strncpy(g_argv, argv, sizeof g_argv - 1); g_argv[sizeof g_argv - 1] = 0; }
-    heapFor(g_curPath);
+    setupHeap();
     if (!readNro(g_curPath)) {
         logLine("cannot read", g_curPath, 0);
         if (strcmp(g_curPath, g_firstPath) != 0) run(g_firstPath, g_firstArgv);   // дочірня не вантажиться — назад до першої

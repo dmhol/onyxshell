@@ -83,29 +83,29 @@ void App::bridgeInput(float dt) {
         bridge::reply("Unknown command",false);
         return;
     }
-    if (sys::game::active() || access(bridge::staged, F_OK) == 0) {
+    if (sys::game::active() || bridge::updatePending()) {
         bridge::reply("Close the game or apply the pending update first", false);
         return;
     }
     if (op == "can_update") { bridge::reply("OK"); return; }
     const std::string hash = update ? op.substr(7) : "";
-    Modal m{update ? T("Застосувати збірку з ПК?") : T("Перезапустити оболонку?"),
-            update ? "Onyx Bridge · SHA-256 " + hash.substr(0,16) : "Onyx Bridge", {}};
+    // Меню живе в HOME-процесі, а його не перезапустити окремо: і нова збірка, і перезапуск — це перезавантаження консолі
+    Modal m{update ? T("Застосувати збірку з ПК?") : T("Перезавантажити консоль?"),
+            update ? T("Консоль перезавантажиться") + std::string(" · SHA-256 ") + hash.substr(0,16) : "Onyx Bridge", {}};
     m.pair = true;
     m.focus = 0;
     m.opts = {
         {T("Скасувати"), "", false, [this,update] {
-            if (update) remove(bridge::candidate);
+            if (update) bridge::dropBuild();
             closeModal();
         }},
-        {T("Перезапустити"), "", false, [this,update] {
+        {T("Перезавантажити"), "", false, [this,update] {
             closeModal();
-            if (sys::game::active() || access(bridge::staged,F_OK)==0 ||
-                (update && rename(bridge::candidate,bridge::staged)!=0)) {
+            if (sys::game::active() || (update && !bridge::applyBuild())) {
                 notify(T("Не вдалося оновити оболонку"));
                 return;
             }
-            running = false;
+            powerDown(false);
         }}
     };
     openModal(std::move(m));

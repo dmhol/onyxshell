@@ -192,7 +192,6 @@ static const char* const EN[][2] = {
     { "ПК підключено", "PC paired" },
     { "Не вдалося запустити Onyx Bridge", "Could not start Onyx Bridge" },
     { "Застосувати збірку з ПК?", "Apply build from PC?" },
-    { "Перезапустити оболонку?", "Restart the shell?" },
     { "Не вдалося оновити оболонку", "Could not update the shell" },
     { "Замінити збереження резервною копією?", "Replace this save with the backup?" },
     { "Створити резервну копію збереження?", "Back up this save?" },

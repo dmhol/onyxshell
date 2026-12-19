@@ -32,7 +32,6 @@ using namespace gfx;
 namespace ui {
 std::string spaceLabel(u64 size);
 
-
 // ---------- палітра й розміри (як у макеті) ----------
 // текст і значки — ті самі сірі, що в оверлеї (style.hpp)
 inline const Color INK = rgb(style::C_INK), INK2 = rgb(style::C_INK2), INK3 = rgb(style::C_INK3);
@@ -276,7 +275,6 @@ private:
     // ресурси
     bool kefir = false;                                   // sdmc:/hbmenu.nro — це Kefir Hub: на кнопці hbmenu значок Kefir
     bool hasHb = false;                                   // є sdmc:/hbmenu.nro — у верхній панелі й доку кнопка hbmenu
-    bool loader = false;                                  // інтерфейс працює всередині onyxloader — .nro відкриваються напряму
     void openKefir();
     void powerDown(bool off);                           // зберегти, екран зі значком, системна послідовність (запасне — bpc)
     void powerScreen(bool off);                         // як у стандартного меню: екран зі значком перед перезавантаженням / вимкненням
@@ -367,7 +365,7 @@ private:
     void onMessage(u32 msg);
     void lockPress(u64 key);
     void drawLock(float dt);
-    void closeFor(const std::function<void()>& f);   // Альбом / hbmenu: попросити ядро і закрити інтерфейс
+    void closeToLoader();                            // попросити ядро відкрити .nro з LAUNCH_REQUEST і завмерти
     Zone lastZone = ZLib;
     float modalScroll = 0; bool modalScrollSnap = true;      // прокрутка довгого списку у вікні
     void openModal(Modal m) { if (zone != ZModal) { beforeModal = zone; snd::play(snd::DialogOpen); } modal = std::move(m); modalScroll = 0; modalScrollSnap = true; choiceSwipe = {}; mi = modal.focus >= 0 ? modal.focus : modal.pair && modal.opts.size() > 1 ? 1 : 0; zone = ZModal; }
@@ -523,8 +521,8 @@ private:
     void albumHere();
     // Відеокарту відпустили й підняли (gfx::release/acquire): усі текстури меню вже не існують — забути й довантажити
     void graphicsReset();
-    bool restoreGraphics();
-    int gfxCycles = 0; bool gfxCycleChecked = false;      // самоперевірка: файл config/onyxshell/gfxcycle — 50 циклів після старту
+    void loadAvatars();
+
     bool snapLibrary = false;                             // наступний кадр — сітка одразу на місці, без доїзду (меню знову показали)
     // «Усі ігри»: ігри системи + homebrew, доданий вручну (+ → «Додати в Усі ігри»). allHb — шлях .nro і час додавання
     // чи останнього запуску з меню: за ним homebrew стоїть серед ігор у сортуванні «Нещодавні».

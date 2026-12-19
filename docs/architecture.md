@@ -22,6 +22,7 @@ Up to 1.0.376 the menu was a separate process: the core opened it as a library a
 Now the menu is a thread of the core and never closes. HOME from a game shows it in 26–66 ms because it is already ready.
 
 - **Memory.** The process heap is 48 MB (the menu really uses 16–19 MB). Video memory is not in the heap but in a separate graphics arena (`source/gfx_arena.cpp`): pages are taken with `svcMapPhysicalMemory` and given back to the system. This needs `system_resource_size` in `core/onyxcore.json` (without it: `0xFA01`). At start the process uses ~105 MB.
+- **Priority.** The core's main thread runs at `0x20`, above a game's usual `0x2C`; the menu thread stays at `0x2C`. At equal priority Hades kept CPU core 0 busy for 12–16 s while loading, and the core's log showed it standing still all that time. The core sleeps almost always, so games don't notice.
 - **Safety net.** Two failed starts in a row (`boot_guard`), a menu that didn't come up (its thread ended) or isn't ready in 25 s bring back the stock menu. The console is never left without HOME.
 
 ### Why onyxloader loads homebrew
@@ -112,7 +113,7 @@ Without our overlay (with the stock one installed), the menu shows the lock scre
 
 ## Updates
 
-The menu checks the latest GitHub release once a day (`source/update.cpp`) over HTTPS through the system `ssl` service, with the console's own certificates. A newer version is downloaded in the background into `config/onyxshell/update/`, and every file is checked against the SHA-256 digest from the GitHub API. Nothing changes until **Install update**: then the files move into place and the console restarts.
+The menu checks the latest GitHub release once a day, at start and whenever it comes back on screen (`source/update.cpp`), over HTTPS through the system `ssl` service, with the console's own certificates. A newer version is downloaded in the background into `config/onyxshell/update/`, and every file is checked against the SHA-256 digest from the GitHub API. Nothing changes until **Install update**: then the files move into place and the console restarts.
 
 - The core with the menu (`exefs.nsp`) takes effect after the restart. The resource container is open while the menu runs, so it goes in as `onyxshell.nro.new`, and the core swaps it in before the menu first shows. If the menu doesn't come up with it, the core restores the previous one (`onyxshell.nro.previous`).
 - The overlay, the loader in the Mii editor slot and the switcher are replaced only where they already exist: a console that kept the stock overlay keeps it.

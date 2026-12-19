@@ -102,7 +102,8 @@ int main(int argc, char** argv) {
     settle([](float dt) { draw(dt); }); dump("4_brightness_focus");
     press(HidNpadButton_AnyDown); press(HidNpadButton_AnyRight);
     settle([](float dt) { draw(dt); }); dump("6_power_button");
-    ui.power = true; ui.prow = 0; ui.ringInit = false; settle([](float dt) { drawPower(dt); }); dump("8_power");
+    openPower(); ui.slide = { .45f, 0 }; drawCurrent(.016f); dump("8_power_a_appearing");
+    ui.slide = { 1, 0 }; settle([](float dt) { drawCurrent(dt); }); dump("8_power");
     gfx::setLayerX((1280 - gfx::W) / 2.f);                                   // як osd() в оверлеї
     vui = {}; vui.on = true; vui.kind = 0; vui.level = 7; vui.max = 15; vui.slide = { 1, 0 }; vui.shown = 7 / 15.f;
     settle([](float dt) { drawOsd(dt); }); dump("9_volume");

@@ -7,7 +7,7 @@
 #include <functional>
 #include <algorithm>
 #include <random>
-#define access(p,m) (strstr(p,"want_album")?-1:(strstr(p,"exefs")?0:(strstr(p,"onyxshell.nro\0")?0:-1)))
+#define access(p,m) (strstr(p,"exefs")?0:(strstr(p,"onyxshell.nro\0")?0:-1))
 #define remove(p) (0)
 #define rename(a,b) (-1)
 #define mkdir(a,b) (0)
@@ -23,7 +23,7 @@ struct World{
   // сон
   bool asleep=false; u64 sleptAt=0; int sleeps=0,wakes=0;
   // меню
-  bool uiOpen=false,uiUp=false,uiReady=false,uiClosing=false,uiDone=false,uiAsleep=false,uiLock=false,uiResume=false,uiLeaving=false; int uiGen=0; std::deque<Msg> toUi,fromUi; Msg init; int uiN=0;
+  bool uiOpen=false,uiUp=false,uiReady=false,uiClosing=false,uiDone=false,uiAsleep=false,uiLock=false,uiResume=false; int uiGen=0; std::deque<Msg> toUi,fromUi; Msg init; int uiN=0;
   // оверлей (як у overlay/source/main.cpp)
   std::map<std::string,int> ports; std::map<Handle,std::string> names; std::deque<std::string> none;
   bool on=false,plain=false,in=false,out=false,grab=false,oas=false; int n=0; float a=1; u64 at=0;
@@ -67,8 +67,7 @@ struct World{
 static World*w;static u64 END;
 void simLog(const char*f,va_list ap){char b[300];vsnprintf(b,300,f,ap);w->L("ядро: %s",b);}
 void svcSleepThread(s64 ns){for(s64 i=0;i<std::max<s64>(1,ns/10000000);i++)w->step();if(W_us>=END)throw Out{};}
-static std::vector<std::string> st_;static std::map<int,Msg> st;static int sid=1;
-Result appletCreateStorage(AppletStorage*s,s64){s->id=sid++;return 0;} Result appletStorageWrite(AppletStorage*s,s64,const void*d,size_t n){if(n==sizeof(Msg))memcpy(&st[s->id],d,n);return 0;} Result appletStorageRead(AppletStorage*s,s64,void*d,size_t n){if(n==sizeof(Msg))memcpy(d,&st[s->id],n);return 0;} Result appletStorageGetSize(AppletStorage*,s64*z){*z=sizeof(Msg);return 0;} void appletStorageClose(AppletStorage*s){st.erase(s->id);}
+Result appletCreateStorage(AppletStorage*,s64){return 0;} Result appletStorageWrite(AppletStorage*,s64,const void*,size_t){return 0;} Result appletStorageRead(AppletStorage*,s64,void*,size_t){return 0;} Result appletStorageGetSize(AppletStorage*,s64*z){*z=0;return 0;} void appletStorageClose(AppletStorage*){}
 static Handle hid_=100;
 Result smRegisterService(Handle*h,SmServiceName n,bool,s32){*h=++hid_;w->names[*h]=std::string(n.name,strnlen(n.name,8));return 0;}
 bool simExists(SmServiceName){return w->ovl;} Result smGetServiceOriginal(Handle*h,SmServiceName n){*h=1;w->ports[std::string(n.name,strnlen(n.name,8))]++;return 0;}
@@ -80,13 +79,10 @@ Result appletRequestToGetForeground(){if(w->front==GAME)w->after(30,[]{if(w->fro
 Result appletStartSleepSequence(bool){ if(w->asleep)return 0x3E880; /* сон з меню на екрані дозволено (як uLaunch); раніше тут була заборона через зависання й мережу після вікна контролерів */ w->asleep=true;w->sleptAt=W_us;w->sleeps++;w->uiLock=w->uiLock; if(w->lockOn)w->locked=true; w->L("=== КОНСОЛЬ СПИТЬ (на екрані %s)",FN[w->front]);return 0;}
 Result appletGetMessage(u32*m){if(w->asleep||w->msgs.empty())return 1;*m=w->msgs.front();w->msgs.pop_front();return 0;}
 Result appletCreateLibraryApplet(AppletHolder*,AppletId,LibAppletMode){if(w->uiOpen)throw Bad{"два меню одночасно"};return 0;}
-Result appletHolderPushInData(AppletHolder*,AppletStorage*s){w->init=st[s->id];return 0;}
 Result appletHolderStart(AppletHolder*){ if(w->front==GAME)throw Bad{"меню стартує, поки екран у гри"}; w->uiOpen=true;w->uiUp=w->uiReady=w->uiClosing=w->uiDone=w->uiAsleep=w->uiResume=false;w->uiN=0;w->toUi.clear();w->fromUi.clear();int g=++w->uiGen; w->uiLock=(w->init.b&(FlagBoot|FlagLock))&&w->lockOn; if(w->init.b&FlagBoot)w->locked=w->lockOn;
  w->after(60,[g]{if(g!=w->uiGen||w->uiDone)return;w->uiUp=true;w->front=UI;w->msgs.push_back(2);}); w->after(120,[g]{if(g!=w->uiGen||w->uiClosing||w->uiDone)return;w->uiReady=true;w->uiSend(Ready);});return 0;}
 void appletHolderClose(AppletHolder*){w->uiOpen=w->uiReady=false;w->uiGen++;} bool appletHolderCheckFinished(AppletHolder*){return w->uiDone;}
-Result appletHolderPushInteractiveInData(AppletHolder*,AppletStorage*s){w->toUi.push_back(st[s->id]);return 0;}
-Result appletHolderPopInteractiveOutData(AppletHolder*,AppletStorage*s){if(w->fromUi.empty())return 1;s->id=sid++;st[s->id]=w->fromUi.front();w->fromUi.pop_front();return 0;}
-Result appletHolderRequestExit(AppletHolder*){w->uiClose();return 0;} Result appletHolderTerminate(AppletHolder*){w->L("меню закрито ПРИМУСОВО");w->uiDone=true;w->uiUp=false;if(w->front==UI){w->front=HOME;w->msgs.push_back(1);}return 0;}
+Result appletHolderRequestExit(AppletHolder*){w->uiClose();return 0;}
 namespace uiport {
 bool open(const homeipc::Msg& m) { if (w->uiOpen) throw Bad{"меню показують, поки воно не завмерло"}; w->init = m; AppletHolder h; appletHolderStart(&h); return true; }
 void toUi(const homeipc::Msg& m) { w->toUi.push_back(m); }

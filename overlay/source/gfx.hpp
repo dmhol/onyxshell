@@ -27,6 +27,7 @@ extern const char* g_why; extern Result g_whyRc;    // на якому кроц�
 extern bool g_fullLayer;                            // запасний шлях: власний шар системного вікна на весь екран
 void exit();
 void begin();           // очистити до прозорого
+void fade(float k);     // усе намальоване — прозорішим (0–1), перед end()
 void end(int first=0,int last=H);             // перегнати в шар і показати
 void waitVsync();       // до наступного кадру екрана (не довше 34 мс): рух рівний, без зайвих пробуджень
 void clearShown();      // показати порожній (прозорий) кадр — оверлей сховано

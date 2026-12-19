@@ -38,7 +38,6 @@ bool coverReset();                   // фон щойно ввімкнули: п
 void setCover(const gfx::Image& img);
 bool active();                       // чи є під інтерфейсом щось, крім кольору (тоді малюємо затемнення)
 bool dimmable();                     // чи накладати затемнення фону з налаштувань
-void shutdown();
 
 // вибір фону
 std::string albumFileName(const CapsAlbumFileDateTime& d);   // ім'я файлу для знімка з Альбому
