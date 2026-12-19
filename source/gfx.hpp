@@ -28,6 +28,11 @@ namespace gfx {
 
     bool init();
     void shutdown();
+    // Відпустити відеокарту цілком і віддати її пам'ять системі (перед важким системним вікном) — і підняти знову.
+    // Після acquire усі старі Image порожні: меню довантажує їх само (App::graphicsReset).
+    void release();
+    bool acquire();
+    bool released();
     bool ready();     // графіка зараз є
     void setDocked(bool docked);
 void beginFrame();
@@ -36,6 +41,7 @@ void beginFrame();
     void drawTopo(float t);                       // фон «Топографія» шейдером
     bool topoAvailable();
     void endFrame(bool capture = false);
+    void finishFrame();                          // дочекатись, поки відеокарта закінчить усе, що їй дали
     void beginHidden();                           // кадр, якого не буде на екрані (лише прочитати пікселі): далі — endHidden
     void endHidden(std::vector<uint8_t>& rgba);  // закінчити кадр, не показуючи: пікселі W×H, рядки знизу вгору
 
@@ -60,7 +66,11 @@ void beginFrame();
     void scissor(float x, float y, float w, float h);
     void resetScissor();
 
-    struct Image { int id = 0, w = 0, h = 0; uint32_t tone = 0; explicit operator bool() const { return id != 0; } };   // tone — яскравий колір картинки (для акценту від гри)
+    // Покоління графіки: щоразу, як меню відпускає й знову піднімає відеокарту (release/acquire), воно зростає.
+    // Картинка з минулого покоління вже не існує: вважається порожньою, її не малюють і не видаляють (id міг дістатись новій).
+    extern uint32_t generation;
+    struct Image { int id = 0, w = 0, h = 0; uint32_t tone = 0; uint32_t gen = 0;   // tone — яскравий колір картинки (для акценту від гри)
+                   explicit operator bool() const { return id != 0 && gen == generation; } };
     Image imageFromMemory(const void* data, size_t size, bool nearest = false);
     // Лише процесор, без відеокарти — можна з будь-якого потоку: розпакувати обкладинку в RGBA і порахувати її колір
     bool  decodeCover(const void* data, size_t size, int& w, int& h, std::vector<uint8_t>& px, uint32_t& tone);

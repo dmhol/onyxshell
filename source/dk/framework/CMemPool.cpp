@@ -4,6 +4,9 @@
 */
 #include "CMemPool.h"
 
+// onyxshell: пам'ять блоків — з графічної ділянки (gfx_arena.cpp), яку можна цілком віддати системі; nullptr — deko3d бере сам
+extern "C" void* onyxGpuStorage(uint32_t size, uint32_t align);
+
 inline auto CMemPool::_newSlice() -> Slice*
 {
     Slice* ret = m_sliceHeap.pop();
@@ -72,7 +75,7 @@ auto CMemPool::allocate(uint32_t size, uint32_t alignment) -> Handle
 #ifdef DEBUG_CMEMPOOL
         printf(" ! Allocating block of size 0x%x\n", blkSize);
 #endif
-        blk->m_obj = dk::MemBlockMaker{m_dev, blkSize}.setFlags(m_flags).create();
+        blk->m_obj = dk::MemBlockMaker{m_dev, blkSize}.setFlags(m_flags).setStorage(onyxGpuStorage(blkSize, DK_MEMBLOCK_ALIGNMENT)).create();
         if (!blk->m_obj)
         {
             ::free(blk);

@@ -70,7 +70,8 @@ void shutdown();
 
 bool keyboard(std::string& inout, const char* guide);
 Result showControllers();
-void showAlbum();
+u64 appletPoolFreeMB();                    // вільно в пулі програм (меню, оверлей, системні вікна)
+Result showAlbum();                       // Альбом відкриває саме меню й чекає, поки його закриють (як контролери)
 // Поки відкрите системне вікно (клавіатура, Альбом, контролери…), викликається цей «насос» повідомлень;
 // якщо він повертає true (натиснуто HOME) — вікно просимо закритися, як у стандартному меню.
 void setAppletPump(std::function<bool()> pump);
@@ -166,6 +167,7 @@ void cancelLoading();                     // інтерфейс закриває
 void syncLockScreen(bool on);             // системний прапорець екрана блокування = наш перемикач
 // Діагностика зависань: stage — де зараз головний цикл; сторож пише в журнал, якщо він стоїть понад 2 с.
 void stage(const char* where);
+void waiting(const char* where);          // те саме, але далі меню чекає навмисно (вікно, присипляння): сторож мовчить
 void slowestStage(const char*& name, float& ms);   // найдовший крок циклу з минулого виклику (і скинути)
 void startWatchdog();
 void onCore(int core);                    // перенести поточний потік на інше ядро процесора (стандартно всі — на одному з головним)
@@ -174,6 +176,7 @@ void startupMark(const char* step);
 void startupDone();
 bool popEvent(u32& ev);                   // наступне повідомлення системи від ядра (номери — як у am; 1005/1006 — вимкнути/перезавантажити)
 void homeReady();
+void parkUntilShown();                    // меню живе, але не на екрані: повертається, коли ядро показує його знову
 u64  homeFlags();                         // homeipc::FlagBoot / FlagAfterAlbum — з чим ядро нас запустило
 u64  homeArg();                           // для FlagGameFailed — id гри, для FlagStartFailed — код помилки
 bool quitRequested();                     // інтерфейс має закритися (Альбом чи hbmenu відкриються після нас)

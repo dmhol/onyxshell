@@ -347,9 +347,6 @@ private:
     float morphT = 0;
     void startMorph() { morphT = .6f; }
     Rect focusRect{};                                     // екранний квадрат вибраної плитки
-    Rect zoomFrom{}; float zoomT = -1; Image zoomImg{};
-    void zoomLaunch(const Image& cover) { zoomFrom = focusRect; zoomImg = cover; zoomT = 0; }
-    void drawZoom(float dt);                             // останній вибраний значок доку: ↑ з вкладок веде на нього
     bool topShown(int item) const { return item == TopPlaying ? sys::game::active() : item == TopKefir ? hasHb : true; }
     void topMove(int dir) {                               // стіком між пунктами; приховані пропускаються
         const bool dock = topSel >= TopAlbum;              // дві групи: верхній рядок і док; ← → не перескакують між ними
@@ -462,6 +459,8 @@ private:
     // з'єднання під час сну після вікна контролерів вбивало мережеву службу всієї консолі (перевірено вимкненням Bridge).
     // Лічильник — бо сон буває й поки відкрите системне вікно.
     int netPaused = 0;
+    void park();                                          // завмерти, поки на екрані гра чи Альбом, і показатися знову
+    bool waitRelease = false;                             // щойно показались: кнопки, затиснуті ще в грі, не рахуються
     void pauseNet();
     void resumeNet();
     bool wantBridge() const { return cfg.developer && cfg.bridgeEnabled; }
@@ -521,6 +520,12 @@ private:
     bool saveCollections();
     void refreshCollections();
     void focusRunning();                                  // курсор «Усіх ігор» — на запущену гру
+    void albumHere();
+    // Відеокарту відпустили й підняли (gfx::release/acquire): усі текстури меню вже не існують — забути й довантажити
+    void graphicsReset();
+    bool restoreGraphics();
+    int gfxCycles = 0; bool gfxCycleChecked = false;      // самоперевірка: файл config/onyxshell/gfxcycle — 50 циклів після старту
+    bool snapLibrary = false;                             // наступний кадр — сітка одразу на місці, без доїзду (меню знову показали)
     // «Усі ігри»: ігри системи + homebrew, доданий вручну (+ → «Додати в Усі ігри»). allHb — шлях .nro і час додавання
     // чи останнього запуску з меню: за ним homebrew стоїть серед ігор у сортуванні «Нещодавні».
     int allCur = 0;
@@ -664,6 +669,7 @@ private:
     void lookThumbPoll();                                 // перед кадром: мініатюра для рядка «Фон» у вигляді вкладки
     void stopBgLoader();
     std::string bgNext;                                   // id фону, що готується
+    bool bgForce = false;                                 // поставити фон заново, навіть якщо він той самий (графіку підняли знову)
     Image bgOld; float bgOldA = 0;
     Image lookThumb; std::string lookThumbFor; int lookThumbGen = 0;
     int bgPickTab = -1;                                   // для кого вибір: -1 — для всіх, інакше вкладка

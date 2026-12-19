@@ -430,6 +430,7 @@ void App::drawLibrary(float dt) {
     // перемикання вкладок: стара сітка їде вбік і гасне, нова заїжджає з протилежного боку
     libSwitch = approach(libSwitch, 1.f, dt, 7);
     morphT = std::max(0.f, morphT - dt);
+    if (snapLibrary) morphT = 0;                              // показали знову — плитки на місцях без доїзду (знімається після кадру)
     const float e = 1 - (1 - libSwitch) * (1 - libSwitch) * (1 - libSwitch);   // ease-out
     if (libSwitch < .999f && libPrevTab != libTab) {
         const float outE = std::min(1.f, libSwitch * 1.6f);
@@ -437,19 +438,7 @@ void App::drawLibrary(float dt) {
     }
     drawLibGrid(libTab, libSwitchDir * 140 * (1 - e), e, true, dt);
     nvgRestore(vg);
-}
-
-// Запуск: обкладинка росте з плитки до центру, фон темніє — далі екран запуску малює оверлей.
-// Якщо гра так і не стартувала (помилка), за 1,4 с усе згасає назад.
-void App::drawZoom(float dt) {
-    if (zoomT < 0) return;
-    zoomT += dt;
-    if (zoomT > 1.4f) { zoomT = -1; return; }
-    const float t = std::min(1.f, zoomT / .3f), e = 1 - (1 - t) * (1 - t) * (1 - t), back = std::clamp((zoomT - 1.f) / .4f, 0.f, 1.f);
-    const float S = 400, w = zoomFrom.w + (S - zoomFrom.w) * e;
-    const float x = zoomFrom.x + (640 - S / 2 - zoomFrom.x) * e, y = zoomFrom.y + (360 - S / 2 - zoomFrom.y) * e;
-    fillRect(0, 0, 1280, 720, rgb(0x000000, Uint8(230 * e * (1 - back))));
-    if (zoomImg) image(zoomImg, x, y, w, w, R_M, 1 - back);
+    snapLibrary = false;                                      // перший кадр після показу вже на місці
 }
 
 // Назва вибраної плитки: біла; якщо не вміщається — повністю біжучим рядком: пауза, плавно до кінця, пауза, на початок.
@@ -530,6 +519,7 @@ void App::drawLibRow(int tab, float dx, float a0, bool live, float dt) {
     int& cur = cursorFor(tab);
     float& scroll = live ? libScroll : libScrollTab[tab];
     const float S = L::tile, big = S * L::rowGrow, gap = L::gap, bottom = L::first + S;
+    if (live && snapLibrary) libRowTab = -1;                  // показали знову — розміри з нуля, вибрана одразу велика
     if (libRowTab != tab || int(libRowSp.size()) != n) {     // інша вкладка чи список — розміри з нуля, вибрана одразу велика
         libRowTab = tab; libRowSp.assign(n, Spring{ 0.f, 0.f });
         if (cur >= 0 && cur < n) libRowSp[cur] = { 1.f, 0.f };
@@ -537,7 +527,7 @@ void App::drawLibRow(int tab, float dx, float a0, bool live, float dt) {
     if (live) for (int i = 0; i < n; i++) libRowSp[i].step(i == cur && zone == ZLib ? 1.f : 0.f, dt, 4.2f, .74f);
     const L bar(n);
     if (live) flingT = std::max(0.f, flingT - dt);
-    if (live && !draggingLibrary()) scroll = approach(scroll, std::min(cur * (S + gap), bar.limit), dt, flingT > 0 ? 5.f : 9.f);
+    if (live && !draggingLibrary()) scroll = snapLibrary ? std::min(cur * (S + gap), bar.limit) : approach(scroll, std::min(cur * (S + gap), bar.limit), dt, flingT > 0 ? 5.f : 9.f);
     scroll = std::clamp(scroll, 0.f, bar.limit);
     // реальні (анімовані) розміри й місця
     std::vector<Rect> rc(n);
@@ -610,7 +600,7 @@ void App::drawLibGrid(int tab, float dx, float alpha, bool live, float dt) {
         }
         want = std::clamp(want, 0.f, bar.limit);
         if (std::fabs(want - scroll) > 1.f) libBarTime = 1.15f;
-        scroll = approach(scroll, want, dt, 10);
+        scroll = snapLibrary ? want : approach(scroll, want, dt, 10);
     }
     scroll = std::clamp(scroll, 0.f, bar.limit);
     const int focusKey = tab * 100000 + cur;
@@ -812,7 +802,6 @@ void App::draw(float dt) {
     modalA = approach(modalA, zone == ZModal ? 1.f : 0.f, dt, 20);
     drawSettings(dt);
     drawModal();
-    drawZoom(dt);
 
     // вібрація на кожен рух вибору
     char sig[64]; snprintf(sig, sizeof sig, "%d:%d:%d:%d:%d", int(zone), mi, zone == ZLib ? cursorFor(libTab) : -1, zone == ZLib ? libTab : -1, zone == ZTop ? topSel : -1);

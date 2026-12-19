@@ -10,22 +10,23 @@ Every decision below came from logs on a real console, not from theory. Atmosph�
 
 | Part | Where it lives | What it does |
 | --- | --- | --- |
-| `onyxcore` | HOME menu slot `0100000000001000` | A system applet with no picture of its own. It takes HOME, sleep and power from the system, starts games, opens the menu window and decides who has the screen. |
-| `onyxshell.nro` | `sd:/config/onyxshell/` | The menu itself: graphics (NanoVG on deko3d), library, settings. A separate process the core opens as a library applet. |
-| `onyxloader` | Mii editor slot `0100000000001009` | Loads the `.nro` into the library applet window. Gives the menu a 192 MB heap and hands control back to the core when the menu closes. |
-| `onyxoverlay` | system overlay slot `010000000000100C` | A layer above everything: control panel, lock screen, black cover, transition cover, game launch screen. Its own CPU renderer in a 14 MB heap. |
+| `onyxcore` | HOME menu slot `0100000000001000` | HOME itself: a system applet. The core (`core/source`) takes HOME, sleep and power from the system, starts games and decides who has the screen. The menu (`source/`, NanoVG on deko3d) is a separate thread of the same process. |
+| `onyxshell.nro` | `sd:/config/onyxshell/` | Only the menu's resource container: fonts, icons, shaders and onyxforward in its romfs. It has no code of its own. |
+| `onyxloader` | Mii editor slot `0100000000001009`, or code in the Album slot | Loader for `.nro` programs (hbmenu, programs from the Homebrew tab) in a library applet window. |
+| `onyxoverlay` | system overlay slot `010000000000100C` | Layer above everything: control panel, lock screen, black cover, transition cover, game launch screen. Its own CPU renderer in a 14 MB heap. |
 
-### Why the core is separate from the menu
+### Why the menu lives in the core (since 1.0.377)
 
-- **Reliability.** The core is small and draws nothing, so graphics, fonts or images can't crash it. If the menu crashes, the core opens it again and the console stays usable.
-- **Memory.** The HOME menu slot gets little memory. The menu with graphics, covers and fonts needs about 192 MB. A library applet takes memory from the shared applet pool, so the menu lives there.
-- **Safety net.** Two failed starts in a row (`boot_guard`) or three menu crashes before the first frame bring back the stock menu. The console is never left without HOME.
+Up to 1.0.376 the menu was a separate process: the core opened it as a library applet through onyxloader and closed it before every game. HOME started the menu again each time, in about a second.
 
-### Why onyxloader loads the menu
+Now the menu is a thread of the core and never closes. HOME from a game shows it in 26–66 ms because it is already ready.
 
-The core can't start an `.nro` in another process by itself. So onyxloader sits in the Mii editor slot: the system starts it as an ordinary applet, and it reads the `.nro` from the SD card and jumps into it. On plain Atmosphère the core can serve the loader code itself through the Album slot, with no file in `contents`. That doesn't work on Kefir, so there the loader stays in the Mii editor slot and the Mii editor is unavailable.
+- **Memory.** The process heap is 48 MB (the menu really uses 16–19 MB). Video memory is not in the heap but in a separate graphics arena (`source/gfx_arena.cpp`): pages are taken with `svcMapPhysicalMemory` and given back to the system. This needs `system_resource_size` in `core/onyxcore.json` (without it: `0xFA01`). At start the process uses ~105 MB.
+- **Safety net.** Two failed starts in a row (`boot_guard`), a menu that didn't come up (its thread ended) or isn't ready in 25 s bring back the stock menu. The console is never left without HOME.
 
-A new menu build installed while the old one is open is saved next to it as `onyxshell.nro.new`, and the core swaps it in before the next start. If the new build crashes before its first frame, the core restores the previous one (`onyxshell.nro.previous`).
+### Why onyxloader loads homebrew
+
+The core can't run an `.nro` in another process by itself. So onyxloader opens it in its own window: the system starts it like any applet, and it reads the `.nro` from the card and hands over control. On plain Atmosphère the core hands the loader's code to the system itself through the Album slot, only while the window is being created. On Kefir that doesn't work, so there the loader stays in the Mii editor slot and the Mii editor is unavailable.
 
 ### Why a separate overlay
 
@@ -33,37 +34,35 @@ The lock screen, control panel and covers must appear instantly and above the ga
 
 ## How the parts talk
 
-- **Core ↔ menu:** applet storages (`source/homeipc.hpp`). Fixed-size `Msg` messages: events from the core (HOME, sleep, wake) and commands from the menu (start a game, return to the game, sleep).
+- **Core ↔ menu:** queues in process memory (`source/uiport.cpp`), message format in `source/homeipc.hpp`. Fixed-size `Msg` messages: events from the core (HOME, sleep, wake) and commands from the menu (start a game, return to the game, sleep).
 - **Signals between core, menu and overlay:** service ports (`source/ports.hpp`). Connecting to a port is the signal itself, no data is sent.
   - **Why a bare handle.** We connect with `smGetServiceOriginal` + `svcCloseHandle`, not `smGetService` / `serviceClose`. Those send requests and wait for the other side to accept the session. Two processes knocking on each other hung forever (1.0.242).
   - **Why check first.** We check that a service exists with `AtmosphereHasService`. A plain `smGetService` to a missing service (for example, with the stock overlay installed) waits forever.
   - **Core permissions.** Every port the core receives must be listed in `core/onyxcore.json` → `service_host`. Otherwise sm refuses (`0x1015`), and every sleep lost 0.4 s waiting (1.0.235).
 - **Menu sounds.** Only a process in the qlaunch slot can open the stock menu's sound archive. So the core copies `qlaunch.bfsar` to the SD card, and the menu and overlay read the copy.
 
-## The menu closes before a game
+## The menu freezes before a game
 
-When a game starts or you return to one, the menu process exits. HOME starts the menu again each time, in about a second. uLaunch does the same.
+Before a game starts or resumes, the menu doesn't close but freezes (`App::park`): it fades out audio, closes the time and capture services and the network, draws no frames and waits for the GPU to finish. Only then does the core give the screen to the game. Freezing takes 100–300 ms. HOME shows the menu again.
 
-We tried a living menu twice, one that hides behind the game and shows in 55–67 ms. Both attempts hung on the console:
+A living menu hung the console twice before (1.0.258: the whole system after sleep; 1.0.259: the overlay after wake). Back then the menu was its own applet window hidden behind the game, and the system gave it the foreground. Now the menu has no window of its own: the core itself is always in front, and the menu only draws into its layer.
 
-- **1.0.258:** HOME, then sleep a second later. The whole system went silent right after the core gave the screen to the game, even the watchdogs in all three processes. The cause wasn't found. Most likely the menu was closing audio and freeing video memory at the moment the screen moved to the game.
-- **1.0.259:** after wake the system gave the foreground to the hidden menu, which draws nothing. The overlay couldn't present a lock screen frame and got stuck.
-- **Earlier logs:** a frame the menu started while the screen was already moving to the game never finished.
+### Heavy system windows: graphics are released completely
 
-A closed menu has none of these problems. The price is a second per HOME. The living menu patch is kept outside the repository.
+Album didn't show while the menu's deko3d device was alive (memory, foreground, the screen layer and who opens the window were each ruled out). So before Album the menu releases its graphics completely (`gfx::release`): device, queues, pools and NanoVG, and gives the graphics arena pages back to the system. After the window it brings everything back (`gfx::acquire`) and resets textures: each has a generation (`gfx::generation`), stale ones are not drawn. Release takes ~30 ms, acquire ~80 ms. While Album is open the menu holds ~51 MB and Album gets ~400 MB.
 
-**Where the cold start second goes (from the log):**
-- about 600 ms before our code runs: the system creates the window and onyxloader reads the program from the SD card. With OpenGL it was 8.8 MB, about 6 MB of it Mesa; on deko3d it is 3.2 MB, and its shaders are compiled at build time, not at start;
-- then our code: services 20–60 ms, graphics 135–190 ms, resources 15–50 ms, first frame 180–400 ms.
+`album: 0x5D59` in the log means "closed with HOME", not "didn't show".
+
+Light windows (controllers, keyboard, profile) open over the living menu.
 
 ## Switching between game and menu
 
 Rule: the screen is never empty. Whatever goes away does so under something already drawn.
 
-- **Game to menu (HOME).** The overlay fades the menu background over the game (`COVER`) and answers `COVERED`. Only then does the core take the screen and start the menu. The menu reports `Ready` after its first shown frame, and the cover fades out.
-- **Menu to game.** The core creates the game, the overlay covers the menu, and the menu starts closing at the same time. The menu takes over half a second to close and the cover fades in in about 0.15 s, so the menu can't disappear before the cover is opaque. The game starts only once the menu process is gone (1.0.260; before that the core waited for the cover first, which cost 150–230 ms).
+- **Game to menu (HOME).** The overlay fades the menu background over the game (`COVER`) and answers `COVERED`. Only then does the core take the screen and show the menu. The menu reports `Ready` after its first shown frame, and the cover fades out.
+- **Menu to game.** The core creates the game, the overlay covers the menu, and the menu freezes at the same time. The game starts only once the menu no longer draws.
 - **HOME by two routes.** The system sends HOME both on the general channel and as a hid event. A second press within 0.4 s is dropped.
-- **Who has the screen.** Messages 1 and 2 tell the core whether it's in the foreground. While the menu is open, the menu gets these messages instead of the core.
+- **Who has the screen.** Messages 1 and 2 tell the core whether it's in the foreground. The core gets them and forwards them to the menu.
 
 ## Sleep
 
@@ -73,18 +72,18 @@ Sleeping with the menu on screen and a suspended game behind it fails once every
 
 So sleep from the menu while a game is running goes like this:
 1. The overlay shows black at once (`LOCK`).
-2. The menu closes.
+2. The menu freezes.
 3. The core brings the game back and waits for message 2 that it's on screen.
 4. After 0.5 s, once the switch has settled, the console sleeps.
 
-After wake the menu opens again.
+After wake the menu shows again.
 
 ### Sleep from a game: pause first, then sleep (1.0.263)
 
 With the lock screen on and a game on screen, the core doesn't put the console to sleep straight from the game:
 1. The overlay covers the screen with black at once (`LOCK`).
 2. The core takes the foreground, and the game pauses exactly as it does for HOME.
-3. Once the system confirms with message 1 (or after 1.5 s), the console sleeps. Only the core is in front then, with the menu closed.
+3. Once the system confirms with message 1 (or after 1.5 s), the console sleeps. Only the core is in front then, with the menu frozen.
 
 Why: before, the game went to sleep on screen and was paused under the lock screen only after wake. It lost the screen at the very moment it was resuming from sleep. Silksong hung for good from this: silence, a frozen frame, and returning from the menu didn't help. Other games coped. Silksong always copes with a HOME pause, and to the game sleep now looks exactly like HOME and back.
 
@@ -102,7 +101,7 @@ The rule in the first section is only about our menu being on screen: sleeping w
 
 ## Lock screen
 
-The overlay draws the lock screen, not the menu. The menu takes over a second to start, and the lock screen must be there the moment the console wakes.
+The overlay draws the lock screen, not the menu. The menu is frozen at that moment, and the lock screen must be there the moment the console wakes.
 
 1. **Before sleep.** The overlay covers the game with black, and the game pauses.
 2. **After wake.** The lock screen appears on that black, and the overlay takes the buttons.
@@ -115,18 +114,19 @@ Without our overlay (with the stock one installed), the menu shows the lock scre
 
 The menu checks the latest GitHub release once a day (`source/update.cpp`) over HTTPS through the system `ssl` service, with the console's own certificates. A newer version is downloaded in the background into `config/onyxshell/update/`, and every file is checked against the SHA-256 digest from the GitHub API. Nothing changes until **Install update**: then the files move into place and the console restarts.
 
-- The menu file is open while the menu runs, so it goes in as `onyxshell.nro.new`, and the core swaps it in on the next start, as for an FTP install.
+- The core with the menu (`exefs.nsp`) takes effect after the restart. The resource container is open while the menu runs, so it goes in as `onyxshell.nro.new`, and the core swaps it in before the menu first shows. If the menu doesn't come up with it, the core restores the previous one (`onyxshell.nro.previous`).
 - The overlay, the loader in the Mii editor slot and the switcher are replaced only where they already exist: a console that kept the stock overlay keeps it.
 - All parts come from one release and are installed together, then the console restarts. The core and the menu always run from the same version: they share the message format.
 
 ## Diagnostics
 
 - **Logs.** `shell.log` (core and menu), `overlay.log`, `loader.log` in `sd:/config/onyxshell/`. At console start a log over 512 KB becomes `*.old.log` and the older one is deleted.
-- **Watchdogs.** Separate threads in the core, menu and overlay log when the main loop has been stuck for over 2 s, and at which step. If all three are silent, the whole system hung, not our process. During sleep the core and overlay watchdogs always report a stop, and that's normal.
+- **Watchdogs.** Separate threads in the core, menu and overlay log when the main loop has been stuck for over 2 s, and at which step. If all three are silent, the whole system hung, not our process. During sleep the overlay watchdog always reports a stop, and that's normal. The menu watchdog stays silent while the menu waits on purpose: frozen or under an open system window (`sys::waiting`).
 - **Core model.** `python core/sim/run.py` builds the real core code on a PC together with a model of the system: sleep, HOME, lock screen, games and menu crashes in random order. It catches an empty screen, a skipped lock screen, two menus at once and sleep with a suspended game while the menu is on screen. Its rules come from console logs. Run it after every core change.
 
 ## Known limits
 
 - **Kefir.** The Kefir updater deletes `contents/0100000000001000` and `contents/010000000000100C`. Reinstall Onyx Shell after a Kefir update.
 - **onyxforward.** Every start logs `onyxforward title conflict or different version`: the installed Onyx Box program has a conflicting title ID.
-- **Menu exit time.** About 350 ms after the menu's last log line go to ending the process (onyxloader unmaps the code, the system destroys the process). This is added to every game launch.
+- **First menu start.** When the console powers on, connecting the menu to its services takes 430–500 ms (later starts of the old menu took 15–25 ms): some services are still coming up. Which one hasn't been measured.
+- **Kefir Hub closed from the menu** sometimes crashes in its own code (2345-0038, `sphaira + 0x4bb0dc`); this happened before 1.0.377 too.

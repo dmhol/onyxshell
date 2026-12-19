@@ -148,13 +148,13 @@ void resetScissor() { nvgResetScissor(vg); }
 Image imageRGBA(int w, int h, const uint8_t* rgba, bool nearest) {
     Image img;
     img.id = nvgCreateImageRGBA(vg, w, h, nearest ? NVG_IMAGE_NEAREST : 0, rgba);
-    img.w = w; img.h = h;
+    img.w = w; img.h = h; img.gen = generation;
     if (!img.id) img = {};
     return img;
 }
 
-void updateImage(const Image& img, const uint8_t* rgba) { if (img.id) nvgUpdateImage(vg, img.id, rgba); }
-void freeImage(Image& img) { if (img.id) nvgDeleteImage(vg, img.id); img = {}; }
+void updateImage(const Image& img, const uint8_t* rgba) { if (img && vg) nvgUpdateImage(vg, img.id, rgba); }
+void freeImage(Image& img) { if (img && vg) nvgDeleteImage(vg, img.id); img = {}; }   // з минулого покоління — лише забути
 
 // Колір картинки для акценту: переважний відтінок (за насиченістю і яскравістю), далі підняти яскравість і насиченість,
 // щоб колір годився для рамки фокуса на чорному тлі. Не середнє всіх кольорів: у різнобарвної обкладинки воно сіре.
@@ -222,7 +222,7 @@ Image imageFromMemory(const void* data, size_t size, bool nearest) {
 Image imageFromFile(const char* path, bool nearest) { return fromSurface(IMG_Load(path), nearest); }
 
 void image(const Image& img, float x, float y, float w, float h, float radius, float alpha) {
-    if (!img.id || w <= 0 || h <= 0) return;
+    if (!img || w <= 0 || h <= 0) return;
     NVGpaint p = nvgImagePattern(vg, x, y, w, h, 0, img.id, std::clamp(alpha, 0.f, 1.f));
     nvgBeginPath(vg);
     if (radius > 0) nvgRoundedRect(vg, x, y, w, h, radius); else nvgRect(vg, x, y, w, h);
@@ -230,7 +230,7 @@ void image(const Image& img, float x, float y, float w, float h, float radius, f
 }
 
 void imageFill(const Image& img, float x, float y, float w, float h, float radius, float alpha) {
-    if (!img.id || img.w <= 0 || img.h <= 0 || w <= 0 || h <= 0) return;
+    if (!img || img.w <= 0 || img.h <= 0 || w <= 0 || h <= 0) return;
     const float s = std::max(w / img.w, h / img.h), dw = img.w * s, dh = img.h * s;
     NVGpaint p = nvgImagePattern(vg, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh, 0, img.id, std::clamp(alpha, 0.f, 1.f));
     nvgBeginPath(vg);
@@ -239,7 +239,7 @@ void imageFill(const Image& img, float x, float y, float w, float h, float radiu
 }
 
 void imageCover(const Image& img, float alpha) {
-    if (!img.id || img.w <= 0 || img.h <= 0) return;
+    if (!img || img.w <= 0 || img.h <= 0) return;
     float s = std::max(float(W) / img.w, float(H) / img.h), dw = img.w * s, dh = img.h * s;
     NVGpaint p = nvgImagePattern(vg, (W - dw) / 2, (H - dh) / 2, dw, dh, 0, img.id, std::clamp(alpha, 0.f, 1.f));
     nvgBeginPath(vg); nvgRect(vg, 0, 0, W, H); nvgFillPaint(vg, p); nvgFill(vg);

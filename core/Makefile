@@ -1,5 +1,6 @@
 #---------------------------------------------------------------------------------
-# onyxcore — ядро onyxshell: сам HOME-процес (на місці qlaunch), без екрана. Інтерфейс запускає окремим вікном через onyxloader.
+# onyxcore — сам HOME-процес (на місці qlaunch) разом із меню: меню — потік цього процесу (source/), ядро — core/source.
+# Шрифти, значки й шейдери меню — у romfs onyxshell.nro (збирає Makefile у корені).
 # atmosphere/contents/0100000000001000/exefs.nsp. Збірка: make -> onyxcore.nsp
 #---------------------------------------------------------------------------------
 .SUFFIXES:
@@ -11,18 +12,19 @@ include $(DEVKITPRO)/libnx/switch_rules
 
 TARGET		:=	onyxcore
 BUILD		:=	build
-SOURCES		:=	source
+SOURCES		:=	source ../source ../source/nanovg ../source/dk ../source/dk/framework
 DATA		:=
 INCLUDES	:=	include
 CONFIG_JSON	:=	onyxcore.json
 
 ARCH	:=	-march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
-CFLAGS	:=	-g -Wall -Wno-unused-parameter -O2 -ffunction-sections $(ARCH) $(INCLUDE) -D__SWITCH__
+CFLAGS	:=	-g -Wall -O2 -ffunction-sections $(ARCH) $(INCLUDE) -D__SWITCH__ -I$(PORTLIBS)/include/SDL2 -I$(TOPDIR)/../source -D_GNU_SOURCE=1
 ASFLAGS	:=	-g $(ARCH)
-LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) 
-LIBS	:=	-lnx
-CXXFLAGS	:=	$(CFLAGS) -std=gnu++20 -fno-rtti -fno-exceptions -I$(TOPDIR)/../source
-LIBDIRS	:=	$(LIBNX)
+LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) -Wl,--gc-sections -Wl,--wrap=appletHolderJoin -Wl,--wrap=appletHolderCheckFinished -Wl,--wrap=appletCreateLibraryApplet -Wl,--wrap=appletHolderClose
+# Графіка меню — deko3d (source/gfx.cpp), NanoVG малює через порт у source/dk; SDL2 — лише розпаковка картинок (SDL2_image)
+LIBS	:=	-lSDL2_image -lpng16 -ljpeg -lturbojpeg -lwebpdemux -lwebp -lSDL2 -ldeko3d -lminizip -lz -lstdc++ -lnx -lm
+CXXFLAGS	:=	$(CFLAGS) -std=gnu++20 -fno-rtti -fno-exceptions
+LIBDIRS	:=	$(PORTLIBS) $(LIBNX)
 
 ifneq ($(BUILD),$(notdir $(CURDIR)))
 export OUTPUT	:=	$(CURDIR)/$(TARGET)

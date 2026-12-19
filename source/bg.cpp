@@ -199,6 +199,10 @@ static void keepImage(const std::string& next) {             // фон іде з
     while (kept.size() > KEEP) { gfx::freeImage(kept.back().img); kept.pop_back(); }
 }
 void dropCache() { for (auto& k : kept) gfx::freeImage(k.img); kept.clear(); }
+void graphicsReset() {
+    kept.clear(); image = {}; imageId.clear(); cover = {}; coverOld = {}; coverFade = 1;
+    { std::lock_guard<std::mutex> lk(video::mx); video::img = {}; video::fresh = !video::rgba.empty(); }   // кадр відео — заново на першому малюванні
+}
 
 static void start(const Option& o, const gfx::Image& ready) {
     gfx::setUnderlay(nullptr);
@@ -262,6 +266,7 @@ void applyPrepared() {
     next::px = {};
 }
 
+void pause() { video::paused = true; }
 bool coverWanted() { return kind == Cover && coverFade >= 1; }
 bool coverReset() { const bool r = coverFresh; coverFresh = false; return r; }
 void setCover(const gfx::Image& img) { gfx::freeImage(coverOld); coverOld = cover; cover = img; coverFade = 0; }

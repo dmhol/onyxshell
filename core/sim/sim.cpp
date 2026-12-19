@@ -46,7 +46,7 @@ struct World{
   }
   bool opaque(){return on&&!in&&!out;}
   void uiSend(u32 k,u64 a=0){Msg m;m.kind=k;m.a=a;fromUi.push_back(m);}
-  void uiClose(){if(uiClosing)return;uiClosing=true;int g=uiGen;after(600,[this,g]{if(g!=uiGen)return;uiDone=true;uiUp=false;if(front==UI){front=HOME;msgs.push_back(1);}});}
+  void uiClose(){if(uiClosing)return;uiClosing=true;int g=uiGen;after(100,[this,g]{if(g!=uiGen)return;uiDone=true;uiUp=false;if(front==UI){front=HOME;msgs.push_back(1);}});}
   void uiTick(){ if(!uiOpen||!uiUp||asleep)return; while(!toUi.empty()&&!uiClosing){Msg m=toUi.front();toUi.pop_front(); if(m.kind==GameExited){init.a=0;continue;} if(m.kind!=AmEvent)continue; u64 e=m.a;
       if(e==1013){uiClose();break;} if(uiResume)continue;
       if(e==20&&uiAsleep){uiAsleep=false;if(lockOn){uiLock=true;uiN=0;}}   /* як App::onMessage(20): HOME у сні — те саме, що пробудження */
@@ -82,11 +82,18 @@ Result appletGetMessage(u32*m){if(w->asleep||w->msgs.empty())return 1;*m=w->msgs
 Result appletCreateLibraryApplet(AppletHolder*,AppletId,LibAppletMode){if(w->uiOpen)throw Bad{"два меню одночасно"};return 0;}
 Result appletHolderPushInData(AppletHolder*,AppletStorage*s){w->init=st[s->id];return 0;}
 Result appletHolderStart(AppletHolder*){ if(w->front==GAME)throw Bad{"меню стартує, поки екран у гри"}; w->uiOpen=true;w->uiUp=w->uiReady=w->uiClosing=w->uiDone=w->uiAsleep=w->uiResume=false;w->uiN=0;w->toUi.clear();w->fromUi.clear();int g=++w->uiGen; w->uiLock=(w->init.b&(FlagBoot|FlagLock))&&w->lockOn; if(w->init.b&FlagBoot)w->locked=w->lockOn;
- w->after(550,[g]{if(g!=w->uiGen||w->uiDone)return;w->uiUp=true;w->front=UI;w->msgs.push_back(2);}); w->after(1000,[g]{if(g!=w->uiGen||w->uiClosing||w->uiDone)return;w->uiReady=true;w->uiSend(Ready);});return 0;}
+ w->after(60,[g]{if(g!=w->uiGen||w->uiDone)return;w->uiUp=true;w->front=UI;w->msgs.push_back(2);}); w->after(120,[g]{if(g!=w->uiGen||w->uiClosing||w->uiDone)return;w->uiReady=true;w->uiSend(Ready);});return 0;}
 void appletHolderClose(AppletHolder*){w->uiOpen=w->uiReady=false;w->uiGen++;} bool appletHolderCheckFinished(AppletHolder*){return w->uiDone;}
 Result appletHolderPushInteractiveInData(AppletHolder*,AppletStorage*s){w->toUi.push_back(st[s->id]);return 0;}
 Result appletHolderPopInteractiveOutData(AppletHolder*,AppletStorage*s){if(w->fromUi.empty())return 1;s->id=sid++;st[s->id]=w->fromUi.front();w->fromUi.pop_front();return 0;}
 Result appletHolderRequestExit(AppletHolder*){w->uiClose();return 0;} Result appletHolderTerminate(AppletHolder*){w->L("меню закрито ПРИМУСОВО");w->uiDone=true;w->uiUp=false;if(w->front==UI){w->front=HOME;w->msgs.push_back(1);}return 0;}
+namespace uiport {
+bool open(const homeipc::Msg& m) { if (w->uiOpen) throw Bad{"меню показують, поки воно не завмерло"}; w->init = m; AppletHolder h; appletHolderStart(&h); return true; }
+void toUi(const homeipc::Msg& m) { w->toUi.push_back(m); }
+bool fromUi(homeipc::Msg& m) { if (w->fromUi.empty()) return false; m = w->fromUi.front(); w->fromUi.pop_front(); return true; }
+bool parked() { if (!w->uiDone) return false; w->uiOpen = w->uiReady = false; w->uiGen++; return true; }
+bool dead() { return false; }
+}
 static int run(std::function<void(World&)> script,double sec,bool verbose,const char*name){
   w=new World;W_us=1000000;END=W_us+u64(sec*1e6); script(*w); int rc=0; std::string why;
   try{coreMain();}catch(Out&){}catch(Bad&b){rc=1;why=b.why;}

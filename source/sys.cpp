@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <malloc.h>
 #include "homeipc.hpp"
+#include "uiport.hpp"
 
 namespace sys {
 // обмін з ядром onyxcore (реалізація — нижче, біля game)
@@ -88,8 +89,10 @@ static bool g_statLive = false;
 static std::atomic<s64> g_accentWant{ -1 };
 static void flushAccent() { const s64 v = g_accentWant.exchange(-1); if (v >= 0) theme::writeAccent(unsigned(v)); }
 void saveAccent(unsigned rgb) { g_accentWant = rgb; }
+static std::atomic<bool> g_parked{ false };
 static void statusLoop(void*) {
     while (!g_statQuit.load(std::memory_order_relaxed)) {
+        if (g_parked) { flushAccent(); waitSingle(waiterForUEvent(&g_quitEv), 100'000'000ULL); continue; }
         const Power p = power();
         const Net n = net();
         mutexLock(&g_statMx); g_statPower = p; g_statNet = n; mutexUnlock(&g_statMx);
@@ -804,12 +807,32 @@ Result showControllers() {
     return rc;
 }
 
-void showAlbum() {
-    if (FILE* f = fopen("sdmc:/config/onyxshell/want_album", "wb")) { fputc('1', f); fclose(f); }
-    homeipc::Msg m; m.kind = homeipc::OpenAlbum;     // Альбом відкриє ядро, коли інтерфейс закриється
-    ipcSend(m);
-    g_quit = true;
-    log("album: asked core, closing interface");
+u64 appletPoolFreeMB() {
+    u64 total = 0, used = 0;
+    svcGetSystemInfo(&total, 0, INVALID_HANDLE, PhysicalMemorySystemInfo_Applet);
+    svcGetSystemInfo(&used, 1, INVALID_HANDLE, PhysicalMemorySystemInfo_Applet);
+    return (total - used) >> 20;
+}
+
+Result showAlbum() {
+    // Меню живе в ядрі, тож Альбом відкривається звідси, як контролери: ядро й присипляння меню не потрібні.
+    // Доступ до знімків Альбом бере сам — на час вікна віддаємо наш.
+    if (okCaps) { capsaExit(); okCaps = false; }
+    {   // скільки пам'яті пулу програм (меню, оверлей, системні вікна) вільно на момент відкриття — Альбому треба ~242 МБ
+        u64 total = 0, used = 0, self = 0;
+        svcGetSystemInfo(&total, 0, INVALID_HANDLE, PhysicalMemorySystemInfo_Applet);
+        svcGetSystemInfo(&used, 1, INVALID_HANDLE, PhysicalMemorySystemInfo_Applet);
+        svcGetInfo(&self, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
+        log("album: applet pool %lu MB, used %lu MB, free %lu MB; we hold %lu MB",
+            (unsigned long)(total >> 20), (unsigned long)(used >> 20), (unsigned long)((total - used) >> 20), (unsigned long)(self >> 20));
+    }
+    // Як у SwitchU: системний аплет спершу явно забирає передній план, інакше вікно, яке він запускає, може лишитись позаду
+    const Result fg = appletRequestToGetForeground();
+    const Result rc = albumLaShowAllAlbumFilesForHomeMenu();
+    const Result back = appletRequestToGetForeground();      // і повертає його собі після закриття
+    log("album: 0x%X (foreground before 0x%X, after 0x%X)", rc, fg, back);
+    okCaps = R_SUCCEEDED(capsaInitialize());
+    return rc;
 }
 
 // ---------- системні вікна й HOME ----------
@@ -829,22 +852,26 @@ static AppletId g_lastId = AppletId_None;
 extern "C" Result __real_appletCreateLibraryApplet(AppletHolder* h, AppletId id, LibAppletMode mode);
 extern "C" Result __wrap_appletCreateLibraryApplet(AppletHolder* h, AppletId id, LibAppletMode mode) {
     g_lastId = id;
+    // Системні вікна показують позаду себе кадр того, хто їх відкрив; без нього Альбом ~30 с чекав і падав
+    const Result cap = appletUpdateCallerAppletCaptureImage();
+    log("applet %d: caller capture 0x%X", int(id), cap);
     Result rc = __real_appletCreateLibraryApplet(h, id, mode);
     log("applet %d: create 0x%X", int(id), rc);
-    if (R_SUCCEEDED(rc) && g_appletOpened) g_appletOpened();
+    if (R_SUCCEEDED(rc) && uiport::onUiThread()) waiting("system applet");   // меню чекає, поки вікно відкрите — це не зупинка
+    if (R_SUCCEEDED(rc) && g_appletOpened && uiport::onUiThread()) g_appletOpened();
     return rc;
 }
 
 extern "C" void __real_appletHolderClose(AppletHolder* h);
 extern "C" void __wrap_appletHolderClose(AppletHolder* h) {
     __real_appletHolderClose(h);
-    if (g_appletClosed) g_appletClosed();
+    if (g_appletClosed && uiport::onUiThread()) g_appletClosed();
 }
 
 extern "C" bool __real_appletHolderCheckFinished(AppletHolder* h);
 extern "C" bool __wrap_appletHolderCheckFinished(AppletHolder* h) {
     bool done = __real_appletHolderCheckFinished(h);
-    if (!done && g_pump && g_asked != h && g_pump()) {
+    if (!done && g_pump && uiport::onUiThread() && g_asked != h && g_pump()) {
         // homebrew з onyxloader (на місці редактора Mii) часто не слухає прохання закритися — довго не чекаємо
         const u64 wait = g_lastId == AppletId_LibraryAppletMiiEdit ? 600000000ULL : 15000000000ULL;
         Result rc = appletHolderRequestExitOrTerminate(h, wait);
@@ -856,7 +883,7 @@ extern "C" bool __wrap_appletHolderCheckFinished(AppletHolder* h) {
 
 extern "C" void __real_appletHolderJoin(AppletHolder* h);
 extern "C" void __wrap_appletHolderJoin(AppletHolder* h) {
-    if (g_pump) while (!appletHolderCheckFinished(h)) svcSleepThread(10000000ULL);   // поки чекаємо — слухаємо HOME
+    if (g_pump && uiport::onUiThread()) while (!appletHolderCheckFinished(h)) svcSleepThread(10000000ULL);   // поки чекаємо — слухаємо HOME
     __real_appletHolderJoin(h);
     if (g_asked == h) g_asked = nullptr;
 }
@@ -944,7 +971,10 @@ static std::atomic<bool> g_dogQuit{ false };
 static bool g_dogLive = false;
 // Найдовший крок головного циклу з минулого виклику slowestStage(): кожен stage() закриває попередній крок
 static const char* g_slowName = ""; static u64 g_slowTicks = 0;
+static std::atomic<bool> g_waiting{ false };          // меню навмисно чекає (системне вікно, присипляння) — це не зупинка
+void waiting(const char* where) { stage(where); g_waiting.store(true, std::memory_order_relaxed); }
 void stage(const char* where) {
+    g_waiting.store(false, std::memory_order_relaxed);
     const u64 now = armGetSystemTick(), prev = g_stageTick.load(std::memory_order_relaxed);
     if (prev && now - prev > g_slowTicks) { g_slowTicks = now - prev; g_slowName = g_stage.load(std::memory_order_relaxed); }
     g_stage.store(where, std::memory_order_relaxed); g_stageTick.store(now, std::memory_order_relaxed);
@@ -958,7 +988,7 @@ static void watchdog(void*) {
     while (!g_dogQuit) {
         svcSleepThread(100'000'000ULL);
         const u64 at = g_stageTick.load(std::memory_order_relaxed);
-        if (!at) continue;
+        if (!at || g_waiting.load(std::memory_order_relaxed)) { if (stuck) { stuck = false; log("watchdog: main loop moving again"); } continue; }
         const u64 ms = armTicksToNs(armGetSystemTick() - at) / 1'000'000ULL;
         if (ms > 2000 && !stuck) { stuck = true; log("watchdog: main loop stuck %lu ms at \"%s\"", (unsigned long)ms, g_stage.load()); }
         else if (ms <= 2000 && stuck) { stuck = false; log("watchdog: main loop moving again"); }
@@ -1004,30 +1034,10 @@ void syncLockScreen(bool on) {
     log("lock screen flag: was %d (0x%X), want %d, set 0x%X", int(cur), rg, int(on), rs);
 }
 
-static bool ipcSend(const homeipc::Msg& m) {
-    AppletStorage st;
-    Result rc = appletCreateStorage(&st, sizeof m);
-    if (R_FAILED(rc)) { log("create storage kind %u: 0x%X", m.kind, rc); return false; }
-    rc = appletStorageWrite(&st, 0, &m, sizeof m);
-    if (R_FAILED(rc)) { appletStorageClose(&st); return false; }
-    rc = appletPushInteractiveOutData(&st);
-    if (R_FAILED(rc)) log("to core kind %u: 0x%X", m.kind, rc);
-    return R_SUCCEEDED(rc);
-}
-
-static bool readMsg(AppletStorage& st, homeipc::Msg& m) {
-    s64 size = 0;
-    appletStorageGetSize(&st, &size);
-    bool ok = size >= s64(sizeof m) && R_SUCCEEDED(appletStorageRead(&st, 0, &m, sizeof m)) && m.magic == homeipc::MAGIC;
-    appletStorageClose(&st);
-    return ok;
-}
+static bool ipcSend(const homeipc::Msg& m) { uiport::toCore(m); return true; }
 
 static void ipcDrain() {
-    AppletStorage st;
-    while (R_SUCCEEDED(appletPopInteractiveInData(&st))) {
-        homeipc::Msg m;
-        if (!readMsg(st, m)) continue;
+    for (homeipc::Msg m; uiport::fromCore(m);) {
         if (m.kind == homeipc::GameExited) { log("core: game %016lX exited, reason %lu", m.a, (unsigned long)m.b); game::onExited(m.a, m.b); }
         else g_inbox.push_back(m);
     }
@@ -1043,12 +1053,26 @@ static bool waitReply(u64& out, u64 ms) {
     return false;
 }
 
-static void homeStart() {
-    AppletStorage st;
-    while (R_SUCCEEDED(appletPopInData(&st))) {
-        homeipc::Msg m;
-        if (readMsg(st, m) && m.kind == homeipc::Init) { g_flags = m.b; g_arg = m.c; game::setInitial(m.a); log("core init: game %016lX, flags %lu", m.a, (unsigned long)m.b); }
-    }
+static void takeInit(const homeipc::Msg& m) {
+    g_inbox.clear(); g_quit = false;
+    g_flags = m.b; g_arg = m.c; game::setInitial(m.a);
+    log("core init: game %016lX, flags %lu", m.a, (unsigned long)m.b);
+}
+static void homeStart() { homeipc::Msg m; if (uiport::takeInit(m, 1'000'000'000ULL)) takeInit(m); }
+
+// Меню завмирає: від цієї миті до показу — жодного кадру, звуку й запиту до служб
+void parkUntilShown() {
+    g_parked = true;
+    if (okCaps) { capsaExit(); okCaps = false; }           // доступ до знімків потрібен самому Альбому
+    timeExit();                                            // з'єднань у служби часу мало: без вільного Kefir Hub падав на старті
+    uiport::park();
+    homeipc::Msg m;
+    waiting("parked");                                     // до показу меню стоїть навмисно
+    while (!uiport::takeInit(m, 2'000'000'000ULL)) {}
+    timeInitialize();
+    okCaps = R_SUCCEEDED(capsaInitialize());
+    g_parked = false;
+    takeInit(m);
 }
 
 void homeReady() {
@@ -1222,13 +1246,11 @@ bool setAppRequest(const std::string& path, bool* slotConflict) {
 }
 
 bool launchNro(const char* path) {
-    {   // ми вже всередині onyxloader: просимо його запустити .nro, коли інтерфейс закриється (як hbmenu)
-        char argv[600];
-        snprintf(argv, sizeof argv, strchr(path, ' ') ? "\"%s\"" : "%s", path);
-        Result rc = envSetNextLoad(path, argv);
-        log("next load %s: 0x%X", path, rc);
-        return R_SUCCEEDED(rc);
-    }
+    FILE* f = fopen("sdmc:/config/onyxshell/launch.txt", "w");   // запит для onyxloader; вікно відкриє ядро, коли меню завмре
+    if (!f) return false;
+    fprintf(f, strchr(path, ' ') ? "%s\n\"%s\"\n" : "%s\n%s\n", path, path);
+    fclose(f);
+    return true;
 }
 
 void openLoader() {

@@ -12,7 +12,7 @@ for f in ("switch.h", "sim.cpp", "scen.inc"):
     shutil.copy(os.path.join(HERE, f), OUT)
 
 # Ядро як є, без того, чого на ПК немає: служб, SD-карти, onyxloader
-s=io.open(ROOT+'/core/source/main.cpp',encoding='utf-8').read().replace('\r\n','\n')
+s=io.open(ROOT+'/core/source/core_main.cpp',encoding='utf-8').read().replace('\r\n','\n')
 i=s.index('extern "C" {'); j=s.index('static const char* kLog'); s=s[:i]+s[j:]
 def stub(sig,body):
     global s
@@ -27,12 +27,14 @@ def stub(sig,body):
 stub('static void log(const char* fmt','{ va_list ap; va_start(ap,fmt); simLog(fmt,ap); va_end(ap); }')
 stub('static void ensureSave(','{}'); stub('static void prepareGame(','{}'); stub('static void bootGuard(','{}')
 stub('static bool loadLoaderNsp(','{ return false; }'); stub('static void ecsServe(','{}'); stub('static bool loaderBegin(','{ return false; }'); stub('static void loaderEnd(','{}')
+s=re.sub(r'    \{ u64 used = 0, total = 0;.*?\}\n','',s,flags=re.S)
 stub('static void cacheMenuSounds(','{}'); stub('static void startWatchdog(','{}'); stub('static void dogLoop(','{}'); stub('static void applyUiUpdate(','{}')
 s=re.sub(r'alignas\(16\) static u8 g_ecsPtrBuf[^\n]*\n','',s)
 s=s.replace('#include <unistd.h>','').replace('#include "../../source/logfile.hpp"','').replace('#include "../../source/lock_card.hpp"','#include "lock_card.hpp"').replace('rotateLog("shell"); rotateLog("loader");','').replace('#include "../../source/homeswitch.h"','').replace('homeswSet(0);','')
 s=s.replace('int main(int, char**)','int coreMain()')
 io.open(OUT+'/core_gen.inc','w',encoding='utf-8').write('#line 1 "core_gen.inc"\n'+s)
 p=io.open(ROOT+'/source/homeipc.hpp',encoding='utf-8').read(); io.open(OUT+'/homeipc.hpp','w',encoding='utf-8').write(p)
+p=io.open(ROOT+'/source/uiport.hpp',encoding='utf-8').read(); io.open(OUT+'/uiport.hpp','w',encoding='utf-8').write(p)
 p=io.open(ROOT+'/source/ports.hpp',encoding='utf-8').read(); io.open(OUT+'/ports.hpp','w',encoding='utf-8').write(p)
 p=io.open(ROOT+'/source/lock_card.hpp',encoding='utf-8').read(); io.open(OUT+'/lock_card.hpp','w',encoding='utf-8').write(p)
 

@@ -42,9 +42,10 @@ include $(DEVKITPRO)/libnx/switch_rules
 TARGET		:=	onyxshell
 APP_TITLE	:=	Onyx Shell
 APP_AUTHOR	:=	onyxshell
-APP_VERSION	:=	1.0.376
+APP_VERSION	:=	1.0.377
 BUILD		:=	build
-SOURCES		:=	source source/nanovg
+# onyxshell.nro — контейнер ресурсів меню (romfs: шрифти, значки, шейдери, onyxforward, hbl32). Саме меню — у ядрі: core/Makefile.
+SOURCES		:=	pack
 DATA		:=	data
 INCLUDES	:=	include
 ROMFS	:=	romfs
@@ -63,12 +64,10 @@ CFLAGS	+=	$(INCLUDE) -D__SWITCH__ -I$(PORTLIBS)/include/SDL2 -D_GNU_SOURCE=1
 CXXFLAGS	:= $(CFLAGS) -std=gnu++20 -fno-rtti -fno-exceptions
 
 ASFLAGS	:=	-g $(ARCH)
-LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) -Wl,--gc-sections -Wl,--wrap=appletHolderJoin -Wl,--wrap=appletHolderCheckFinished -Wl,--wrap=appletCreateLibraryApplet -Wl,--wrap=appletHolderClose
+LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) -Wl,--gc-sections
 
-# Графіка — deko3d (source/gfx.cpp), NanoVG малює через порт у source/dk. Шейдери source/dk/shaders збирає uam у romfs/shaders.
-# SDL2 лишається лише для розпаковки картинок (SDL2_image).
-SOURCES	+=	source/dk source/dk/framework
-LIBS	:= -lSDL2_image -lpng16 -ljpeg -lturbojpeg -lwebpdemux -lwebp -lSDL2 -ldeko3d -lminizip -lz -lstdc++ -lnx -lm
+# Шейдери меню (source/dk/shaders) збирає uam у romfs/shaders
+LIBS	:= -lnx
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level containing

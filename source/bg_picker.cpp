@@ -151,10 +151,10 @@ void App::refreshBgs() {
 void App::bgSync() {
     if (bgs.empty() || bgOpen) return;                       // у виборі фону на екрані — прев'ю
     const int want = tabBg(libTab);
-    if (want == bgIndex) return;
+    if (want == bgIndex && !bgForce) return;
     if (bgNext != bgs[want].id) { if (!bg::prepare(bgs[want])) return; bgNext = bgs[want].id; }
     if (!bg::prepared()) return;                             // файл ще читається — поки що попередній фон
-    if (framesOn && zone != ZLock && setA < .5f) {           // попередній — одним кадром, далі він тане
+    if (framesOn && zone != ZLock && setA < .5f && !bgForce) {   // попередній — одним кадром, далі він тане
         const int k = pw.docked ? 3 : 2;
         const Image was = bg::snapshot(640 * k, 360 * k, ground(), accent(), INK, [this] {
             if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f));
@@ -163,7 +163,7 @@ void App::bgSync() {
         freeImage(bgOld);
         bgOld = was; bgOldA = 1;
     }
-    bgIndex = want;
+    bgIndex = want; bgForce = false;
     bg::applyPrepared();
     bgNext.clear();
 }

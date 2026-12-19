@@ -5,6 +5,8 @@
 #include "bridge.hpp"
 #include "sys.hpp"
 #include "dk/nanovg_dk.h"
+#include "gfx_arena.hpp"
+#include <new>
 #include <deko3d.hpp>
 #include <optional>
 #include <functional>
@@ -14,6 +16,7 @@
 #include <cstring>
 
 namespace gfx {
+uint32_t generation = 1;
 
 NVGcontext* vg = nullptr;
 
@@ -116,11 +119,18 @@ bool init() {
     vg = nvgCreateDk(&*renderer, NVG_ANTIALIAS | NVG_STENCIL_STROKES);
     if (!vg) return false;
     sys::startupMark("nanovg");                               // NanoVG і його шейдери (готові .dksh з romfs)
+    { char arena[200]; gfxArenaDescribe(arena, sizeof arena); sys::log("gfx: arena %lu MB after init (%s)", (unsigned long)(gfxArenaMapped() >> 20), arena); }
     return loadFonts();
 }
 
+void topoForget();                                            // ресурси «Топографії» (нижче): шейдери, буфер, карти
+
 void shutdown() {
     if (queue) queue.waitIdle();
+    // Усе, що тримає шматки пулів, — звільнити, поки пули живі: інакше їх нищить уже знищений пул (той, хто перезапускає графіку)
+    topoForget();
+    cmdMem.~CCmdMemRing(); new (&cmdMem) CCmdMemRing<NUM_FB + 1>();
+    hiddenId = 0;
     if (vg) nvgDeleteDk(vg);
     vg = nullptr;
     renderer.reset();
@@ -134,19 +144,40 @@ void shutdown() {
 }
 
 bool ready() { return vg != nullptr; }
+
+// Відпустити відеокарту цілком: пристрій, черга, пули, кадрові буфери, NanoVG — і віддати їхні сторінки системі
+void release() {
+    if (!vg) return;
+    const u64 t0 = armGetSystemTick();
+    shutdown();
+    const u64 freed = gfxArenaRelease();
+    generation++;                                             // усі наявні картинки тепер порожні
+    sys::log("gfx: released %lu MB in %d ms (generation %u)", (unsigned long)(freed >> 20),
+             int(armTicksToNs(armGetSystemTick() - t0) / 1'000'000ULL), unsigned(generation));
+}
+bool acquire() {
+    if (vg) return true;
+    const u64 t0 = armGetSystemTick();
+    const bool ok = init();
+    char arena[200]; gfxArenaDescribe(arena, sizeof arena);
+    sys::log("gfx: acquired %s in %d ms, arena %lu MB (%s)", ok ? "ok" : "FAILED", int(armTicksToNs(armGetSystemTick() - t0) / 1'000'000ULL),
+             (unsigned long)(gfxArenaMapped() >> 20), arena);
+    return ok;
+}
+bool released() { return vg == nullptr; }
 void setDocked(bool value) { if (value != docked) { docked = value; resizePending = true; } }
 void setUnderlay(std::function<void()> f) { g_underlay = std::move(f); }
 void hideUnderlay(bool on) { g_underlayHidden = on; }
 
 void beginFrame() {
-    if (resizePending) {
+    if (resizePending && swapchain) {
         resizePending = false;
         pixelW = docked ? FBW : W; pixelH = docked ? FBH : H;
         swapchain.setCrop(0, 0, pixelW, pixelH);
         sys::log("UI surface %dx%d (deko3d)", pixelW, pixelH);
     }
-    slot = queue.acquireImage(swapchain);
-    beginPass(&fb[slot], &depth, pixelW, pixelH, g_underlayHidden ? nullptr : g_underlay, W, H, float(pixelW) / W);
+    slot = swapchain ? queue.acquireImage(swapchain) : -1;
+    beginPass(&fb[slot < 0 ? 0 : slot], &depth, pixelW, pixelH, g_underlayHidden ? nullptr : g_underlay, W, H, float(pixelW) / W);   // без ланцюжка кадрів — у нікуди, не падаємо
 }
 
 void endFrame(bool capture) {
@@ -156,9 +187,11 @@ void endFrame(bool capture) {
         readTarget(pixels.data());                            // Bridge чекає RGBA W×H, рядки знизу вгору
         bridge::screenshot(std::move(pixels));
     }
-    queue.presentImage(swapchain, slot);
+    if (slot >= 0) queue.presentImage(swapchain, slot);
     slot = -1;
 }
+
+void finishFrame() { if (queue) queue.waitIdle(); }
 
 void beginHidden() {
     if (!hiddenId) {
@@ -269,6 +302,15 @@ void drawTopo(float t) {
 
 bool topoAvailable() { return !topoFailed; }
 
+void topoForget() {
+    topoVs.~CShader(); new (&topoVs) CShader();
+    topoFieldFs.~CShader(); new (&topoFieldFs) CShader();
+    topoLinesFs.~CShader(); new (&topoLinesFs) CShader();
+    topoUbo.destroy();
+    for (int& t : topoTex) t = 0;                             // це текстури рендерера — зникнуть разом з ним
+    topoReady = false; topoFailed = false; topoT0 = -1e9f;
+}
+
 // ---------- мініатюра в окрему текстуру ----------
 Image renderThumb(int tw, int th, const std::function<void()>& under, const std::function<void()>& draw) {
     if (!vg || tw <= 0 || th <= 0) return {};
@@ -282,7 +324,7 @@ Image renderThumb(int tw, int th, const std::function<void()>& under, const std:
     nvgEndFrame(vg);
     queue.waitIdle();                                         // далі глибина цієї мініатюри вже не потрібна
     thumbDepthMem.destroy();
-    Image img; img.id = id; img.w = tw; img.h = th;           // рядок 0 — верх, як у картинок: перевертати не треба
+    Image img; img.id = id; img.w = tw; img.h = th; img.gen = generation;           // рядок 0 — верх, як у картинок: перевертати не треба
     return img;
 }
 

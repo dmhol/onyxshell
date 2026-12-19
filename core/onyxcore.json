@@ -11,6 +11,7 @@
  "pool_partition": 1,
  "is_64_bit": true,
  "address_space_type": 3,
+ "system_resource_size": "0x400000",
  "filesystem_access": {
   "permissions": "0xffffffffffffffff"
  },

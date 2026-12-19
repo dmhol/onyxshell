@@ -1,3 +1,4 @@
+#include <malloc.h>
 // Інтерфейс Onyx Shell: головний цикл, повідомлення ядра, кнопки й дотики, ігри та вікна-дії.
 #include "app.hpp"
 #include "bridge.hpp"
@@ -425,9 +426,6 @@ void App::powerDown(bool off) {
     if (!sys::powerSequence(off)) return;
     const u64 t0 = armGetSystemTick();
     while (armTicksToNs(armGetSystemTick() - t0) < 15'000'000'000ULL) {
-        u32 own;
-        while (R_SUCCEEDED(appletGetMessage(&own)))
-            if (own == AppletMessage_ExitRequest) { sys::log("power: exit request"); running = false; return; }
         if (gfx::ready()) { beginFrame(); fillRect(0, 0, 1280, 720, rgb(0x000000)); endFrame(); }
         svcSleepThread(50'000'000);
     }
@@ -574,7 +572,38 @@ void App::openKefir() {
         openModal(std::move(m));
         return;
     }
-    closeFor([] { sys::showAlbum(); });
+    albumHere();
+}
+
+// Альбом (чи hbmenu через нього, з утриманою кнопкою) — вікном onyxloader
+void App::albumHere() {
+    // Альбом не виходить на екран, поки меню тримає відеокарту: на його час відпускаємо її цілком і віддаємо пам'ять
+    gfx::release();
+    sys::showAlbum();
+    restoreGraphics();
+    snd::play(snd::EntAlbum);
+}
+
+bool App::restoreGraphics() {
+    const bool ok = gfx::acquire();
+    graphicsReset();
+    return ok;
+}
+
+void App::graphicsReset() {
+    for (auto& t : tiles) { t.icon = {}; t.tried = false; }   // обкладинки довантажаться, щойно їх знову побачать
+    for (auto& im : nroIcon) im = {};
+    std::fill(nroTried.begin(), nroTried.end(), u8(0));
+    coverBorn.clear();
+    for (auto& th : bgThumbs) th = {};
+    for (auto& th : albumThumbs) th = {};
+    albumFull = {}; bgOld = {}; lookThumb = {}; lookThumbFor.clear();
+    modal.icon = {}; modal.cover2 = {}; modal.avatar = {};
+    avatars.clear();
+    for (auto& u : users) avatars.push_back(u.avatarJpg.empty() ? Image{} : imageFromMemory(u.avatarJpg.data(), u.avatarJpg.size()));
+    bg::graphicsReset();
+    bgForce = true; bgNext.clear();                           // bgSync заново поставить фон вкладки
+    bgCoverFor = 0; bgCoverAsked = false;
 }
 
 void App::dockAction(DockAct act) {
@@ -586,13 +615,13 @@ void App::dockAction(DockAct act) {
         // з override_key «!R» Альбом без утриманої кнопки відкриває hbmenu, а не знімки
         if (!hbl.needHeld && hbl.key && !keyHeld(hbl.key)) {
             Modal m{ i18n::fmt("Утримуй %s", sys::keyName(hbl.key).c_str()), i18n::fmt("і відкрий Альбом ще раз: без %s він відкриває hbmenu.", sys::keyName(hbl.key).c_str()), {
-                { "hbmenu", "", false, [this] { closeModal(); closeFor([] { sys::showAlbum(); }); }, MINone, Image{}, "X" },
+                { "hbmenu", "", false, [this] { closeModal(); albumHere(); }, MINone, Image{}, "X" },
                 { T("Зрозуміло"), "", false, [this] { closeModal(); } } } };
             m.badge = MIAlbum; m.pair = true;
             openModal(std::move(m));
             break;
         }
-        closeFor([] { sys::showAlbum(); }); break;   // звук повернення (EntAlbum) — коли меню стартує після Альбому
+        albumHere(); break;
     case ActSearch: search(); break;
     case ActControllers: sys::showControllers(); snd::play(snd::EntCtrl); break;
     case ActSettings: openSettings(); break;
@@ -727,16 +756,11 @@ void App::press(u64 k) {
         if (k & HidNpadButton_Plus) { libraryOptions(); return; }
         if (k & HidNpadButton_X) { if (libraryActive()) askCloseGame(); return; }
         if (k & HidNpadButton_A) {
-            // нова гра без проміжних вікон (інша гра, вибір профілю) — обкладинка росте з плитки перед екраном запуску
-            const bool direct = !sys::game::active();
             if (!homebrewSelected()) {
                 pressFx("lib" + std::to_string(li)); const int g = lv(li);
-                const auto& gg = tiles[view[g]].g;
-                if (direct && (!gg.startupUser || users.empty() || (users.size() == 1 && sys::skipUserSelect()))) zoomLaunch(tiles[view[g]].icon);
                 later([this, g] { appNro.clear(); launch(g); }, .16f);
             } else {
                 pressFx("hb" + std::to_string(hi)); const std::string p = nros[hi].path;
-                if (direct) zoomLaunch(nroIcon[hi]);
                 later([this, p] { openNro(p); }, .16f);
             }
         }
@@ -763,6 +787,11 @@ void App::press(u64 k) {
 }
 
 void App::input(float dt) {
+    if (waitRelease) {
+        padUpdate(&pad);
+        if (padGetButtons(&pad) & 0xFFFF) return;             // 16–23 — відхилення стіків, їх не чекаємо
+        waitRelease = false;
+    }
     padUpdate(&pad);
     u64 down = padGetButtonsDown(&pad), held = padGetButtons(&pad);
     if (held) lastInputAt = time;                            // підказки знову видно, поки щось натиснуто
@@ -1043,6 +1072,7 @@ void App::openStart(u64 flags) {
     }
     if (zone != ZLock) goMainTab(true);                     // меню відкривається на головній вкладці
     focusRunning();                                         // курсор — на запущену гру
+    snapLibrary = true;                                     // меню живе між показами: прокрутка лишилась старою — без анімації центрування
     if (flags & homeipc::FlagAfterAlbum) snd::play(snd::EntAlbum);   // повернулись з Альбому
     if (flags & homeipc::FlagStartFailed) { snd::play(snd::Error); notify(sys::operationError("Помилка запуску гри", Result(sys::homeArg()))); }
     if ((flags & homeipc::FlagOpenSettings) && zone != ZLock) openSettings();
@@ -1052,6 +1082,44 @@ void App::openStart(u64 flags) {
         sj = sys::wifiEnabled() ? 1 : 0;
         if (flags & homeipc::FlagNetworkError) notify(T("Не вдалося відкрити вікно підключення"));
     }
+}
+
+static u64 shownTick = 0;
+
+// Усе, що чіпає звук і відеокарту, — до parkUntilShown(): після нього екран переходить до гри, і меню тієї миті не робить нічого.
+void App::park() {
+    const u64 from = armGetSystemTick();
+    snd::fadeForClose();
+    writeLockCard();
+    if (bgOpen) closeBgPicker(false);
+    if (zone == ZModal) closeModal();
+    modal = {}; modalA = 0; pending = nullptr;
+    stopAudioScan();
+    bridge::finishSave(true);
+    cfg.save(); dirty = false;
+    pauseNet();
+    bg::pause();
+    soundsReady();
+    snd::shutdown();
+    finishFrame();
+    { struct mallinfo mi = mallinfo(); sys::log("parked: quiet in %d ms, heap used %u MB of %u", int(armTicksToNs(armGetSystemTick() - from) / 1'000'000ULL), unsigned(mi.uordblks >> 20), unsigned(mi.arena >> 20)); }
+    sys::parkUntilShown();
+
+    shownTick = armGetSystemTick();
+    running = waitRelease = touching = dragMoved = true;     // палець, що ще на екрані, — не дотик
+    resuming = asleep = setInItems = false;
+    drag = DNone; flingT = 0; setA = 0; zone = ZLib;
+    snd::resume();
+    resumeNet();
+    if (sys::game::id() != sys::kAppSlotId) { runningNro.clear(); remove(RUNNING_NRO); sys::setAppRequest(""); }
+    if (sys::homeFlags() & homeipc::FlagGameFailed) {
+        failedId = sys::homeArg();
+        if (failedId == sys::kAppSlotId) failedGame = "Homebrew";
+    }
+    rebuildView();
+    reloadGames();                                            // час у грі й порядок — оновляться, коли меню вже на екрані
+    statusTimer = 0;
+    openStart(sys::homeFlags());
 }
 
 int App::run() {
@@ -1083,7 +1151,7 @@ int App::run() {
     openStart(flags);
 
     u64 prev = armGetSystemTick();
-    bool firstFrame = true;
+    bool firstFrame = true, shown = false;
     sys::log("onyxshell " NXS_VERSION " started under onyxcore");
     startBridge();
     sys::setAppletHooks([this] { pauseNet(); }, [this] { resumeNet(); });
@@ -1110,7 +1178,11 @@ int App::run() {
     sys::startWatchdog();                                 // діагностика: де застряг головний цикл, якщо застряг
     for (;;) {
         if (sys::quitRequested()) running = false;                  // просили ядро про гру чи Альбом — далі нічого не обробляємо
-        if (!running) { snd::fadeForClose(); cfg.save(); dirty = false; sys::log("interface closing"); break; }
+        if (!running) {
+            park();
+            prev = armGetSystemTick(); shown = appletWasOpen = true; updateState = -1;
+            continue;
+        }
         sys::stage("events");
         const auto handle = [this](u32 ev) {
             if (ev == 1005) powerDown(true);
@@ -1122,14 +1194,6 @@ int App::run() {
         };
         for (const u32 ev : std::exchange(deferredEvents, {})) { sys::log("event %u (after applet)", ev); handle(ev); }
         for (u32 ev; sys::popEvent(ev);) { sys::log("event %u", ev); handle(ev); }
-        sys::stage("own messages");
-        {   // свої повідомлення вікна: лише прохання закритися
-            u32 own;
-            while (R_SUCCEEDED(appletGetMessage(&own))) {
-                sys::log("own message %u", own);
-                if (own == AppletMessage_ExitRequest) running = false;
-            }
-        }
         if (!running || sys::quitRequested()) continue;
         u64 gid = sys::game::id();
         sys::stage("game poll");
@@ -1217,6 +1281,17 @@ int App::run() {
 
         if (!running || sys::quitRequested()) continue;       // закриваємось (гра, Альбом, вимкнення) — без зайвого кадру
         sys::stage("prepare");
+        if (framesOn && !gfxCycleChecked) {                  // самоперевірка «відпустити → підняти»: файл-прапорець, одноразово
+            gfxCycleChecked = true;
+            if (remove("sdmc:/config/onyxshell/gfxcycle") == 0) { gfxCycles = 50; sys::log("gfx cycle test: start, pool free %lu MB", (unsigned long)sys::appletPoolFreeMB()); }
+        }
+        if (gfxCycles > 0 && zone == ZLib && !pending) {
+            gfx::release();
+            const u64 low = sys::appletPoolFreeMB();
+            const bool ok = restoreGraphics();
+            sys::log("gfx cycle %d: released -> pool free %lu MB; back %s -> %lu MB", 51 - gfxCycles, (unsigned long)low, ok ? "ok" : "FAILED", (unsigned long)sys::appletPoolFreeMB());
+            if (--gfxCycles == 0 || !ok) { gfxCycles = 0; sys::log("gfx cycle test: done"); }
+        }
         pumpCovers();
         bgPrepare();                                          // мініатюри вбудованих фонів — у свої текстури, до кадру
         lookThumbPoll();
@@ -1245,6 +1320,7 @@ int App::run() {
             sys::homeReady();
             sys::log("ready: settled %d ms after the first frame", int((time - shownAt) * 1000));
         }
+        if (shown && !firstFrame) { shown = false; sys::homeReady(); sys::log("shown in %d ms", int(armTicksToNs(armGetSystemTick() - shownTick) / 1'000'000ULL)); }
         captureFrame = false;
     }
 
