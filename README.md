@@ -58,6 +58,8 @@ You need Atmosphère on emuMMC. Tested on firmware 23.6 with Atmosphère 1.12.3 
 
 **Video as a background?** Convert it to animated WebP: `ffmpeg -i in.mp4 -vf "fps=30,scale=1280:-2" -loop 0 -c:v libwebp_anim background.webp`
 
+**“Too big” on my background?** The menu has little memory, so it won't load files that don't fit. Use up to 1920×1080 for pictures and 1280×720 for animations.
+
 ## Building
 
 ```sh

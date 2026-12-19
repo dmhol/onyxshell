@@ -21,7 +21,7 @@ Up to 1.0.376 the menu was a separate process: the core opened it as a library a
 
 Now the menu is a thread of the core and never closes. HOME from a game shows it in 26–66 ms because it is already ready.
 
-- **Memory.** The process heap is 48 MB (the menu really uses 16–19 MB). Video memory is not in the heap but in a separate graphics arena (`source/gfx_arena.cpp`): pages are taken with `svcMapPhysicalMemory` and given back to the system. This needs `system_resource_size` in `core/onyxcore.json` (without it: `0xFA01`). At start the process uses ~105 MB.
+- **Memory.** The process heap is 64 MB (the menu really uses 16–19 MB). One custom background may take up to 34 MB: the need is computed from the file header before decoding (`source/bg_probe.hpp`), files are decoded one at a time, and a file that doesn't fit stays in the list but can't be chosen. Video memory is not in the heap but in a separate graphics arena (`source/gfx_arena.cpp`): pages are taken with `svcMapPhysicalMemory` and given back to the system. This needs `system_resource_size` in `core/onyxcore.json` (without it: `0xFA01`). At start the process uses ~105 MB.
 - **Priority.** The core's main thread runs at `0x20`, above a game's usual `0x2C`; the menu thread stays at `0x2C`. At equal priority Hades kept CPU core 0 busy for 12–16 s while loading, and the core's log showed it standing still all that time. The core sleeps almost always, so games don't notice.
 - **Safety net.** Two failed starts in a row (`boot_guard`), a menu that didn't come up (its thread ended) or isn't ready in 25 s bring back the stock menu. The console is never left without HOME.
 

@@ -75,7 +75,11 @@ void App::buildSettings() {
         if (!bgs.empty()) {
             std::vector<std::string> names; for (auto& b : bgs) names.push_back(T(b.name.c_str()));
             const int cur = bgDefault();
-            s.items.push_back(choice(T("Фон"), T(bgs[cur].name.c_str()), [this, cur](int d) { const int n = int(bgs.size()); applyBg(((cur + d) % n + n) % n); }, names, cur));
+            s.items.push_back(choice(T("Фон"), T(bgs[cur].name.c_str()), [this, cur](int d) {
+                const int n = int(bgs.size()), dir = d < 0 ? -1 : 1;
+                int i = ((cur + d) % n + n) % n;
+                while (bgs[i].blocked) i = (i + dir + n) % n;   // завеликі файли пропускаємо (вбудовані є завжди)
+                applyBg(i); }, names, cur));
             s.items.back().open = [this] { openBgPicker(); };   // A — екран з прев'ю, ← → — як і раніше, по черзі
         }
         SetItem dim = choice(T("Затемнення фону"), std::to_string(cfg.dim) + "%", [this](int d) { cfg.dim = std::clamp(cfg.dim + 10 * d, 0, 90); markDirty(); });

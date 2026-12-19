@@ -242,7 +242,7 @@ void App::drawHints() {
         add("B", T("Назад"));
         if (bgAlbum) { if (!albumShots.empty()) add("A", T("Зробити фоном")); }
         else {
-            if (bgSel > 0 && bgSel - 1 < int(bgs.size()) && !bgs[bgSel - 1].path.empty()) add("X", T("Видалити"));
+            if (bgSel > 0 && bgSel - 1 < int(bgs.size()) && bgs[bgSel - 1].isFile()) add("X", T("Видалити"));
             add("A", bgSel == 0 ? T("Відкрити") : T("Вибрати"));
         }
         break;

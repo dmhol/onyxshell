@@ -40,7 +40,7 @@ extern char* fake_heap_end;
 void __libnx_initheap(void) {
     // Меню живе тут увесь час. Відеопам'ять — не тут, а в графічній ділянці (source/gfx_arena.cpp), яку меню віддає системі
     // перед важким вікном; у купі — лише логіка й стан меню
-    void* addr = nullptr; u64 size = 48ull << 20;   // у журналі: зайнято ~16 МБ із 27 — запас майже вдвічі
+    void* addr = nullptr; u64 size = 64ull << 20;   // у журналі: зайнято 16–19 МБ; ще до 34 — свій фон (bg_probe.hpp)
     while (R_FAILED(svcSetHeapSize(&addr, size)) && size > (24ull << 20)) size -= 8ull << 20;   // хоч раз; не дали — менше
     fake_heap_start = (char*)addr;
     fake_heap_end = (char*)addr + size;

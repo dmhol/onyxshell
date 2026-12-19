@@ -103,7 +103,13 @@ float follow(float cur, int sel, int n) {
 
 float stripMax(int n) { return std::max(0.f, n * (CW + CGAP) - CGAP - VIEW_W); }
 
-bool isFile(const bg::Option& o) { return !o.path.empty(); }
+// Чому файл не можна вибрати — поруч із його назвою
+std::string blockedText(const bg::Option& o) {
+    const auto& i = o.info;
+    if (!i.w) return T("Не вдалося прочитати файл");
+    if (i.animated) return i18n::fmt("Завеликий для меню: %d × %d, %d МБ", i.w, i.h, int((i.bytes + (1 << 20) - 1) >> 20));
+    return i18n::fmt("Завеликий для меню: %d × %d", i.w, i.h);
+}
 
 } // namespace
 
@@ -116,7 +122,7 @@ void App::freeBgThumbs() {
 
 // ---------- спільний фон і фони вкладок ----------
 int App::bgDefault() const {
-    for (int i = 0; i < int(bgs.size()); i++) if (bgs[i].id == cfg.background) return i;
+    for (int i = 0; i < int(bgs.size()); i++) if (bgs[i].id == cfg.background && !bgs[i].blocked) return i;
     return 0;
 }
 
@@ -128,8 +134,8 @@ const std::string* App::ownBg(int tab) const {
 }
 
 int App::tabBg(int tab) const {
-    if (const std::string* own = ownBg(tab)) for (int i = 0; i < int(bgs.size()); i++) if (bgs[i].id == *own) return i;
-    return bgDefault();                                      // свого немає або його файл видалили з SD
+    if (const std::string* own = ownBg(tab)) for (int i = 0; i < int(bgs.size()); i++) if (bgs[i].id == *own && !bgs[i].blocked) return i;
+    return bgDefault();                                      // свого немає, файл видалили з SD або він завеликий
 }
 
 void App::setTabBg(int tab, const std::string& id) {
@@ -151,7 +157,10 @@ void App::refreshBgs() {
 void App::bgSync() {
     if (bgs.empty() || bgOpen) return;                       // у виборі фону на екрані — прев'ю
     const int want = tabBg(libTab);
-    if (want == bgIndex && !bgForce) return;
+    if (want == bgIndex && !bgForce) {
+        if (!bgNext.empty() && bg::prepared()) { bg::cancelPrepared(); bgNext.clear(); }
+        return;
+    }
     if (bgNext != bgs[want].id) { if (!bg::prepare(bgs[want])) return; bgNext = bgs[want].id; }
     if (!bg::prepared()) return;                             // файл ще читається — поки що попередній фон
     if (framesOn && zone != ZLock && setA < .5f && !bgForce) {   // попередній — одним кадром, далі він тане
@@ -183,7 +192,7 @@ void App::lookThumbPoll() {
     if (lookThumbFor != o.id) {
         lookThumbFor = o.id; lookThumbGen++;
         freeImage(lookThumb);
-        if (isFile(o)) thumbLoader.push({ bgGen, PLook, lookThumbGen, [o](int& w, int& h, std::vector<uint8_t>& px) { return bg::filePixels(o, 160, 90, w, h, px); } }, true);
+        if (o.isFile()) thumbLoader.push({ bgGen, PLook, lookThumbGen, [o](int& w, int& h, std::vector<uint8_t>& px) { return bg::filePixels(o, 160, 90, w, h, px); } }, true);
         else lookThumb = bg::builtinThumb(o, 160, 90, accent(), INK);
     }
     Done d;
@@ -231,7 +240,8 @@ void App::bgFocus(int i) {
     bgSel = i; bgApplyAt = -1; bgInfo = false;
     if (i == 0 || i - 1 == bgIndex) return;                  // «З Альбому» — прев'ю лишається
     const bg::Option& o = bgs[i - 1];
-    if (isFile(o)) bgApplyAt = nowSec() + .22f;              // файл з SD — коли фокус зупиниться; доти мініатюра на весь екран
+    if (o.blocked) return;                                   // завеликий: прев'ю лишається, підпис скаже чому
+    if (o.isFile()) bgApplyAt = nowSec() + .22f;              // файл з SD — коли фокус зупиниться; доти мініатюра на весь екран
     else { bgIndex = i - 1; bg::apply(o); bgDip = 1; }
 }
 
@@ -290,7 +300,7 @@ void App::importShot(int i) {
 }
 
 void App::deleteBg(int i) {
-    if (i < 0 || i >= int(bgs.size()) || !isFile(bgs[i])) return;
+    if (i < 0 || i >= int(bgs.size()) || !bgs[i].isFile()) return;
     const bg::Option o = bgs[i];
     Modal m{ T("Видалити фон?"), o.name, {} };
     m.badge = MITrash; m.pair = true;
@@ -357,7 +367,7 @@ void App::bgPickerPress(u64 k) {
         if (bgAlbum) { albumSel = sel; albumFullAt = nowSec() + .2f; }
         else bgFocus(sel);
     }
-    if ((k & HidNpadButton_X) && !bgAlbum && bgSel > 0 && isFile(bgs[bgSel - 1])) { deleteBg(bgSel - 1); return; }
+    if ((k & HidNpadButton_X) && !bgAlbum && bgSel > 0 && bgs[bgSel - 1].isFile()) { deleteBg(bgSel - 1); return; }
     if (!(k & HidNpadButton_A)) return;
     if (bgAlbum) {
         if (!n) return;
@@ -366,7 +376,8 @@ void App::bgPickerPress(u64 k) {
     } else if (bgSel == 0) {
         pressFx("bg0");
         later([this] { openAlbumPage(); }, .12f);
-    } else {
+    } else if (bgs[bgSel - 1].blocked) snd::play(snd::Error);
+    else {
         pressFx("bg" + std::to_string(bgSel));
         later([this] { leaveBgPicker(true); }, .14f);
     }
@@ -377,7 +388,7 @@ void App::bgPrepare() {
     if (!bgOpen || !bgBuiltins) return;
     bgBuiltins = false;
     for (int i = 1; i < int(bgThumbs.size()); i++)
-        if (!bgThumbs[i].img && !isFile(bgs[i - 1])) bgThumbs[i].img = bg::builtinThumb(bgs[i - 1], TW, TH, accent(), INK);
+        if (!bgThumbs[i].img && !bgs[i - 1].isFile()) bgThumbs[i].img = bg::builtinThumb(bgs[i - 1], TW, TH, accent(), INK);
 }
 
 void App::bgPoll() {
@@ -409,7 +420,7 @@ void App::bgPoll() {
         return bgFree ? std::clamp(int((scroll + VIEW_W / 2) / (CW + CGAP)), 0, std::max(0, n - 1)) : sel;
     };
     if (!bgAlbum) {
-        keep(bgThumbs, center(bgSel, bgScroll, int(bgThumbs.size())), PBg, [this](int i) { return i > 0 && isFile(bgs[i - 1]); }, [this](int i) -> LoadFn {
+        keep(bgThumbs, center(bgSel, bgScroll, int(bgThumbs.size())), PBg, [this](int i) { return i > 0 && bgs[i - 1].isFile() && !bgs[i - 1].blocked; }, [this](int i) -> LoadFn {
             return [o = bgs[i - 1]](int& w, int& h, std::vector<uint8_t>& px) { return bg::filePixels(o, TW, TH, w, h, px); };
         });
     } else {
@@ -512,7 +523,9 @@ void App::drawBgPicker(float dt) {
             textMid(date, 17, Regular, EDGE + std::min(textWidth(game, 22, Medium), 760) + 16, ly + 1, INK2);
         } else textMid(date, 22, Medium, EDGE, ly, INK);
     } else if (!bgAlbum && sel > 0) {
-        textMid(T(bgs[sel - 1].name.c_str()), 22, Medium, EDGE, ly, INK, Left, 900);
+        const bg::Option& o = bgs[sel - 1];
+        textMid(T(o.name.c_str()), 22, Medium, EDGE, ly, INK, Left, o.blocked ? 620 : 900);
+        if (o.blocked) textMid(blockedText(o), 17, Regular, EDGE + std::min(textWidth(T(o.name.c_str()), 22, Medium), 620) + 16, ly + 1, INK2);
     }
     if (bgAlbum && !n) textMid(T("В Альбомі немає знімків"), 20, Medium, 640, STRIP_Y + CH / 2, INK2, Center);
 
@@ -533,6 +546,7 @@ void App::drawBgPicker(float dt) {
             if (img) imageFill(img, x, y, CW, CH, R_S);
             else fillRound(x, y, CW, CH, R_S, withA(rgb(C_ROW), .92f));
             strokeRound(x, y, CW, CH, R_S, 1, withA(INK, .14f));
+            if (!bgAlbum && bgs[i - 1].blocked) textMid(T(bgs[i - 1].info.w ? "Завеликий" : "Пошкоджений"), 15, Medium, x + CW / 2, y + CH / 2, INK3, Center);
             if (!bgAlbum && i - 1 == bgWas) {                 // поточний фон
                 const float bx = x + CW - 18, by = y + 18;
                 fillCircle(bx, by, 11, INK);

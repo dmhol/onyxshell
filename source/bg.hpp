@@ -1,5 +1,6 @@
 #pragma once
 #include "gfx.hpp"
+#include "bg_probe.hpp"
 #include <switch.h>
 #include <functional>
 #include <string>
@@ -16,6 +17,9 @@ struct Option {
     Kind kind;
     uint32_t ground;     // базовий колір екрана
     std::string path;    // для своїх файлів
+    bgprobe::Info info{};    // розміри й формат свого файла
+    bool blocked = false;    // файл не читається або не влазить у пам'ять меню: у списку є, поставити не можна
+    bool isFile() const { return !path.empty(); }
 };
 
 constexpr const char* kDir = "sdmc:/config/onyxshell/backgrounds";
@@ -26,6 +30,7 @@ void apply(const Option& o);         // завантажує картинку / 
 bool prepare(const Option& o);       // false — потік ще зайнятий попереднім, спитати наступного кадру
 bool prepared();
 void applyPrepared();
+void cancelPrepared();               // передумали: лишається той, що на екрані
 void dropCache();                    // список файлів перечитано: їх могли замінити чи видалити
 void graphicsReset();                // відеокарту відпустили й підняли: усі текстури фону вже не існують — забути їх
 // Нинішній фон одним кадром (лише до кадру): з нього плавно проявляється новий. over — затемнення й решта поверх

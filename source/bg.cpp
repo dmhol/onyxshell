@@ -14,6 +14,10 @@
 #include <webp/decode.h>
 #include <webp/demux.h>
 #include "i18n.hpp"
+#include "sys.hpp"
+#include <malloc.h>
+
+extern "C" { extern char* fake_heap_start; extern char* fake_heap_end; }
 
 namespace bg {
 
@@ -63,10 +67,12 @@ std::vector<Option> scan() {
         while (dirent* e = readdir(d)) {
             std::string n = e->d_name;
             if (n.empty() || n[0] == '.') continue;
-            Kind k = hasExt(n, { ".png", ".jpg", ".jpeg", ".bmp" }) ? Image
-                   : hasExt(n, { ".webp" }) ? Video : Solid;          // .webp — анімований (або звичайний) WebP
-            if (k == Solid) continue;
-            files.push_back({ "file:" + n, displayName(n), k, 0x000000, std::string(kDir) + "/" + n });
+            if (!hasExt(n, { ".png", ".jpg", ".jpeg", ".bmp", ".webp" })) continue;
+            Option o{ "file:" + n, displayName(n), Image, 0x000000, std::string(kDir) + "/" + n };
+            o.blocked = !bgprobe::probe(o.path.c_str(), o.info) || !bgprobe::allowed(o.info);
+            if (o.info.animated) o.kind = Video;                  // за вмістом, не за назвою: звичайний WebP — просто картинка
+            if (o.blocked) sys::log("background %s: %dx%d, %lu KB - not used (too big or unreadable)", n.c_str(), o.info.w, o.info.h, (unsigned long)(o.info.bytes >> 10));
+            files.push_back(std::move(o));
         }
         closedir(d);
     }
@@ -80,16 +86,53 @@ std::vector<Option> scan() {
     return v;
 }
 
-// Файл фону цілком у пам'ять (не більше 96 МБ)
+// Чи є в купі місце під bytes, щоб ще лишився запас решті меню: фон сам дозволений, але пам'ять може бути вже зайнята
+static bool roomFor(uint64_t bytes) {
+    constexpr uint64_t RESERVE = 6ull << 20;
+    return uint64_t(mallinfo().uordblks) + bytes + RESERVE <= uint64_t(fake_heap_end - fake_heap_start);
+}
+static bool claim(const std::string& path, uint64_t bytes) {
+    const bool ok = roomFor(bytes);
+    if (!ok) sys::log("background %s: no room for %lu MB now", path.c_str(), (unsigned long)(bytes >> 20));
+    return ok;
+}
+static std::mutex decodeMx;                                  // розпаковуємо по одному: мініатюри й сам фон просять різні потоки
+
+// Файл фону цілком у пам'ять (розмір уже перевірено в scan; тут — щоб підмінений файл не зламав те саме)
 static std::vector<uint8_t> readFile(const std::string& path) {
     std::vector<uint8_t> file;
     if (FILE* f = fopen(path.c_str(), "rb")) {
         fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
-        if (n > 0 && n < (96l << 20)) { file.resize(size_t(n)); if (fread(file.data(), 1, file.size(), f) != file.size()) file.clear(); }
+        if (n > 0 && uint64_t(n) <= bgprobe::BUDGET) { file.resize(size_t(n)); if (fread(file.data(), 1, file.size(), f) != file.size()) file.clear(); }
         fclose(f);
     }
     return file;
 }
+
+// Розпаковка анімованого WebP: файл і декодер живуть разом
+struct Anim {
+    std::vector<uint8_t> file;
+    WebPAnimDecoder* dec = nullptr;
+    int w = 0, h = 0;
+    Anim() = default;
+    Anim(const Anim&) = delete;
+    ~Anim() { if (dec) WebPAnimDecoderDelete(dec); }
+    bool open(const std::string& path, bool threads) {
+        WebPAnimDecoderOptions opt;
+        file = readFile(path);
+        if (file.empty() || !WebPAnimDecoderOptionsInit(&opt)) return false;
+        opt.color_mode = MODE_RGBA;
+        opt.use_threads = threads;
+        const WebPData data{ file.data(), file.size() };
+        dec = WebPAnimDecoderNew(&data, &opt);
+        if (!dec) return false;
+        WebPAnimInfo info;
+        WebPAnimDecoderGetInfo(dec, &info);
+        w = int(info.canvas_width); h = int(info.canvas_height);
+        return true;
+    }
+    uint8_t* next(int& ts) { uint8_t* buf = nullptr; return WebPAnimDecoderGetNext(dec, &buf, &ts) ? buf : nullptr; }   // nullptr — кінець чи помилка
+};
 
 // ---------------- анімований WebP ----------------
 namespace video {
@@ -99,32 +142,29 @@ namespace video {
     static std::mutex mx;
     static std::vector<uint8_t> rgba;
     static int w = 0, h = 0;
-    static bool fresh = false, pixel = false;
+    static bool fresh = false, pixel = false, halted = false;
+    static Option cur;
     static gfx::Image img;
 
     // Анімований WebP: кадри декодуються по одному (WebPAnimDecoder), як раніше відео. Займає менше 1 МБ коду
     // замість ~35 МБ FFmpeg — ця пам'ять дістається Альбому та іншим системним вікнам.
-    static void run(std::string path) {
+    static void run(Option o) {
         using clock = std::chrono::steady_clock;
-        std::vector<uint8_t> file = readFile(path);
-        if (file.empty()) return;
-        WebPData data{ file.data(), file.size() };
-        WebPAnimDecoderOptions opt;
-        if (!WebPAnimDecoderOptionsInit(&opt)) return;
-        opt.color_mode = MODE_RGBA;
-        opt.use_threads = 1;
-        WebPAnimDecoder* dec = WebPAnimDecoderNew(&data, &opt);
-        if (!dec) return;
-        WebPAnimInfo info;
-        WebPAnimDecoderGetInfo(dec, &info);
-        const int cw = int(info.canvas_width), ch = int(info.canvas_height);
-        const bool isPixel = cw <= 640;                       // маленьке (піксель-арт) — масштабуємо «по пікселях»
+        std::unique_lock<std::mutex> turn(decodeMx);
+        if (!claim(o.path, bgprobe::playBytes(o.info))) return;   // лишиться перший кадр, нерухомий
+        Anim a;
+        if (!a.open(o.path, true) || a.w != o.info.w || a.h != o.info.h) return;   // інші розміри — файл підмінили після перевірки
+        const size_t size = size_t(a.w) * a.h * 4;
+        { std::lock_guard<std::mutex> lk(mx); rgba.reserve(size); }
+        turn.unlock();                                        // пам'ять узято — черга наступного
+        const bool isPixel = a.w <= 640;                       // маленьке (піксель-арт) — масштабуємо «по пікселях»
         while (!stop) {                                       // петля анімації
             auto start = clock::now();
             int frames = 0;
-            while (!stop && WebPAnimDecoderHasMoreFrames(dec)) {
-                uint8_t* buf = nullptr; int ts = 0;
-                if (!WebPAnimDecoderGetNext(dec, &buf, &ts)) break;
+            while (!stop && WebPAnimDecoderHasMoreFrames(a.dec)) {
+                int ts = 0;
+                const uint8_t* buf = a.next(ts);
+                if (!buf) break;
                 frames++;
                 auto due = start + std::chrono::milliseconds(ts);
                 while (!stop && (paused || clock::now() < due)) {
@@ -136,17 +176,13 @@ namespace video {
                     else std::this_thread::sleep_for(std::min<clock::duration>(due - clock::now(), std::chrono::milliseconds(20)));
                 }
                 std::lock_guard<std::mutex> lk(mx);
-                w = cw; h = ch; pixel = isPixel;
-                rgba.assign(buf, buf + size_t(cw) * ch * 4);
+                w = a.w; h = a.h; pixel = isPixel;
+                rgba.assign(buf, buf + size);
                 fresh = true;
             }
-            if (frames <= 1) {                                // звичайна (не анімована) картинка — декодувати раз і чекати
-                std::unique_lock<std::mutex> lk(ctlMx); ctl.wait(lk, [] { return stop.load(); });
-                break;
-            }
-            WebPAnimDecoderReset(dec);
+            if (frames <= 1) break;                           // один кадр — грати нічого, пам'ять декодера вільна
+            WebPAnimDecoderReset(a.dec);
         }
-        WebPAnimDecoderDelete(dec);
     }
 
     static void setPaused(bool on) {                           // кличеться щокадру: будити лише на зміну
@@ -155,18 +191,26 @@ namespace video {
         ctl.notify_all();
     }
 
-    static void close() {
+    static void finish() {                                     // зупинити потік і віддати його пам'ять; останній кадр — текстура
         { std::lock_guard<std::mutex> lk(ctlMx); stop = true; }
         ctl.notify_all();
         if (th.joinable()) th.join();
         stop = false;
-        gfx::freeImage(img); fresh = false;
+        std::lock_guard<std::mutex> lk(mx);
+        std::vector<uint8_t>{}.swap(rgba); fresh = false;
     }
 
-    static void open(const std::string& path) {
+    static void close() { finish(); halted = false; gfx::freeImage(img); }
+
+    static void open(const Option& o) {
         close();
-        th = std::thread(run, path);
+        cur = o;
+        th = std::thread(run, cur);
     }
+
+    // Новий фон не влазить поруч з анімацією — вона завмирає на останньому кадрі; передумали — грає далі
+    static void halt() { if (th.joinable()) { finish(); halted = true; } }
+    static void unhalt() { if (halted) { halted = false; th = std::thread(run, cur); } }
 
     static bool draw(float alpha) {                            // false — першого кадру ще немає
         {
@@ -224,22 +268,22 @@ static void start(const Option& o, const gfx::Image& ready) {
     if (kind == Image) {
         if (!image) kind = Solid;
     } else if (kind == Video) {
-        video::open(o.path);
+        video::open(o);
     } else if (kind == Topo) {
         gfx::setUnderlay([] { gfx::drawTopo(frozenT); });
     }
 }
 
-static bool isFile(const Option& o) { return o.kind == Image || o.kind == Video; }
 // маленьке (піксель-арт) — масштабуємо «по пікселях»
 static gfx::Image upload(int w, int h, const std::vector<uint8_t>& px) { return px.empty() ? gfx::Image{} : gfx::imageRGBA(w, h, px.data(), w <= 640); }
-constexpr int FILE_W = 1920, FILE_H = 1080;                  // більші файли зменшуються: екран не більший за 1080p
+using bgprobe::FULL_W; using bgprobe::FULL_H;
 
 void apply(const Option& o) {
     gfx::Image img = takeKept(o.id);
     if (!img && o.kind == Image) {
         int w = 0, h = 0; std::vector<uint8_t> px;
-        filePixels(o, FILE_W, FILE_H, w, h, px);
+        video::halt();                                       // попередня анімація зараз і так закриється — спершу її пам'ять
+        filePixels(o, FULL_W, FULL_H, w, h, px);
         img = upload(w, h, px);
     }
     start(o, img);
@@ -257,19 +301,25 @@ bool prepare(const Option& o) {
     if (next::busy) return false;
     if (next::th.joinable()) next::th.join();
     next::opt = o; next::w = next::h = 0; next::px.clear();
-    if (isFile(o) && !isKept(o.id)) {
+    if (o.isFile() && !isKept(o.id)) {
+        if (kind == Video && !roomFor(bgprobe::peakBytes(o.info))) video::halt();
         next::busy = true;
-        next::th = std::thread([] { filePixels(next::opt, FILE_W, FILE_H, next::w, next::h, next::px); next::busy = false; });
+        next::th = std::thread([] { filePixels(next::opt, FULL_W, FULL_H, next::w, next::h, next::px); next::busy = false; });
     }
     return true;
 }
 bool prepared() { return !next::busy; }
+void cancelPrepared() {                                      // повернулись до фону, що на екрані
+    if (next::th.joinable()) next::th.join();
+    std::vector<uint8_t>{}.swap(next::px);
+    video::unhalt();
+}
 void applyPrepared() {
     if (next::th.joinable()) next::th.join();
     gfx::Image img = takeKept(next::opt.id);
     if (!img) img = upload(next::w, next::h, next::px);
+    std::vector<uint8_t>{}.swap(next::px);                   // до start: анімація рахує вільну пам'ять, щойно стартує
     start(next::opt, img);
-    next::px = {};
 }
 
 void pause() { video::setPaused(true); }
@@ -390,7 +440,7 @@ gfx::Image snapshot(int w, int h, Color ground, Color accent, Color ink, const s
 }
 
 gfx::Image builtinThumb(const Option& o, int w, int h, Color accent, Color ink) {
-    if (o.kind == Image || o.kind == Video) return {};
+    if (o.isFile()) return {};
     const float a = 14.f;                                    // мить анімації, на якій усе вже «розійшлося»
     std::function<void()> under;
     if (o.kind == Topo) under = [a] { gfx::drawTopoRaw(a); };
@@ -400,59 +450,64 @@ gfx::Image builtinThumb(const Option& o, int w, int h, Color accent, Color ink) 
     });
 }
 
-// Зменшити RGBA так, щоб покривало tw×th (середнє по блоках — без «зерна»)
-static void shrink(int& w, int& h, std::vector<uint8_t>& px, int tw, int th) {
-    const float s = std::max(float(tw) / w, float(th) / h);
-    if (s >= 1.f) return;
-    const int nw = std::max(1, int(w * s + .5f)), nh = std::max(1, int(h * s + .5f));
-    std::vector<uint8_t> out(size_t(nw) * nh * 4);
-    for (int y = 0; y < nh; y++) {
-        const int y0 = y * h / nh, y1 = std::max(y0 + 1, (y + 1) * h / nh);
-        for (int x = 0; x < nw; x++) {
-            const int x0 = x * w / nw, x1 = std::max(x0 + 1, (x + 1) * w / nw);
-            unsigned acc[4] = {}, n = 0;
-            for (int yy = y0; yy < y1; yy++) {
-                const uint8_t* p = px.data() + (size_t(yy) * w + x0) * 4;
-                for (int xx = x0; xx < x1; xx++, p += 4) { acc[0] += p[0]; acc[1] += p[1]; acc[2] += p[2]; acc[3] += p[3]; n++; }
-            }
-            uint8_t* o = &out[(size_t(y) * nw + x) * 4];
-            for (int c = 0; c < 4; c++) o[c] = uint8_t(acc[c] / n);
+// Картинку читаємо по рядку й одразу зменшуємо (середнє по блоках — без «зерна»): другої повної копії в пам'яті немає
+template <class Row> static void resample(int sw, int sh, int tw, int th, int& w, int& h, std::vector<uint8_t>& px, Row row) {
+    bgprobe::fit(sw, sh, tw, th, w, h);
+    px.resize(size_t(w) * h * 4);
+    if (w == sw && h == sh) { for (int y = 0; y < h; y++) row(y, &px[size_t(y) * w * 4]); return; }
+    std::vector<uint8_t> line(size_t(sw) * 4);
+    std::vector<unsigned> acc(size_t(w) * 4);
+    std::vector<int> edge(size_t(w) + 1);                    // які стовпці джерела йдуть у кожен піксель
+    for (int x = 0; x <= w; x++) edge[x] = int(int64_t(x) * sw / w);
+    uint8_t* out = px.data();
+    for (int y = 0; y < h; y++) {
+        const int y0 = int(int64_t(y) * sh / h), y1 = int(int64_t(y + 1) * sh / h);
+        std::fill(acc.begin(), acc.end(), 0u);
+        for (int yy = y0; yy < y1; yy++) {
+            row(yy, line.data());
+            for (int x = 0; x < w; x++)
+                for (int xx = edge[x]; xx < edge[x + 1]; xx++)
+                    for (int c = 0; c < 4; c++) acc[size_t(x) * 4 + c] += line[size_t(xx) * 4 + c];
+        }
+        for (int x = 0; x < w; x++) {
+            const unsigned n = unsigned(edge[x + 1] - edge[x]) * unsigned(y1 - y0);
+            for (int c = 0; c < 4; c++) *out++ = uint8_t(acc[size_t(x) * 4 + c] / n);
         }
     }
-    w = nw; h = nh; px.swap(out);
 }
 
 bool filePixels(const Option& o, int tw, int th, int& w, int& h, std::vector<uint8_t>& px) {
     w = h = 0; px.clear();
-    if (o.kind == Video) {                                   // WebP: перший кадр (звичайний WebP — він же єдиний)
+    if (o.blocked) return false;
+    std::lock_guard<std::mutex> turn(decodeMx);
+    bgprobe::Info now;                                       // файл могли підмінити після перевірки списку
+    if (!bgprobe::probe(o.path.c_str(), now) || !bgprobe::allowed(now) || !claim(o.path, bgprobe::decodeBytes(now, tw, th))) return false;
+    const auto copyFrom = [&](const uint8_t* rgba, int sw, int sh) {
+        resample(sw, sh, tw, th, w, h, px, [&](int y, uint8_t* out) { memcpy(out, rgba + size_t(y) * sw * 4, size_t(sw) * 4); });
+    };
+    if (now.animated) {                                      // перший кадр
+        Anim a; int ts = 0;
+        if (a.open(o.path, false)) if (const uint8_t* buf = a.next(ts)) copyFrom(buf, a.w, a.h);
+    } else if (now.type == bgprobe::Info::Webp) {
         const std::vector<uint8_t> file = readFile(o.path);
-        if (file.empty()) return false;
-        WebPData data{ file.data(), file.size() };
-        WebPAnimDecoderOptions opt;
-        if (!WebPAnimDecoderOptionsInit(&opt)) return false;
-        opt.color_mode = MODE_RGBA;
-        WebPAnimDecoder* dec = WebPAnimDecoderNew(&data, &opt);
-        if (!dec) return false;
-        WebPAnimInfo info; WebPAnimDecoderGetInfo(dec, &info);
-        uint8_t* buf = nullptr; int ts = 0;
-        if (WebPAnimDecoderGetNext(dec, &buf, &ts)) {
-            w = int(info.canvas_width); h = int(info.canvas_height);
-            px.assign(buf, buf + size_t(w) * h * 4);
-        }
-        WebPAnimDecoderDelete(dec);
-    } else if (o.kind == Image) {
+        int sw = 0, sh = 0;
+        if (uint8_t* rgba = file.empty() ? nullptr : WebPDecodeRGBA(file.data(), file.size(), &sw, &sh)) { copyFrom(rgba, sw, sh); WebPFree(rgba); }
+    } else {
         SDL_Surface* src = IMG_Load(o.path.c_str());
+        if (src && SDL_ISPIXELFORMAT_INDEXED(src->format->format)) {   // палітру по рядку не перетворити
+            SDL_Surface* s = SDL_ConvertSurfaceFormat(src, SDL_PIXELFORMAT_RGBA32, 0);
+            SDL_FreeSurface(src); src = s;
+        }
         if (!src) return false;
-        SDL_Surface* s = SDL_ConvertSurfaceFormat(src, SDL_PIXELFORMAT_RGBA32, 0);
+        const Uint32 fmt = src->format->format;
+        resample(src->w, src->h, tw, th, w, h, px, [&](int y, uint8_t* out) {
+            const uint8_t* in = static_cast<const uint8_t*>(src->pixels) + size_t(y) * src->pitch;
+            if (fmt == SDL_PIXELFORMAT_RGBA32) memcpy(out, in, size_t(src->w) * 4);
+            else if (SDL_ConvertPixels(src->w, 1, fmt, in, src->pitch, SDL_PIXELFORMAT_RGBA32, out, src->w * 4)) memset(out, 0, size_t(src->w) * 4);
+        });
         SDL_FreeSurface(src);
-        if (!s) return false;
-        w = s->w; h = s->h; px.resize(size_t(w) * h * 4);
-        for (int y = 0; y < h; y++) memcpy(&px[size_t(y) * w * 4], (uint8_t*)s->pixels + y * s->pitch, size_t(w) * 4);
-        SDL_FreeSurface(s);
     }
-    if (px.empty()) return false;
-    shrink(w, h, px, tw, th);
-    return true;
+    return !px.empty();
 }
 
 } // namespace bg

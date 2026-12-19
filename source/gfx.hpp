@@ -73,7 +73,6 @@ void beginFrame();
     Image imageFromMemory(const void* data, size_t size, bool nearest = false);
     // Лише процесор, без відеокарти — можна з будь-якого потоку: розпакувати обкладинку в RGBA і порахувати її колір
     bool  decodeCover(const void* data, size_t size, int& w, int& h, std::vector<uint8_t>& px, uint32_t& tone);
-    Image imageFromFile(const char* path, bool nearest = false);
     Image imageRGBA(int w, int h, const uint8_t* rgba, bool nearest);
     void  updateImage(const Image& img, const uint8_t* rgba);
     void  freeImage(Image& img);

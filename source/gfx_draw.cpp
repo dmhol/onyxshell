@@ -219,7 +219,6 @@ Image imageFromMemory(const void* data, size_t size, bool nearest) {
     return fromSurface(rw ? IMG_Load_RW(rw, 1) : nullptr, nearest);
 }
 
-Image imageFromFile(const char* path, bool nearest) { return fromSurface(IMG_Load(path), nearest); }
 
 void image(const Image& img, float x, float y, float w, float h, float radius, float alpha) {
     if (!img || w <= 0 || h <= 0) return;
