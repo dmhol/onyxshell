@@ -616,9 +616,18 @@ void App::dockAction(DockAct act) {
 void App::toDock() {
     const float fx = focusRect.x + focusRect.w / 2;
     int best = TopSearch; float bd = 1e9f;
-    for (int t = TopAlbum; t <= TopSettings; t++)
+    for (int t = TopAlbum; t <= TopPower; t++)
         if (topShown(t) && dockX[t] > 0 && std::fabs(dockX[t] - fx) < bd) { bd = std::fabs(dockX[t] - fx); best = t; }
     zone = ZTop; topSel = best; topFocusSound(best);
+}
+
+void App::openPower() {
+    if (sys::showOverlayPower()) return;                     // та сама картка, що й на утримання кнопки живлення; звучить вона сама
+    Modal m{ "", "", {                                       // стоковий оверлей — вікно живлення малює меню
+        { T("Сон"), "", false, [this] { closeModal(); goSleep(); }, MISleep },
+        { T("Перезавантажити"), "", false, [this] { closeModal(); powerDown(false); }, MIRestart },
+        { T("Вимкнути"), "", false, [this] { closeModal(); powerDown(true); }, MIPower } } };
+    openModal(std::move(m));
 }
 
 void App::topAction(int item) {
@@ -632,6 +641,7 @@ void App::topAction(int item) {
     case TopKefir: pressFx("topkefir", false); later([this] { dockAction(ActKefir); }, .16f); break;
     case TopSearch: pressFx("topsearch", false); later([this] { dockAction(ActSearch); }, .16f); break;
     case TopSettings: pressFx("topset", false); later([this] { dockAction(ActSettings); }, .16f); break;
+    case TopPower: pressFx("toppower", false); later([this] { openPower(); }, .16f); break;
     }
 }
 
@@ -655,6 +665,12 @@ void App::press(u64 k) {
         return;
     }
     if (zone == ZBg) { bgPickerPress(k); return; }
+    if (zone == ZMove) {
+        if (k & (HidNpadButton_A | HidNpadButton_B)) { snd::play((k & HidNpadButton_A) ? snd::Decide : snd::Back); endTabMove(k & HidNpadButton_A); zone = ZLib; }
+        else if (k & (HidNpadButton_L | HidNpadButton_AnyLeft)) moveTab(-1);
+        else if (k & (HidNpadButton_R | HidNpadButton_AnyRight)) moveTab(1);
+        return;
+    }
     if (zone == ZSet) {
         const int ns = int(sets.size()), ni = int(sets[si].items.size());
         navFollow = true;
@@ -946,7 +962,9 @@ void App::handleTap(float x, float y) {
             if (cur != h.idx) { cur = h.idx; syncSelection(); return; }
             press(HidNpadButton_A); return;
         }
-        case HLibTab: zone = ZLib; setLibTab(h.idx); return;
+        case HLibTab:
+            if (zone == ZMove) { if (h.idx != libTab) moveTab(tabPos(h.idx) > tabPos(libTab) ? 1 : -1); return; }
+            zone = ZLib; setLibTab(h.idx); return;
         case HSetSec:
             openSection(h.idx); return;
         case HSetItem: {
@@ -1001,6 +1019,7 @@ void App::loadState() {
     sys::syncLockScreen(cfg.lockScreen);
     loadLaunchTimes();
     loadCollections();
+    rebuildTabOrder();                                       // файлу колекцій може й не бути
     applyLibraryLayout();
     mainTab = tabFromKey(cfg.mainTab); libTab = mainTab;
     sys::setAppRequest("");                                // меню стартує раз, з консоллю: запит homebrew міг лишитись лише від минулого ввімкнення
@@ -1084,6 +1103,7 @@ void App::park() {
 }
 
 int App::run() {
+    loadResources();                                         // до списку ігор: чи є Kefir Hub у доці
     loadState();
     sys::startupMark("state");
     snd::setEnabled(cfg.sounds);
@@ -1097,7 +1117,6 @@ int App::run() {
     padConfigureInput(8, HidNpadStyleSet_NpadStandard);   // як uMenu (uLaunch): усі гравці 1–8 і портативний режим, а не лише перший
     padInitializeAny(&pad);
     hidInitializeTouchScreen();
-    loadResources();
     loadAvatars();
     sys::startupMark("resources");
     bgs = bg::scan();

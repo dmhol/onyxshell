@@ -1234,5 +1234,6 @@ bool deleteProfile(AccountUid uid) {
 
 // Панель, вікно живлення, плашки й передачу показує onyxoverlay — меню лише подає сигнал
 bool showOverlay()         { const bool ok = ports::knock(ports::PANEL); log("overlay panel: %d", int(ok)); return ok; }
+bool showOverlayPower()    { const bool ok = ports::knock(ports::POWER); log("overlay power: %d", int(ok)); return ok; }
 bool showOverlayTransfer() { return ports::knock(ports::TRANSFER); }   // стан — у transfer.txt
 } // namespace sys

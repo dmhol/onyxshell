@@ -152,7 +152,7 @@ void App::drawTop(float dt) {
         resetScissor();
     }
 
-    // праворуч — лише статус; значки (Альбом, Kefir Hub, пошук, налаштування) — у доці внизу (drawDock)
+    // праворуч — лише статус; значки (Альбом, Kefir Hub, пошук, налаштування, живлення) — у доці внизу (drawDock)
     tabsL = (pw > 1 ? px + pw + 6 : acx + AV / 2 + RING) + 14;
     tabsR = drawStatus(1280 - EDGE, TOP_Y, true, true) - 24;   // статус без підкладки; поле справа — як зліва до аватара
 }
@@ -164,12 +164,13 @@ void App::backing(float x, float y, float w, float h, float r, int alpha) { fill
 // на кнопку під вибраною плиткою, ↑ — назад у сітку.
 void App::drawDock() {
     constexpr float B = 72, P = 8, H = 64, Y = 624;          // над підказками (центр 688) з проміжком 20
-    int items[4], ico[4]; const char* keys[4]; int n = 0;
+    int items[5], ico[5]; const char* keys[5]; int n = 0;
     auto add = [&](int item, int ic, const char* key) { if (topShown(item)) { items[n] = item; ico[n] = ic; keys[n] = key; n++; } };
     add(TopAlbum, icons::Album, "topalbum");
     add(TopKefir, kefir ? icons::Kefir : icons::Homebrew, "topkefir");
     add(TopSearch, icons::Search, "topsearch");
     add(TopSettings, icons::Settings, "topset");
+    add(TopPower, icons::Power, "toppower");
     const float w = n * B + 2 * P, x0 = 640 - w / 2;
     backing(x0, Y - H / 2, w, H, H / 2);
     for (int k = 0; k < n; k++) {
@@ -215,6 +216,7 @@ void App::drawHints() {
         else add("A", topSel == TopAvatar ? T("Змінити профіль") : topSel == TopTabs ? T("Вибрати") : T("Відкрити"));
         break;
     case ZModal: add("B", T("Назад")); add("A", "OK"); break;
+    case ZMove: add("B", T("Скасувати")); add("L R", T("Перемістити")); add("A", T("Готово")); break;
     case ZSet:
         if (!setInItems) { add("B", T("Назад")); add("A", T("Вибрати")); }
         else {
@@ -370,7 +372,8 @@ void App::drawLibrary(float dt) {
     // (tabsL / tabsR з drawTop) капсула лише зсувається, щоб не налізти; не влазить — займає весь проміжок і прокручується.
     // L і R — тьмяні літери по краях усередині; вибрана — світліша пігулка, що їде між вкладками.
     // Видно, поки ними користуються: стік на вкладках або щойно перемикали (L/R, дотик); далі за 2,5 с гаснуть.
-    const bool tabsUsed = topOn(TopTabs) || time - tabsShowAt < 2.5f;
+    tabMoveA = approach(tabMoveA, zone == ZMove ? 1.f : 0.f, dt, 14);
+    const bool tabsUsed = topOn(TopTabs) || zone == ZMove || time - tabsShowAt < 2.5f;
     tabsA = approach(tabsA, tabsUsed ? 1.f : 0.f, dt, tabsUsed ? 14.f : 5.f);
     if (tabsA > .01f) {
         nvgSave(vg);
@@ -379,46 +382,58 @@ void App::drawLibrary(float dt) {
         const float cy = TOP_Y, y = cy - H / 2;
         constexpr float TABS_MAX = 480;                       // вкладки не ширші: більше — прокручуються всередині капсули
         const float avail = std::clamp(tabsR - tabsL - 2 * side, 0.f, TABS_MAX);
-        std::vector<float> pos, widths;
+        const int n = tabCount(), cur = tabPos(libTab);
+        std::vector<float> pos(n), widths(n);                // за місцем у порядку
         float total = 0;
-        for (int t=0; t<tabCount(); ++t) {                  // порожні колекції не показуються (нульова ширина)
-            pos.push_back(total);
-            widths.push_back(tabShown(t) ? std::min(248.f,40.f+textWidth(tabName(t),18,Semi)) : 0.f);
-            total += widths.back() + (widths.back() > 0 ? gap : 0.f);
+        for (int p=0; p<n; ++p) {                            // порожні колекції не показуються (нульова ширина)
+            const int t = tabOrder[p];
+            pos[p] = total;
+            widths[p] = tabShown(t) ? std::min(248.f,40.f+textWidth(tabName(t),18,Semi)) : 0.f;
+            total += widths[p] + (widths[p] > 0 ? gap : 0.f);
         }
         total -= gap;
+        const bool moving = tabMoveA > .01f && int(tabXs.size()) == n;   // переставляють (чи щойно поставили) — вкладки їдуть на місця
+        tabXs.resize(n);
+        for (int p=0; p<n; ++p) {
+            Spring& sp = tabXs[tabOrder[p]];
+            if (moving) { sp.step(pos[p],dt,5.f,.75f); pos[p] = sp.x; } else sp = { pos[p], 0.f };
+        }
+        tabNudge.step(0,dt,6.f,.5f);
         const float width = std::min(avail,total);
-        const float capW = width + 2 * side, capL = std::clamp(640 - capW / 2, tabsL, std::max(tabsL, tabsR - capW)), capR = capL + capW;
+        const float capW = width + 2 * side, capL = std::clamp(640 - capW / 2, tabsL, std::max(tabsL, tabsR - capW)) + tabNudge.x, capR = capL + capW;
         const float left = capL + side;
-        const float target = std::clamp(pos[libTab]+widths[libTab]/2-width/2,0.f,total-width);
+        const float target = std::clamp(pos[cur]+widths[cur]/2-width/2,0.f,total-width);
         tabOffset = std::clamp(approach(tabOffset,target,dt,12),0.f,total-width);
-        libTabSp.step(float(libTab),dt,5.f,.85f);
-        const float f = std::clamp(libTabSp.x,0.f,float(tabCount()-1));
-        const int i = int(f), j = std::min(i+1,tabCount()-1);
+        if (moving) libTabSp = { float(cur), 0.f };          // підкладка їде разом із вкладкою
+        else libTabSp.step(float(cur),dt,5.f,.85f);
+        const float f = std::clamp(libTabSp.x,0.f,float(n-1));
+        const int i = int(f), j = std::min(i+1,n-1);
         const float x = left-tabOffset;
         backing(capL, y, capW, H, H / 2);
         scissor(left,y,width,H);
         const float sx = x+pos[i]+(pos[j]-pos[i])*(f-i), sw = widths[i]+(widths[j]-widths[i])*(f-i), sh = H - 2 * P;
-        fillRound(sx, y + P, sw, sh, sh / 2, rgb(0xffffff, 40));
+        fillRound(sx, y + P, sw, sh, sh / 2, rgb(0xffffff, Uint8(40 + 21 * tabMoveA)));
         constexpr float FADE = 28;                            // обрізана край капсули вкладка плавно гасне
-        for (int t=0; t<tabCount(); ++t) {
-            const float l = std::max(left,x+pos[t]), r = std::min(left+width,x+pos[t]+widths[t]);
-            if (l>=r || widths[t] <= 0) continue;
-            const float on = 1-std::min(1.f,std::fabs(f-t)), mid = x+pos[t]+widths[t]/2;
+        for (int p=0; p<n; ++p) {
+            const int t = tabOrder[p];
+            const float l = std::max(left,x+pos[p]), r = std::min(left+width,x+pos[p]+widths[p]);
+            if (l>=r || widths[p] <= 0) continue;
+            const float on = 1-std::min(1.f,std::fabs(f-p)), mid = x+pos[p]+widths[p]/2;
             const float edge = std::clamp(std::min(mid-left, left+width-mid) / FADE, 0.f, 1.f);
-            textMid(tabName(t),18,Semi,mid,cy,withA(mix(INK3,INK,on),edge),Center,int(widths[t]-28));
+            textMid(tabName(t),18,Semi,mid,cy,withA(mix(INK3,INK,on),edge),Center,int(widths[p]-28));
             if (tabsA > .5f) hits.push_back({{l,y,r-l,H},HLibTab,t,0});
         }
         resetScissor();
-        if (topOn(TopTabs)) {                                // фокус стіком — та сама переливна рамка, по вибраній вкладці
+        if (const float ra = topOn(TopTabs) ? 1.f : tabMoveA; ra > .01f) {   // фокус стіком чи переміщення — та сама переливна рамка, по вибраній вкладці
             const float g = 3 + FOCUS_W, fx = std::max(left, sx) - g, fw = std::min(left + width, sx + sw) - std::max(left, sx) + 2 * g, fy = y + P - g, fh = sh + 2 * g;
-            shimmerStroke(1.f, fx, fy, fw, fh, [&] { nvgRoundedRect(vg, fx + FOCUS_W / 2, fy + FOCUS_W / 2, fw - FOCUS_W, fh - FOCUS_W, fh / 2 - FOCUS_W / 2); });
+            shimmerStroke(ra, fx, fy, fw, fh, [&] { nvgRoundedRect(vg, fx + FOCUS_W / 2, fy + FOCUS_W / 2, fw - FOCUS_W, fh - FOCUS_W, fh / 2 - FOCUS_W / 2); });
         }
         // L і R на мить яскравішають, коли ними перемикають вкладку; де нема куди перейти — ледь видно
         auto bumper = [&](float bx, const char* label, int dest) {
             const bool enabled = dest >= 0 && dest < tabCount();
             const bool isL = label[0] == 'L';
-            const float flash = libSwitch < 1.f && (isL == (libSwitchDir < 0)) ? 1.f - libSwitch : 0.f;
+            const float flash = zone == ZMove ? (isL == (tabMoveDir < 0) ? std::clamp(1.f - (time - tabMoveAt) / .25f, 0.f, 1.f) : 0.f)
+                              : libSwitch < 1.f && (isL == (libSwitchDir < 0)) ? 1.f - libSwitch : 0.f;
             textCentered(label,15,Semi,bx,cy,enabled ? mix(INK2,INK,flash) : withA(INK3,.5f));
             if (enabled && tabsA > .5f) hits.push_back({{bx-side/2,y,side,H},HLibTab,dest,0});
         };
@@ -436,7 +451,7 @@ void App::drawLibrary(float dt) {
         const float outE = std::min(1.f, libSwitch * 1.6f);
         drawLibGrid(libPrevTab, -libSwitchDir * 140 * outE, 1 - outE, false, dt);
     }
-    drawLibGrid(libTab, libSwitchDir * 140 * (1 - e), e, true, dt);
+    drawLibGrid(libTab, libSwitchDir * 140 * (1 - e), e * (1 - .65f * tabMoveA), true, dt);   // вкладку рухають — сітка тьмяніє
     nvgRestore(vg);
     snapLibrary = false;                                      // перший кадр після показу вже на місці
 }
@@ -664,7 +679,7 @@ void App::wantNroCover(int i) {
 void App::writeLockBg() {
     if (bgs.empty()) return;
     const Color ac = accent();
-    const bool tinted = bgs[bgIndex].kind == bg::Waves || bgs[bgIndex].kind == bg::Fog;   // решта фонів від акценту не залежить
+    const bool tinted = bgs[bgIndex].kind == bg::Waves;   // решта фонів від акценту не залежить
     // kBgLook — версія того, як малюються фони: змінилась (як з переходом на deko3d) — збережений кадр перемальовується
     constexpr int kBgLook = 2;
     char sig[96];
@@ -773,6 +788,7 @@ void App::reportFrames(int minSlow) {
 
 void App::draw(float dt) {
     hits.clear();
+    if (!moveFrom.empty() && zone != ZMove && zone != ZModal) endTabMove(false);   // переміщення перервали (HOME, сон, гра) — порядок як був
     updateAccent(dt);
     if (drawBgScreen(dt)) return;                             // вибір фону (bg_picker.cpp)
     if (setA > .99f && (zone == ZSet || zone == ZModal)) {   // налаштування закривають усе — ні ряду, ні фону не малюємо
@@ -805,7 +821,7 @@ void App::draw(float dt) {
     drawModal();
 
     // вібрація на кожен рух вибору
-    char sig[64]; snprintf(sig, sizeof sig, "%d:%d:%d:%d:%d", int(zone), mi, zone == ZLib ? cursorFor(libTab) : -1, zone == ZLib ? libTab : -1, zone == ZTop ? topSel : -1);
+    char sig[64]; snprintf(sig, sizeof sig, "%d:%d:%d:%d:%d", int(zone), mi, zone == ZLib ? cursorFor(libTab) : -1, zone == ZLib ? libTab : -1, zone == ZTop ? topSel : zone == ZMove ? tabPos(libTab) : -1);
     if (lastFocusSig != sig) {
         if (!lastFocusSig.empty()) {
             if (cfg.haptics) sys::vibrateTick();

@@ -38,6 +38,37 @@ int App::tabFromKey(const std::string& key) const {
     return TabAll;
 }
 
+void App::rebuildTabOrder() {
+    if (!moveFrom.empty() && int(tabOrder.size()) == tabCount()) return;   // саме переставляють — порядок не чіпати
+    moveFrom.clear();
+    tabOrder.clear();
+    auto add = [&](int t) { if (std::find(tabOrder.begin(), tabOrder.end(), t) == tabOrder.end()) tabOrder.push_back(t); };
+    for (const auto& key : cfg.tabOrder) if (const int t = tabFromKey(key); tabKey(t) == key) add(t);
+    for (int t = 0; t < tabCount(); t++) add(t);
+}
+
+void App::startTabMove() { moveFrom = tabOrder; zone = ZMove; }
+
+void App::moveTab(int dir) {
+    const int dest = nextTab(dir);
+    if (dest < 0) { snd::play(snd::Limit); tabNudge.v = dir * 190.f; return; }   // далі нікуди — капсула ледь пружинить
+    const int from = tabPos(libTab), to = tabPos(dest);   // порожні колекції між ними перестрибуємо
+    tabOrder.erase(tabOrder.begin() + from);
+    tabOrder.insert(tabOrder.begin() + to, libTab);
+    tabMoveAt = time; tabMoveDir = dir;
+}
+
+void App::endTabMove(bool keep) {
+    if (!keep) tabOrder = moveFrom;
+    else if (tabOrder != moveFrom) {
+        cfg.tabOrder.clear();
+        for (const int t : tabOrder) cfg.tabOrder.push_back(tabKey(t));
+        markDirty();
+    }
+    moveFrom.clear();
+    tabsShowAt = time;
+}
+
 // Розкладка сітки з налаштувань; позиції прокрутки скидаються — у новій розкладці вони інші
 void App::applyLibraryLayout() {
     useLayout(libTab);
@@ -308,8 +339,12 @@ void App::buildAllCards() {
     if (cfg.sort) std::stable_sort(hbOrd.begin(), hbOrd.end(), [&](int a, int b) { return recent(a) > recent(b); });
     const std::string keep = allCur >= 0 && allCur < int(allKeys.size()) ? allKeys[allCur] : "";
     allCards.clear();
-    for (int k = 0; k < int(libOrd.size()); k++) allCards.push_back({ false, k });
     const std::string q = lowerAscii(query);
+    // Kefir Hub — інструмент, його місце в доці; форвардер Kefir щоразу ставить наново, тож ховаємо плитку, а не програму.
+    // Без hbmenu.nro кнопки в доці немає — плитка лишається. Пошук і колекції його бачать.
+    const bool hideKefir = hasHb && q.empty();
+    for (int k = 0; k < int(libOrd.size()); k++)
+        if (!hideKefir || !isKefirForwarder(tiles[view[libOrd[k]]].g)) allCards.push_back({ false, k });
     std::vector<std::pair<int,u64>> hb;                  // індекс у nros, час
     for (int k = 0; k < int(nros.size()); k++)
         for (const auto& e : allHb)
@@ -395,6 +430,7 @@ bool App::saveCollections() {
 void App::refreshCollections() {
     buildAllCards();
     libScrollTab.resize(tabCount());
+    rebuildTabOrder();
     mainTab = tabFromKey(cfg.mainTab);                    // колекцію видалили чи додали — номер головної міг змінитись
     if (collections.empty()) { syncSelection(); return; }
     std::unordered_map<std::string,CardRef> all;
@@ -432,6 +468,7 @@ void App::nameCollection(int index, std::string key) {
     } else {
         if (cfg.mainTab == "c:" + collections[index].name) { cfg.mainTab = "c:" + name; markDirty(); }   // головна — перейменована колекція
         for (auto& e : cfg.looks) if (e.first == "c:" + collections[index].name) { e.first = "c:" + name; markDirty(); }
+        for (auto& key : cfg.tabOrder) if (key == "c:" + collections[index].name) { key = "c:" + name; markDirty(); }
         for (auto& e : cfg.tabBgs) if (e.first == "c:" + collections[index].name) { e.first = "c:" + name; markDirty(); }
         name.swap(collections[index].name);
     }
@@ -450,6 +487,7 @@ void App::manageCollections() {
     // − : меню вкладки — її вигляд, склад «Усіх ігор» і колекції
     Modal m{tabName(libTab),"",{}};
     m.opts.push_back({T("Вигляд вкладки"),"",false,[this]{ closeModal(); later([this]{ tabLookMenu(); }); }});
+    m.opts.push_back({T("Перемістити вкладку"),"",false,[this]{ closeModal(); startTabMove(); }});
     if (libTab == TabAll && !nros.empty()) m.opts.push_back({T("Додати homebrew…"),"",false,[this]{ closeModal(); later([this]{ pickHomebrew(); }); }});
     m.opts.push_back({T("Створити колекцію"),"",false,[this]{ nameCollection(-1); }});
     if (collOf(libTab) >= 0) {
@@ -462,15 +500,20 @@ void App::manageCollections() {
             confirm.opts = {{T("Скасувати"),"",false,[this]{ closeModal(); }},
                 {T("Видалити"),"",true,[this,idx]{
                     closeModal();
+                    int near = nextTab(-1);               // після видалення — сусідня зліва, а немає — справа
+                    if (near < 0) near = nextTab(1);
+                    if (near > idx + TabFixed) near--;    // номери колекцій після видаленої зсуваються
                     auto old = std::move(collections[idx]);
                     collections.erase(collections.begin()+idx);
                     if (!saveCollections()) {
                         collections.insert(collections.begin()+idx,std::move(old));
                         notify(T("Не вдалося зберегти колекції")); return;
                     }
-                    std::erase_if(cfg.looks, [&](const auto& e) { return e.first == "c:" + old.name; });   // вигляд і фон зникають разом із нею
+                    std::erase_if(cfg.looks, [&](const auto& e) { return e.first == "c:" + old.name; });   // вигляд, фон і місце зникають разом із нею
+                    std::erase_if(cfg.tabBgs, [&](const auto& e) { return e.first == "c:" + old.name; });
+                    std::erase(cfg.tabOrder, "c:" + old.name);
                     markDirty();
-                    libPrevTab = --libTab; libSwitch = 1; libScroll = libScrollTab[libTab];
+                    libPrevTab = libTab = near; libSwitch = 1; libScroll = libScrollTab[libTab];
                     refreshCollections();
                 }}};
             openModal(std::move(confirm));

@@ -57,8 +57,6 @@ std::vector<Option> scan() {
         { "contours", "Контури",    Contours, 0x0b151d, "" },
         { "oled",     "Чорний",     Solid,    0x000000, "" },
         { "waves",    "Хвилі", Waves, 0x000000, "" },
-        { "stars",    "Зорі",  Stars, 0x000000, "" },
-        { "fog",      "Туман", Fog,   0x000000, "" },
     };
     std::vector<Option> files;
     if (DIR* d = opendir(kDir)) {
@@ -188,11 +186,8 @@ namespace video {
 // Малюється шейдером на відеокарті до NanoVG (gfx::drawTopo): ізолінії повільно перетікають, крапок небагато.
 
 // ---------------- вбудовані анімації ----------------
-struct Star { float x, y, r, s, p; };
-static std::vector<Star> stars;
 
 static float frozenT = 0, lastT = 0;
-static void initStars();
 
 // Останні фони-файли лишаються текстурами: L / R між вкладками не читає їх із SD щоразу (до 8 МБ кожен)
 constexpr size_t KEEP = 3;
@@ -232,8 +227,6 @@ static void start(const Option& o, const gfx::Image& ready) {
         video::open(o.path);
     } else if (kind == Topo) {
         gfx::setUnderlay([] { gfx::drawTopo(frozenT); });
-    } else if (kind == Stars) {
-        initStars();
     }
 }
 
@@ -286,12 +279,6 @@ void setCover(const gfx::Image& img) { gfx::freeImage(coverOld); coverOld = cove
 
 bool active() { return kind != Solid; }
 bool dimmable() { return kind != Solid && kind != Topo && kind != Contours; }   // «Топографія» й «Контури» вже темні — затемнення їх не чіпає
-
-static void initStars() {
-    if (!stars.empty()) return;
-    for (int i = 0; i < 150; i++)
-        stars.push_back({ float(rand() % 1280), float(rand() % 720), (rand() % 100) / 70.f + .3f, (rand() % 100) / 16.f + 2, (rand() % 628) / 100.f });
-}
 
 // Розмита обкладинка, що повільно «тече»: два збільшені шари тієї самої картинки пливуть і похитуються назустріч один одному,
 // другий — догори дном і напівпрозорий, тож кольори весь час переливаються. Це лише дві вибірки з крихітної текстури на піксель.
@@ -360,13 +347,6 @@ static void drawKind(Kind kind, float a, Color accent, Color ink) {
         }
         break;
     }
-    case Stars:
-        for (auto& s : stars) {
-            float y = std::fmod(s.y - a * s.s + 7200.f, 720.f), x = std::fmod(s.x + a * s.s * .3f, 1280.f);
-            float al = .25f + .55f * (.5f + .5f * std::sin(a * 1.3f + s.p));
-            gfx::fillCircle(x, y, s.r, withA(ink, al));
-        }
-        break;
     case Cover:
         if (!cover) {                                         // обкладинки ще немає (і для мініатюри у виборі фону) — м'яке світло акценту
             gfx::radial(420, 300, 620, withA(accent, .34f), false);
@@ -376,15 +356,6 @@ static void drawKind(Kind kind, float a, Color accent, Color ink) {
         if (coverFade < 1) coverFlow(coverOld, a, 1);
         coverFlow(cover, a, coverFade * coverFade * (3 - 2 * coverFade));
         break;
-    case Fog: {
-        struct B { Color c; float al, fx, fy; } blobs[4] = {
-            { accent, .22f, .13f, .17f }, { rgb(0xc0704f), .16f, .09f, .11f }, { ink, .07f, .07f, .05f }, { rgb(0x4fc7b0), .12f, .11f, .08f } };
-        for (int k = 0; k < 4; k++) {
-            float x = 640 + std::sin(a * blobs[k].fx + k * 2) * 420, y = 360 + std::cos(a * blobs[k].fy + k) * 220;
-            gfx::radial(x, y, 420, withA(blobs[k].c, blobs[k].al), true);
-        }
-        break;
-    }
     default: break;
     }
 }
@@ -420,7 +391,6 @@ gfx::Image snapshot(int w, int h, Color ground, Color accent, Color ink, const s
 
 gfx::Image builtinThumb(const Option& o, int w, int h, Color accent, Color ink) {
     if (o.kind == Image || o.kind == Video) return {};
-    if (o.kind == Stars) initStars();
     const float a = 14.f;                                    // мить анімації, на якій усе вже «розійшлося»
     std::function<void()> under;
     if (o.kind == Topo) under = [a] { gfx::drawTopoRaw(a); };

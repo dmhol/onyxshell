@@ -16,8 +16,8 @@ Onyx Shell replaces the Switch HOME menu. It looks calm: true black for OLED scr
 
 - **Your library is the home screen.** Games you played last come first. Homebrew and your collections are tabs that show up when you press L or R. Add the homebrew you play to All games with +.
 - **No waiting after a game.** The menu stays ready behind the game, so HOME brings it back at once.
-- **Your layout.** One big row, two or three rows, or a grid, with small, normal or large tiles. Each tab can have its own layout and background: press − on a tab.
-- **Quiet top, dock below.** Your profile and the game you're playing sit top left, the status top right. Album, Kefir Hub, Search and Settings are in a dock under your games. Messages open in a small island next to your profile.
+- **Your layout.** One big row, two or three rows, or a grid, with small, normal or large tiles. Each tab can have its own layout and background, and you choose the order of tabs: press − on a tab.
+- **Quiet top, dock below.** Your profile and the game you're playing sit top left, the status top right. Album, Kefir Hub, Search, Settings and Power are in a dock under your games. Messages open in a small island next to your profile.
 - **Panel over your game.** Hold HOME for volume, brightness, Wi-Fi and headphones. The game doesn't pause.
 - **Music while you play.** MP3s in `sd:/music`, with their own volume. The game keeps its sound.
 - **Save backups.** + on a closed game → Actions → Save data. Same format as DBI and Kefir Hub.

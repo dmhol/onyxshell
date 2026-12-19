@@ -60,7 +60,7 @@ static const char* const EN[][2] = {
     { "Видалити лише колекцію?", "Delete just this collection?" },
     { "Додати до колекції", "Add to collection" }, { "Додати в Усі ігри", "Add to All games" }, { "Прибрати з Усіх ігор", "Remove from All games" },
     { "Додано в Усі ігри", "Added to All games" }, { "Прибрано з Усіх ігор", "Removed from All games" }, { "Додати homebrew…", "Add homebrew…" },
-    { "Homebrew в «Усіх іграх»", "Homebrew in All games" }, { "Вигляд вкладки", "Tab layout" }, { "Вкладка", "Tab" }, { "Вигляд вкладки «%s»", "Layout of «%s»" }, { "Свій", "Custom" }, { "Розкладка", "Layout" }, { "Плитки", "Tiles" },
+    { "Homebrew в «Усіх іграх»", "Homebrew in All games" }, { "Вигляд вкладки", "Tab layout" }, { "Перемістити вкладку", "Move tab" }, { "Перемістити", "Move" }, { "Вкладка", "Tab" }, { "Вигляд вкладки «%s»", "Layout of «%s»" }, { "Свій", "Custom" }, { "Розкладка", "Layout" }, { "Плитки", "Tiles" },
     { "1 ряд", "1 row" }, { "2 ряди", "2 rows" }, { "3 ряди", "3 rows" }, { "Сітка", "Grid" },
     { "Прибрати з колекції", "Remove from collection" },
     { "Не вдалося зберегти колекції", "Could not save collections" },
@@ -114,7 +114,7 @@ static const char* const EN[][2] = {
     { "Синій", "Blue" }, { "Бірюзовий", "Teal" }, { "Бурштин", "Amber" }, { "Корал", "Coral" }, { "Білий", "White" }, { "Від гри", "From game" }, { "Червоний", "Red" }, { "Коли на консолі один профіль", "When the console has one profile" },
     { "Для ігор і системних вікон, після перезавантаження", "For games and system windows, after a restart" }, { "Може заважати бездротовим контролерам", "May interfere with wireless controllers" },
     { "Там є всі системні налаштування; повернення — програмою Onyx Shell у hbmenu", "It has all system settings; come back with the Onyx Shell app in hbmenu" }, { "Рожевий", "Pink" }, { "Топографія", "Topography" }, { "Обкладинка гри", "Game cover" },
-    { "Чорний", "Black" }, { "Контури", "Contours" }, { "Хвилі", "Waves" }, { "Зорі", "Stars" }, { "Туман", "Fog" },
+    { "Чорний", "Black" }, { "Контури", "Contours" }, { "Хвилі", "Waves" },
     // час
     { "1 хв", "1 min" }, { "3 хв", "3 min" }, { "5 хв", "5 min" }, { "10 хв", "10 min" }, { "30 хв", "30 min" }, { "Ніколи", "Never" },
     { "1 год", "1 hour" }, { "2 год", "2 hours" }, { "3 год", "3 hours" }, { "6 год", "6 hours" }, { "12 год", "12 hours" },

@@ -100,7 +100,7 @@ struct Modal {
     bool partConfirm = false, backToOptions = false, lookSheet = false;
     float fromX = 0, fromY = 0, fromW = 0;                    // вікно виростає з плитки (екранний квадрат), fromW 0 — з центру   // backToOptions: B — назад до опцій гри
 };
-enum Zone { ZTop, ZModal, ZLock, ZSet, ZLib, ZBg };
+enum Zone { ZTop, ZModal, ZLock, ZSet, ZLib, ZBg, ZMove };   // ZMove — переміщення вкладки бібліотеки
 enum HitKind { HTopItem, HOpt, HShade, HBlock, HSetSec, HSetItem, HTopIcon, HLib, HLibTab, HBgCard, HBgInfo };
 
 // Налаштування: розділи ліворуч, пункти праворуч.
@@ -330,9 +330,9 @@ private:
     std::string nameOf(u64 id) const { for (auto& t : tiles) if (t.g.id == id) return t.g.name; return T("гру"); }
     // Верхній рядок (зона ZTop): профіль, пігулка «Грає» (лише коли гра запущена), далі капсула: Альбом, Kefir Hub
     // (лише коли є hbmenu.nro), пошук, налаштування
-    // вгорі: аватар · «Грає» · вкладки; док унизу: Альбом · Kefir · пошук · налаштування (порядок — як на екрані)
-    enum : int { TopAvatar, TopPlaying, TopTabs, TopAlbum, TopKefir, TopSearch, TopSettings };
-    float dockX[TopSettings + 1] = {};                    // центри кнопок доку (для переходу на найближчу)
+    // вгорі: аватар · «Грає» · вкладки; док унизу: Альбом · Kefir · пошук · налаштування · живлення (порядок — як на екрані)
+    enum : int { TopAvatar, TopPlaying, TopTabs, TopAlbum, TopKefir, TopSearch, TopSettings, TopPower };
+    float dockX[TopPower + 1] = {};                    // центри кнопок доку (для переходу на найближчу)
     bool repeatPress = false;                             // натискання — повтор від утримання (у док з сітки так не переходимо)
     void toDock();
     int topSel = TopAvatar;
@@ -348,12 +348,13 @@ private:
     bool topShown(int item) const { return item == TopPlaying ? sys::game::active() : item == TopKefir ? hasHb : true; }
     void topMove(int dir) {                               // стіком між пунктами; приховані пропускаються
         const bool dock = topSel >= TopAlbum;              // дві групи: верхній рядок і док; ← → не перескакують між ними
-        const int lo = dock ? TopAlbum : TopAvatar, hi = dock ? TopSettings : TopTabs;
+        const int lo = dock ? TopAlbum : TopAvatar, hi = dock ? TopPower : TopTabs;
         int t = topSel + dir;
         while (t >= lo && t <= hi && !topShown(t)) t += dir;
         if (t < lo || t > hi) { snd::play(snd::Limit); return; }
         topSel = t; topFocusSound(t);
     }
+    void openPower();                                     // вікно живлення: картка onyxoverlay, без нього — своє
     void topAction(int item);                             // A чи другий дотик по пункту верхнього рядка
     // звук фокуса: у доці — як у системних кнопок Switch (Альбом — свій), вгорі — звук рядка профілю
     static void topFocusSound(int item) { snd::play(item == TopAlbum ? snd::AlbumFocus : item >= TopKefir ? snd::AppletFocus : snd::AccFocus); }
@@ -549,7 +550,17 @@ private:
     std::vector<CardRef> everyCard() const;               // кожна гра й кожна .nro — по разу (для колекцій)
     // Порожні колекції не показуються (крім відкритої зараз — щоб її можна було наповнити)
     bool tabShown(int t) const { return t == libTab || collOf(t) < 0 || countFor(t) > 0; }
-    int nextTab(int dir) const { for (int t = libTab + dir; t >= 0 && t < tabCount(); t += dir) if (tabShown(t)) return t; return -1; }
+    // Порядок вкладок на екрані — окремо від їхніх номерів (TabAll, TabHb, колекції): номери лишаються, міняється лише місце.
+    std::vector<int> tabOrder{ TabAll, TabHb };
+    int tabPos(int t) const { return int(std::find(tabOrder.begin(), tabOrder.end(), t) - tabOrder.begin()); }
+    int nextTab(int dir) const { for (int p = tabPos(libTab) + dir; p >= 0 && p < int(tabOrder.size()); p += dir) if (tabShown(tabOrder[p])) return tabOrder[p]; return -1; }
+    void rebuildTabOrder();                               // із cfg.tabOrder; нові колекції — у кінець
+    void startTabMove();                                  // − → «Перемістити вкладку»: L / R — рухати, A — готово, B — як було
+    void moveTab(int dir);
+    void endTabMove(bool keep);
+    std::vector<int> moveFrom;                            // порядок до переміщення; порожньо — нічого не рухають
+    std::vector<Spring> tabXs;                            // місця вкладок у капсулі (за номером): сусіди розступаються на пружині
+    float tabMoveA = 0, tabMoveAt = -10; int tabMoveDir = 1; Spring tabNudge;
     std::string tabKey(int tab) const;                    // вкладка <-> рядок у config.ini (cfg.mainTab)
     int tabFromKey(const std::string& key) const;
     void applyLibraryLayout();                            // розкладка сітки з налаштувань (прокрутка, рядки, розмір)
@@ -592,7 +603,7 @@ private:
     void setLibTab(int t) {
         if (t == libTab || t < 0 || t >= tabCount()) return;
         libBarTime = 1.15f;
-        libScrollTab[libTab] = libScroll; libPrevTab = libTab; libSwitchDir = t > libTab ? 1.f : -1.f; libSwitch = 0; tabsShowAt = time;
+        libScrollTab[libTab] = libScroll; libPrevTab = libTab; libSwitchDir = tabPos(t) > tabPos(libTab) ? 1.f : -1.f; libSwitch = 0; tabsShowAt = time;
         libTab = t; useLayout(t); syncSelection(); libScroll = libScrollTab[t];   // звук і вібрація — від зміни фокуса
     }
     // Порядок ігор за вибраним сортуванням (Y). libOrd: позиція в бібліотеці -> індекс у view.
@@ -609,7 +620,7 @@ private:
     void goMainTab(bool snap) {
         zone = ZLib; setInItems = false;
         if (libTab != mainTab) setLibTab(mainTab);
-        if (snap) { libSwitch = 1; libTabSp = { float(libTab), 0.f }; }
+        if (snap) { libSwitch = 1; libTabSp = { float(tabPos(libTab)), 0.f }; }
     }
     void drawLibrary(float dt);
     void drawLibGrid(int tab, float dx, float alpha, bool live, float dt);

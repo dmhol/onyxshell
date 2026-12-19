@@ -51,8 +51,8 @@ bool App::bridgeTools(const std::string& op) {
             else if (hit.kind==HLibTab && i>=0 && i<tabCount()) label=tabName(i);
             else if (hit.kind==HSetSec && i>=0 && i<int(sets.size())) label=sets[i].name;
             else if (hit.kind==HSetItem && zone==ZSet && i>=0 && i<int(sets[si].items.size())) label=sets[si].items[i].label;
-            else if (hit.kind==HTopItem && i>=TopAvatar && i<=TopSettings) {
-                static const char* const top[]={"Profile","Playing","Album","Kefir Hub","Search","Settings"};
+            else if (hit.kind==HTopItem && i>=TopAvatar && i<=TopPower) {
+                static const char* const top[TopPower+1]={"Profile","Playing","Tabs","Album","Kefir Hub","Search","Settings","Power"};
                 label=top[i];
             } else continue;
             char loc[96];

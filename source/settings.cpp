@@ -110,9 +110,9 @@ void App::buildSettings() {
     // Бібліотека (вона ж головний екран): з якої вкладки відкриватись і як лежить сітка; видно одразу, позаду
     {
         SetSection s{ T("Бібліотека"), "", {}, icons::LibLayout };
-        std::vector<std::string> tabs; for (int t = 0; t < tabCount(); t++) tabs.push_back(tabName(t));
+        std::vector<std::string> tabs; for (const int t : tabOrder) tabs.push_back(tabName(t));
         s.items.push_back(choice(T("Головна вкладка"), tabName(mainTab), [this](int d) {
-            mainTab = (mainTab + d + tabCount() * 4) % tabCount(); cfg.mainTab = tabKey(mainTab); markDirty(); }, tabs, mainTab));
+            mainTab = tabOrder[(tabPos(mainTab) + d + tabCount() * 4) % tabCount()]; cfg.mainTab = tabKey(mainTab); markDirty(); }, tabs, tabPos(mainTab)));
         endCard(s);
         const auto relayout = [this] { markDirty(); applyLibraryLayout(); };
         s.items.push_back(choice(T("Прокрутка"), cfg.libHoriz ? T("Горизонтальна") : T("Вертикальна"), [this, relayout](int d) {
