@@ -17,6 +17,7 @@ struct Option {
     Kind kind;
     uint32_t ground;     // базовий колір екрана
     std::string path;    // для своїх файлів
+    uint32_t capsule = 0;    // колір капсул (док, вкладки, аватар); 0 — напівпрозорі чорні
     bgprobe::Info info{};    // розміри й формат свого файла
     bool blocked = false;    // файл не читається або не влазить у пам'ять меню: у списку є, поставити не можна
     bool isFile() const { return !path.empty(); }

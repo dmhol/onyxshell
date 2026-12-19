@@ -157,8 +157,11 @@ void App::drawTop(float dt) {
     tabsR = drawStatus(1280 - EDGE, TOP_Y, true, true) - 24;   // статус без підкладки; поле справа — як зліва до аватара
 }
 
-// Підкладка капсул (аватар, вкладки, док): одна напівпрозора чорна скрізь
-void App::backing(float x, float y, float w, float h, float r, int alpha) { fillRound(x, y, w, h, r, rgb(0x000000, Uint8(alpha))); }
+// Підкладка капсул (аватар, вкладки, док): скрізь однакова — напівпрозора чорна або колір, який задає сам фон
+void App::backing(float x, float y, float w, float h, float r, int alpha) {
+    const uint32_t own = bgs.empty() ? 0 : bgs[bgIndex].capsule;
+    fillRound(x, y, w, h, r, own ? rgb(own) : rgb(0x000000, Uint8(alpha)));
+}
 
 // Док — пігулка по центру під сіткою (кнопки як на класичному Switch, але однією капсулою, як решта меню). Стіком: ↓ з нижнього ряду (окремим натисканням) —
 // на кнопку під вибраною плиткою, ↑ — назад у сітку.
@@ -690,7 +693,7 @@ void App::writeLockBg() {
     hideUnderlay(false);
     beginHidden();
     bg::draw(time, ground(), ac, INK, false);
-    if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f));
+    drawBgDim();
     endHidden(px);
     lockbg::write(sig, px.data());
     ports::knock(ports::MENU_BG);
@@ -806,8 +809,8 @@ void App::draw(float dt) {
     }
     bool paused = (pw.percent <= 15 && !pw.charger);
     bg::draw(time, ground(), accent(), INK, paused);
-    if (zone == ZLock) { if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f)); drawLock(dt); return; }
-    if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f));
+    drawBgDim();
+    if (zone == ZLock) { drawLock(dt); return; }
     drawBgFade(dt);
 
     // бібліотека — і є головний екран: сітка вкладки, над нею вкладки й верхній рядок

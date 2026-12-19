@@ -166,7 +166,7 @@ void App::bgSync() {
     if (framesOn && zone != ZLock && setA < .5f && !bgForce) {   // попередній — одним кадром, далі він тане
         const int k = pw.docked ? 3 : 2;
         const Image was = bg::snapshot(640 * k, 360 * k, ground(), accent(), INK, [this] {
-            if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f));
+            drawBgDim();
             if (bgOld) imageCover(bgOld, bgOldA);
         });
         freeImage(bgOld);

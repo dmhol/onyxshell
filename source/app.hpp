@@ -318,6 +318,7 @@ private:
     }
     unsigned accWritten = 0xFFFFFFFF; u64 accWrittenAt = 0;
     Color ground() const { return rgb(bgs.empty() ? 0x000000 : bgs[bgIndex].ground); }
+    void drawBgDim() { if (bg::dimmable()) fillRect(0, 0, 1280, 720, withA(ground(), cfg.dim / 100.f)); }   // затемнення фону з налаштувань
 
     // --- логіка ---
     void loadResources();

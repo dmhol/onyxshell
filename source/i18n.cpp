@@ -115,7 +115,7 @@ static const char* const EN[][2] = {
     { "Для ігор і системних вікон, після перезавантаження", "For games and system windows, after a restart" }, { "Може заважати бездротовим контролерам", "May interfere with wireless controllers" },
     { "Там є всі системні налаштування; повернення — програмою Onyx Shell у hbmenu", "It has all system settings; come back with the Onyx Shell app in hbmenu" }, { "Рожевий", "Pink" }, { "Топографія", "Topography" }, { "Обкладинка гри", "Game cover" },
     { "Завеликий", "Too big" }, { "Пошкоджений", "Damaged" }, { "Завеликий для меню: %d × %d", "Too big for the menu: %d × %d" }, { "Завеликий для меню: %d × %d, %d МБ", "Too big for the menu: %d × %d, %d MB" }, { "Не вдалося прочитати файл", "Could not read the file" },
-    { "Чорний", "Black" }, { "Контури", "Contours" }, { "Хвилі", "Waves" },
+    { "Чорний", "Black" }, { "Темно-сірий", "Dark gray" }, { "Контури", "Contours" }, { "Хвилі", "Waves" },
     // час
     { "1 хв", "1 min" }, { "3 хв", "3 min" }, { "5 хв", "5 min" }, { "10 хв", "10 min" }, { "30 хв", "30 min" }, { "Ніколи", "Never" },
     { "1 год", "1 hour" }, { "2 год", "2 hours" }, { "3 год", "3 hours" }, { "6 год", "6 hours" }, { "12 год", "12 hours" },
