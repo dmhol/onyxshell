@@ -567,13 +567,46 @@ static void unlock() {
     if (g_uiReady) uncover(); else ports::knock(ports::COVER);
 }
 
+// ---------- Bluetooth-навушники: після сну повернути ті, що були підключені, коли засинали ----------
+static const double kBtFirstTry = 1.5, kBtRetry = 3.0, kBtGiveUp = 25.0;   // с: перша спроба після пробудження, пауза між спробами, ліміт
+static bool g_btHave = false;
+static BtdrvAddress g_btAddr;
+static double g_btNext = -1, g_btUntil = 0;
+
+static bool btOpen() { return hosversionAtLeast(13, 0, 0) && ports::exists("btm:sys") && R_SUCCEEDED(btmsysInitialize()); }
+static void btSnapshot() {                                 // перед сном: чи є підключені навушники (сесію btm:sys одразу віддаємо)
+    if (g_btHave && g_btNext >= 0) { g_btNext = -1; return; }   // заснули, не діждавшись повернення навушників: пам'ятаємо їх і далі
+    g_btHave = false; g_btNext = -1;
+    if (!btOpen()) return;
+    BtmAudioDevice list[8]{}; s32 n = 0;
+    if (R_SUCCEEDED(btmsysGetConnectedAudioDevices(list, 8, &n)) && n > 0) { g_btAddr = list[0].addr; g_btHave = true; }
+    btmsysExit();
+}
+static void btPoll() {
+    if (!g_btHave || g_btNext < 0 || nowSec() < g_btNext) return;
+    if (nowSec() > g_btUntil) { g_btHave = false; g_btNext = -1; log("bt reconnect: gave up"); return; }
+    g_btNext = nowSec() + kBtRetry;
+    if (!btOpen()) return;
+    BtmAudioDevice list[10]{}; s32 n = 0;
+    bool done = false;
+    if (R_SUCCEEDED(btmsysGetConnectedAudioDevices(list, 8, &n)) && n > 0) done = true;   // навушники вже є: ті самі чи інші — не втручаємось
+    else if (R_SUCCEEDED(btmsysGetPairedAudioDevices(list, 10, &n))) {
+        done = true;                                                                       // з пари вилучили (забули) — повертати нічого
+        for (s32 i = 0; i < n && i < 10; i++) if (!memcmp(&list[i].addr, &g_btAddr, sizeof g_btAddr)) done = false;
+    }
+    if (done) { g_btHave = false; g_btNext = -1; log("bt reconnect: done"); }
+    else { bool busy = false; btmsysIsConnectingAudioDevice(&busy); if (!busy) log("bt reconnect: 0x%X", btmsysConnectAudioDevice(g_btAddr)); }
+    btmsysExit();
+}
+
 static void sleepNow() {
     if (g_sleepBy < 0) return;
     g_sleepBy = -1;
     // перехідний шар — останній кадр гри: скинути, щоб він не блимнув перед екраном блокування
     if (lockScreenOn()) { Result ri = appletInvalidateTransitionLayer(); log("transition layer: 0x%X", ri); }
+    btSnapshot();
     Result rc = appletStartSleepSequence(true);
-    log("sleep (%s): 0x%X", g_sleepWhy, rc);
+    log("sleep (%s, bt headset %d): 0x%X", g_sleepWhy, int(g_btHave), rc);
     g_asleep = !g_uiOpen;
     g_wokeByHome = false;
     g_sleepAt = R_SUCCEEDED(rc) ? nowSec() : -1;
@@ -981,6 +1014,7 @@ int main(int, char**) {
             case 26:
                 if (g_wokeByHome) g_wokeByHome = false;           // те саме пробудження вже оброблено за HOME
                 else onWake();
+                if (g_btHave) { g_btNext = nowSec() + kBtFirstTry; g_btUntil = nowSec() + kBtGiveUp; }
                 break;
             case 51: { Result r = appletApproveToDisplay(); log("approve to display: 0x%X", r); break; }
             // Коди за переліком uLaunch (ul::system::AppletMessage): 27 — сон через перегрів, 28 — через низький заряд,
@@ -1024,6 +1058,7 @@ int main(int, char**) {
         pollSystemWindow();
         pollMenu();
         pollSleep();
+        stage("bt"); btPoll();
         if (g_uncoverBy >= 0 && nowSec() > g_uncoverBy) uncover();
         if (g_coverBy >= 0 && nowSec() > g_coverBy) { log("cover: overlay did not answer"); coverDone(); }
         if (g_sleepBy >= 0 && nowSec() > g_sleepBy) { log("sleep: overlay did not answer"); sleepNow(); }

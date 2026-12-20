@@ -26,6 +26,10 @@ Result svcWaitSynchronizationSingle(Handle,u64); Result svcAcceptSession(Handle*
 inline bool hosversionAtLeast(int,int,int){return false;} inline Service*smGetServiceSession(){return 0;} inline Service*smGetServiceSessionTipc(){return 0;}
 #define serviceDispatchInOut(s,id,in,out) ((out)=u8(simExists(in)),Result(0))
 #define tipcDispatchInOut(s,id,in,out) ((out)=u8(simExists(in)),Result(0))
+struct BtdrvAddress{u8 address[6];}; struct BtmAudioDevice{BtdrvAddress addr; char name[0xF9];};   // Bluetooth-навушники: у моделі fw < 13, тож лише для компіляції
+inline Result btmsysInitialize(){return 1;} inline void btmsysExit(){}
+inline Result btmsysGetConnectedAudioDevices(BtmAudioDevice*,s32,s32*n){*n=0;return 1;} inline Result btmsysGetPairedAudioDevices(BtmAudioDevice*,s32,s32*n){*n=0;return 1;}
+inline Result btmsysIsConnectingAudioDevice(bool*b){*b=false;return 0;} inline Result btmsysConnectAudioDevice(BtdrvAddress){return 1;}
 inline Result setsysInitialize(){return 0;} inline void setsysExit(){} Result setsysGetLockScreenFlag(bool*);
 inline Result bpcInitialize(){return 1;} inline void bpcRebootSystem(){} inline void bpcShutdownSystem(){}
 Result appletCreateStorage(AppletStorage*,s64); Result appletStorageWrite(AppletStorage*,s64,const void*,size_t); Result appletStorageRead(AppletStorage*,s64,void*,size_t); Result appletStorageGetSize(AppletStorage*,s64*); void appletStorageClose(AppletStorage*);

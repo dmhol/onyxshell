@@ -146,6 +146,10 @@ int main(int argc, char** argv) {
     music::fake.playing = false; player.row = 4; player.amp = 0;
     settle([](float dt) { drawMusic(dt, music::view(), false); }); dump("18_music_paused_list");
     music::fake.playing = true;
+    gfx::setLayerX(LX);                                                      // вкладка Bluetooth: список, пошук, фокус на пристрої
+    host::pct = 64; open(); setTab(2); bt.scanning = true; bt.deadline = ~0ULL; btRefresh();
+    settle([](float dt) { drawBt(dt); }); dump("19_bluetooth");
+    bt.row = 2; settle([](float dt) { drawBt(dt); }); dump("20_bluetooth_device");
     printf("ok\n");
     return 0;
 }
