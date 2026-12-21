@@ -150,6 +150,16 @@ int main(int argc, char** argv) {
     host::pct = 64; open(); setTab(2); bt.scanning = true; bt.deadline = ~0ULL; btRefresh();
     settle([](float dt) { drawBt(dt); }); dump("19_bluetooth");
     bt.row = 2; settle([](float dt) { drawBt(dt); }); dump("20_bluetooth_device");
+    btKeys(HidNpadButton_Y);
+    if (!bt.confirmForget || !bt.scanning) return 2;
+    settle([](float dt) { drawBt(dt); }); dump("21_bluetooth_forget");
+    btKeys(HidNpadButton_B);
+    if (bt.confirmForget || bt.row!=2) return 3;
+    btKeys(HidNpadButton_Y);
+    host::btDevs[1].addr.address[5]^=1;
+    btRefresh();
+    if (bt.confirmForget || bt.row!=0) return 4;
+    btClose();
     printf("ok\n");
     return 0;
 }

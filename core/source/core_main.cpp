@@ -575,7 +575,6 @@ static double g_btNext = -1, g_btUntil = 0;
 
 static bool btOpen() { return hosversionAtLeast(13, 0, 0) && ports::exists("btm:sys") && R_SUCCEEDED(btmsysInitialize()); }
 static void btSnapshot() {                                 // перед сном: чи є підключені навушники (сесію btm:sys одразу віддаємо)
-    if (g_btHave && g_btNext >= 0) { g_btNext = -1; return; }   // заснули, не діждавшись повернення навушників: пам'ятаємо їх і далі
     g_btHave = false; g_btNext = -1;
     if (!btOpen()) return;
     BtmAudioDevice list[8]{}; s32 n = 0;
@@ -588,14 +587,22 @@ static void btPoll() {
     g_btNext = nowSec() + kBtRetry;
     if (!btOpen()) return;
     BtmAudioDevice list[10]{}; s32 n = 0;
-    bool done = false;
-    if (R_SUCCEEDED(btmsysGetConnectedAudioDevices(list, 8, &n)) && n > 0) done = true;   // навушники вже є: ті самі чи інші — не втручаємось
-    else if (R_SUCCEEDED(btmsysGetPairedAudioDevices(list, 10, &n))) {
-        done = true;                                                                       // з пари вилучили (забули) — повертати нічого
-        for (s32 i = 0; i < n && i < 10; i++) if (!memcmp(&list[i].addr, &g_btAddr, sizeof g_btAddr)) done = false;
-    }
-    if (done) { g_btHave = false; g_btNext = -1; log("bt reconnect: done"); }
-    else { bool busy = false; btmsysIsConnectingAudioDevice(&busy); if (!busy) log("bt reconnect: 0x%X", btmsysConnectAudioDevice(g_btAddr)); }
+    // Retry later if any service query failed. Never guess connection state.
+    auto check = [&] {
+        if (R_FAILED(btmsysGetConnectedAudioDevices(list, 8, &n)) || n < 0) return;
+        if (n > 0) { g_btHave = false; return; }
+        if (R_FAILED(btmsysGetPairedAudioDevices(list, 10, &n)) || n < 0 || n > 10) return;
+        for (s32 i = 0; i < n; ++i) {
+            if (memcmp(&list[i].addr, &g_btAddr, sizeof g_btAddr)) continue;
+            bool busy = true;
+            if (R_SUCCEEDED(btmsysIsConnectingAudioDevice(&busy)) && !busy)
+                log("bt reconnect: 0x%X", btmsysConnectAudioDevice(g_btAddr));
+            return;
+        }
+        g_btHave = false; // no longer paired
+    };
+    check();
+    if (!g_btHave) { g_btNext = -1; log("bt reconnect: done"); }
     btmsysExit();
 }
 
