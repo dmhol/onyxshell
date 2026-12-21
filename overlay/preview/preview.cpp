@@ -164,6 +164,15 @@ int main(int argc, char** argv) {
     bt.devs.resize(1);
     bt.devs.front().name="EDIFIER G2000";
     settle([](float dt) { drawBt(dt); }); dump("22_bluetooth_connected");
+    // No Bluetooth reconnect: normal volume keys must always show the popup.
+    BtVolumeSync sync;
+    auto ms=[](u64 t){ return armNsToTicks(t*1000000ULL); };
+    if (sync.suppress(0)) return 8;
+    sync.begin(0);
+    if (!sync.suppress(ms(1400)) || !sync.suppress(ms(1800)) || sync.suppress(ms(2400))) return 9;
+    sync.begin(ms(3000));
+    for (int t=3000; t<5800; t+=100) if (!sync.suppress(ms(t))) return 10;
+    if (sync.suppress(ms(5800))) return 11;
     BtTouch touch;
     touch.begin(true,MX0+10,BT_LIST_Y+10);
     bt.devs[0].addr.address[0]^=1;

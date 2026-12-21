@@ -261,6 +261,26 @@ bool volumeRange(AudioTarget& tg, s32& lo, s32& hi) {
     return true;
 }
 s32 volumeSteps() { AudioTarget tg; s32 lo, hi; volumeRange(tg, lo, hi); return hi - lo; }
+// Read-only snapshot for troubleshooting routing changes. Never log on every key repeat.
+void logAudioRoute(const char* reason) {
+    if (!okAud) { olog("audio %s: audctl unavailable",reason); return; }
+    AudioTarget target=AudioTarget_Invalid;
+    Result rc=audctlGetActiveOutputTarget(&target);
+    if (R_FAILED(rc) || target==AudioTarget_Invalid) {
+        olog("audio %s: no output, rc=0x%X",reason,rc);
+        return;
+    }
+    s32 level=-1, maxLevel=-1;
+    float master=-1.f;
+    bool mute=false;
+    if (R_FAILED(audctlGetTargetVolume(&level,target))) level=-1;
+    if (R_FAILED(audctlGetTargetVolumeMax(&maxLevel))) maxLevel=-1;
+    if (R_FAILED(audctlGetSystemOutputMasterVolume(&master))) master=-1.f;
+    int muted=R_SUCCEEDED(audctlIsTargetMute(&mute,target)) ? int(mute) : -1;
+    olog("audio %s: target=%d level=%d/%d mute=%d masterPct=%d",
+         reason,int(target),int(level),int(maxLevel),muted,master<0 ? -1 : int(std::lround(master*100)));
+}
+
 float volume() {
     AudioTarget tg; s32 lo, hi, v = 0;
     if (!volumeRange(tg, lo, hi) || R_FAILED(audctlGetTargetVolume(&v, tg))) return .5f;
@@ -1079,6 +1099,23 @@ void draw(float dt) {
 
 // ---------- індикатор гучності / яскравості й короткі сповіщення: зверху по центру ----------
 // kind: 0 — гучність, 1 — сповіщення з текстом (icon: 0 камера, 1 батарея, 2 заряджання, 3 відео), 2 — яскравість
+// Bluetooth mute/level negotiation produces the same events as volume keys.
+// Suppress only the popup, briefly extending the window for a burst of events.
+struct BtVolumeSync {
+    u64 until=0, limit=0;
+
+    void begin(u64 now) {
+        until=now+armNsToTicks(1'500'000'000ULL);
+        limit=now+armNsToTicks(2'800'000'000ULL);
+    }
+
+    bool suppress(u64 now) {
+        if (now>=until) return false;
+        until=std::min(limit,std::max(until,now+armNsToTicks(600'000'000ULL)));
+        return true;
+    }
+};
+
 struct VolUi { bool on = false; int level = 0, max = 15; bool mute = false; float shown = 0, value = 0; Spring slide; u64 until = 0; int kind = 0, icon = 0; std::string text; } vui;
 
 void drawOsd(float dt) {
@@ -1411,9 +1448,11 @@ int main(int argc, char** argv) {
     bootGuard();
     rotateLog("overlay");
     olog("onyxoverlay start (system overlay)");
+    logAudioRoute("boot");
     startDog();
     // Ввід собі лишається ввімкненим і в схованої панелі: саме в такому стані перевірено блокування й сон
     bool asleep = false;
+    BtVolumeSync btSync;
     auto hiddenInput = [&](bool on) { hidsysEnableAppletToGetInput(on); };
     hiddenInput(true);
     lockLoad();
@@ -1421,10 +1460,10 @@ int main(int argc, char** argv) {
     { const bool ok = osnd::init(); osnd::g_enabled = soundsOn(); olog("sounds %s", ok ? "ok" : "off"); }
     const u64 started = armGetSystemTick(); bool guardReset = false;
 
-    ports::Port pPanel, pPower, pToast, pCopy, pQuiet, pWoke, pLock, pLockEnd, pCover, pMenuBg;   // сигнали — source/ports.hpp
+    ports::Port pPanel, pPower, pToast, pCopy, pQuiet, pWoke, pBtSync, pLock, pLockEnd, pCover, pMenuBg;   // сигнали — source/ports.hpp
     const std::pair<ports::Port*, const char*> allPorts[] = {
         { &pPanel, ports::PANEL }, { &pPower, ports::POWER }, { &pToast, ports::TOAST }, { &pCopy, ports::TRANSFER },
-        { &pQuiet, ports::QUIET }, { &pWoke, ports::WOKE }, { &pLock, ports::LOCK }, { &pLockEnd, ports::LOCK_END },
+        { &pQuiet, ports::QUIET }, { &pWoke, ports::WOKE }, { &pBtSync, ports::BT_SYNC }, { &pLock, ports::LOCK }, { &pLockEnd, ports::LOCK_END },
         { &pCover, ports::COVER }, { &pMenuBg, ports::MENU_BG } };
     for (auto& [port, name] : allPorts) if (const Result rc = port->open(name); R_FAILED(rc)) olog("port %s: 0x%X", name, rc);
 
@@ -1482,6 +1521,7 @@ int main(int argc, char** argv) {
         cp.shown = copyFrac();
         refresh();
         ui.autoFill = ui.autoB ? 1.f : 0.f; ui.planeFill = ui.plane ? 1.f : 0.f; ui.brightShown = ui.bright; ui.volShown = ui.vol;
+        if (!power && !copy) logAudioRoute("panel");
         refreshTick = shownAt = armGetSystemTick(); lastSig.clear();
         grabInput();
         dirty = true;
@@ -1575,6 +1615,7 @@ int main(int argc, char** argv) {
         if (!guardReset && armTicksToNs(now - started) > 15'000'000'000ULL) { guardReset = true; bootOk(); }
         if (pLock.knocked()) blackout();
         if (pQuiet.knocked()) {
+            btSync={};
             ostage("sleep");
             if (pLock.knocked()) blackout();                      // сигнали подано поспіль: цей міг прийти щойно
             hide();                                               // якщо панель відкрита — кнопки одразу грі
@@ -1590,6 +1631,7 @@ int main(int argc, char** argv) {
             olog("sleep: quiet");
             ports::knock(ports::QUIET_OK);                        // ядро чекає на цю відповідь і лише тоді присипляє
         }
+        if (pBtSync.knocked()) btSync.begin(now);
         if (pWoke.knocked() && asleep) {
             asleep = false;
             lk.at = lk.polled = now;
@@ -1630,7 +1672,7 @@ int main(int argc, char** argv) {
         // повідомлення системи для оверлея
         for (u32 msg; R_SUCCEEDED(appletGetMessage(&msg));) {
             olog("message %u", msg);
-            if (msg == 21) show(0);                                   // утримання HOME
+            if (msg == 21) { if (!ports::knock(ports::HOME_HOLD)) show(0); }                                   // утримання HOME
             else if (msg == 23 || msg == 24) show(1);                  // утримання живлення
             else if (msg == 20 && visible) hide();                        // коротке HOME
             else if (msg == 20 && lk.grab && !lk.out && lk.n < 3 && armTicksToNs(now - lk.at) > 500'000'000ULL) { if (lockPress(1ULL << 62)) unlock(); }   // не те, що розбудило
@@ -1660,6 +1702,12 @@ int main(int argc, char** argv) {
                 u16 d0 = 0; memcpy(&d0, m.data, 2);
                 switch (m.tag) {
                 case 1000: case 1004: {                                   // кнопки гучності (на прошивці 23 — 1004, рівень у даних)
+                    // A reconnect may have started after the port check above.
+                    if (pBtSync.knocked()) btSync.begin(armGetSystemTick());
+                    if (asleep || btSync.suppress(armGetSystemTick())) {
+                        // The open panel still refreshes its actual volume on its normal timer.
+                        break;
+                    }
                     AudioTarget tg; s32 v = 0; bool mu = false;
                     if (okAud && R_SUCCEEDED(audctlGetActiveOutputTarget(&tg)) && R_SUCCEEDED(audctlGetTargetVolume(&v, tg))) {
                         audctlIsTargetMute(&mu, tg);
