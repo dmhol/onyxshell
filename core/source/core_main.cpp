@@ -567,13 +567,56 @@ static void unlock() {
     if (g_uiReady) uncover(); else ports::knock(ports::COVER);
 }
 
+// ---------- Bluetooth-навушники: після сну повернути ті, що були підключені, коли засинали ----------
+static const double kBtFirstTry = 1.5, kBtRetry = 3.0, kBtGiveUp = 25.0;   // с: перша спроба після пробудження, пауза між спробами, ліміт
+static bool g_btHave = false;
+static BtdrvAddress g_btAddr;
+static double g_btNext = -1, g_btUntil = 0;
+
+static bool btOpen() { return hosversionAtLeast(13, 0, 0) && ports::exists("btm:sys") && R_SUCCEEDED(btmsysInitialize()); }
+static void btSnapshot() {                                 // перед сном: чи є підключені навушники (сесію btm:sys одразу віддаємо)
+    g_btHave = false; g_btNext = -1;
+    if (!btOpen()) return;
+    BtmAudioDevice list[8]{}; s32 n = 0;
+    if (R_SUCCEEDED(btmsysGetConnectedAudioDevices(list, 8, &n)) && n > 0) { g_btAddr = list[0].addr; g_btHave = true; }
+    btmsysExit();
+}
+static void btPoll() {
+    if (!g_btHave || g_btNext < 0 || nowSec() < g_btNext) return;
+    if (nowSec() > g_btUntil) { g_btHave = false; g_btNext = -1; log("bt reconnect: gave up"); return; }
+    g_btNext = nowSec() + kBtRetry;
+    if (!btOpen()) return;
+    BtmAudioDevice list[10]{}; s32 n = 0;
+    // Retry later if any service query failed. Never guess connection state.
+    auto check = [&] {
+        if (R_FAILED(btmsysGetConnectedAudioDevices(list, 8, &n)) || n < 0) return;
+        if (n > 0) { g_btHave = false; return; }
+        if (R_FAILED(btmsysGetPairedAudioDevices(list, 10, &n)) || n < 0 || n > 10) return;
+        for (s32 i = 0; i < n; ++i) {
+            if (memcmp(&list[i].addr, &g_btAddr, sizeof g_btAddr)) continue;
+            bool busy = true;
+            if (R_SUCCEEDED(btmsysIsConnectingAudioDevice(&busy)) && !busy) {
+                // Signal before connecting: volume notifications can arrive during the call.
+                ports::knock(ports::BT_SYNC);
+                log("bt reconnect: 0x%X", btmsysConnectAudioDevice(g_btAddr));
+            }
+            return;
+        }
+        g_btHave = false; // no longer paired
+    };
+    check();
+    if (!g_btHave) { g_btNext = -1; log("bt reconnect: done"); }
+    btmsysExit();
+}
+
 static void sleepNow() {
     if (g_sleepBy < 0) return;
     g_sleepBy = -1;
     // перехідний шар — останній кадр гри: скинути, щоб він не блимнув перед екраном блокування
     if (lockScreenOn()) { Result ri = appletInvalidateTransitionLayer(); log("transition layer: 0x%X", ri); }
+    btSnapshot();
     Result rc = appletStartSleepSequence(true);
-    log("sleep (%s): 0x%X", g_sleepWhy, rc);
+    log("sleep (%s, bt headset %d): 0x%X", g_sleepWhy, int(g_btHave), rc);
     g_asleep = !g_uiOpen;
     g_wokeByHome = false;
     g_sleepAt = R_SUCCEEDED(rc) ? nowSec() : -1;
@@ -645,6 +688,7 @@ static void onSleepKey(const char* why) {
 
 // Правило: прикриття (чорний екран, блокування, заслінка) не знімаємо, доки під ним немає гри чи меню.
 static void onWake() {
+    if (g_btHave) ports::knock(ports::BT_SYNC);
     ports::knock(ports::WOKE);
     const bool slept = g_asleep;
     g_asleep = false; g_sleepAt = -1;
@@ -729,10 +773,19 @@ static void openSystemWindow() {
 // ---------- кнопка HOME ----------
 static ::Event g_homeEv;
 static bool g_homeOk = false;
-static double g_homeAt = -10;
+static double g_homeAt = -10, g_holdAt = -10;
+static double g_menuHidAt = -1;
+static bool g_menuHomeDown = false;
+static constexpr double kHomeDuplicate = .4;
+
+static bool menuHandlesHome() {
+    return g_uiOpen && g_uiReady && !g_windowOpen && !g_locked && !g_viaGame &&
+           !g_asleep && g_sleepAt < 0 && g_sleepBy < 0 && g_pauseSince < 0 && g_after == AfterNothing;
+}
 
 static void onHome() {
-    if (nowSec() - g_homeAt < .4f) return;                     // те саме натискання прийшло іншим шляхом
+    g_menuHidAt = -1;
+    if (nowSec() - g_holdAt < kHomeDuplicate || nowSec() - g_homeAt < kHomeDuplicate) return;                     // те саме натискання прийшло іншим шляхом
     g_homeAt = nowSec();
     if (g_windowOpen) {
         Result rc = g_windowId == AppletId_LibraryAppletMiiEdit ? appletHolderRequestExitOrTerminate(&g_window, 600000000ULL) : appletHolderRequestExit(&g_window);
@@ -746,14 +799,45 @@ static void onHome() {
     sendEvent(20);
 }
 
-// ---------- команди від onyxoverlay (панель керування): підключення до служби — і є команда ----------
-enum OvCmd { OvSleep, OvSettings, OvOff, OvReboot, OvQuiet, OvUnlock, OvCovered, OvCount };
+// HID signals state changes before the system distinguishes a tap from a hold.
+// Only a missing system message needs the delayed fallback in the active menu.
+static void menuHomeHid() {
+    if (!menuHandlesHome()) { onHome(); return; }
+    const double now = nowSec();
+    if (g_menuHidAt >= 0 || now - g_homeAt < kHomeDuplicate || now - g_holdAt < kHomeDuplicate) return;
+    g_menuHidAt = now;
+    HidHomeButtonState state{};
+    g_menuHomeDown = hidGetHomeButtonStates(&state, 1) && state.buttons;
+}
+
+static void pollMenuHome() {
+    if (g_menuHidAt < 0) return;
+    if (!menuHandlesHome()) { g_menuHidAt = -1; return; }
+    const double elapsed = nowSec() - g_menuHidAt;
+    if (g_menuHomeDown) {
+        HidHomeButtonState state{};
+        if (hidGetHomeButtonStates(&state, 1)) {
+            if (state.buttons) {
+                if (elapsed > 2.0) g_menuHidAt = -1;
+                return;
+            }
+            // Only infer a tap from a witnessed quick press and release.
+            g_menuHomeDown = false;
+            if (elapsed < .30) { onHome(); return; }
+        }
+    }
+    if (elapsed >= .55) onHome();
+}
+
+// ---------- команди від onyxoverlay ----------
+static void onHomeHold();
+enum OvCmd { OvSleep, OvSettings, OvOff, OvReboot, OvQuiet, OvUnlock, OvCovered, OvHomeHold, OvCount };
 static ports::Port g_ovPort[OvCount];
 static double g_powerDeadline = -1;
 static bool g_powerOff = false;
 
 static void ovInit() {
-    const char* names[OvCount] = { ports::SLEEP, ports::SETTINGS, ports::OFF, ports::REBOOT, ports::QUIET_OK, ports::UNLOCKED, ports::COVERED };
+    const char* names[OvCount] = { ports::SLEEP, ports::SETTINGS, ports::OFF, ports::REBOOT, ports::QUIET_OK, ports::UNLOCKED, ports::COVERED, ports::HOME_HOLD };
     for (int i = 0; i < OvCount; i++) {
         const Result rc = g_ovPort[i].open(names[i]);
         if (R_FAILED(rc)) log("overlay port %s: 0x%X", names[i], rc);
@@ -781,6 +865,7 @@ static void ovPoll() {
         if (!g_ovPort[i].knocked()) continue;
         log("overlay command %d", i);
         switch (i) {
+        case OvHomeHold: onHomeHold(); break;
         case OvSleep: onSleepKey("overlay"); break;
         case OvUnlock: unlock(); break;
         case OvCovered: coverDone(); break;
@@ -795,8 +880,9 @@ static void ovPoll() {
 }
 
 // Утримання HOME: панель керування (onyxoverlay) — одразу поверх того, що на екрані. Без служби — як раніше, через меню.
-static double g_holdAt = -10;
 static void onHomeHold() {
+    g_menuHidAt = -1;
+    if (nowSec() - g_homeAt < kHomeDuplicate) return;
     if (nowSec() - g_holdAt < 1.f) return;                     // те саме утримання прийшло двома шляхами
     g_holdAt = nowSec();
     if (ports::knock(ports::PANEL)) log("HOME hold -> overlay");
@@ -981,6 +1067,7 @@ int main(int, char**) {
             case 26:
                 if (g_wokeByHome) g_wokeByHome = false;           // те саме пробудження вже оброблено за HOME
                 else onWake();
+                if (g_btHave) { g_btNext = nowSec() + kBtFirstTry; g_btUntil = nowSec() + kBtGiveUp; }
                 break;
             case 51: { Result r = appletApproveToDisplay(); log("approve to display: 0x%X", r); break; }
             // Коди за переліком uLaunch (ul::system::AppletMessage): 27 — сон через перегрів, 28 — через низький заряд,
@@ -1002,7 +1089,7 @@ int main(int, char**) {
             else if (gm == 5 || gm == 6) powerCommand(gm == 5);
             else log("general channel %d: not handled", gm);    // 11 — оновлення системи, 32 — запустити гру, 33 — «історія»…
         }
-        if (g_homeOk && R_SUCCEEDED(eventWait(&g_homeEv, 0))) { log("HOME (hid)"); onHome(); }
+        if (g_homeOk && R_SUCCEEDED(eventWait(&g_homeEv, 0))) { log("HOME (hid)"); menuHomeHid(); }
 
         stage("game state");
         if (g_hasApp && appletApplicationCheckFinished(&g_app)) {
@@ -1024,10 +1111,12 @@ int main(int, char**) {
         pollSystemWindow();
         pollMenu();
         pollSleep();
+        stage("bt"); btPoll();
         if (g_uncoverBy >= 0 && nowSec() > g_uncoverBy) uncover();
         if (g_coverBy >= 0 && nowSec() > g_coverBy) { log("cover: overlay did not answer"); coverDone(); }
         if (g_sleepBy >= 0 && nowSec() > g_sleepBy) { log("sleep: overlay did not answer"); sleepNow(); }
         stage("overlay"); ovPoll();
+        pollMenuHome();
         stage("messages");
         if (!g_bootMarked && g_readyAt >= 0 && nowSec() - g_readyAt > 5) {   // інтерфейс живе 5 с — старт вдався
             if (FILE* f = fopen(kGuard, "w")) { fputs("0", f); fclose(f); }

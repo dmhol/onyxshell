@@ -26,6 +26,10 @@ Result svcWaitSynchronizationSingle(Handle,u64); Result svcAcceptSession(Handle*
 inline bool hosversionAtLeast(int,int,int){return false;} inline Service*smGetServiceSession(){return 0;} inline Service*smGetServiceSessionTipc(){return 0;}
 #define serviceDispatchInOut(s,id,in,out) ((out)=u8(simExists(in)),Result(0))
 #define tipcDispatchInOut(s,id,in,out) ((out)=u8(simExists(in)),Result(0))
+struct BtdrvAddress{u8 address[6];}; struct BtmAudioDevice{BtdrvAddress addr; char name[0xF9];};   // Bluetooth-навушники: у моделі fw < 13, тож лише для компіляції
+inline Result btmsysInitialize(){return 1;} inline void btmsysExit(){}
+inline Result btmsysGetConnectedAudioDevices(BtmAudioDevice*,s32,s32*n){*n=0;return 1;} inline Result btmsysGetPairedAudioDevices(BtmAudioDevice*,s32,s32*n){*n=0;return 1;}
+inline Result btmsysIsConnectingAudioDevice(bool*b){*b=false;return 0;} inline Result btmsysConnectAudioDevice(BtdrvAddress){return 1;}
 inline Result setsysInitialize(){return 0;} inline void setsysExit(){} Result setsysGetLockScreenFlag(bool*);
 inline Result bpcInitialize(){return 1;} inline void bpcRebootSystem(){} inline void bpcShutdownSystem(){}
 Result appletCreateStorage(AppletStorage*,s64); Result appletStorageWrite(AppletStorage*,s64,const void*,size_t); Result appletStorageRead(AppletStorage*,s64,void*,size_t); Result appletStorageGetSize(AppletStorage*,s64*); void appletStorageClose(AppletStorage*);
@@ -37,5 +41,12 @@ Result appletCreateLibraryApplet(AppletHolder*,AppletId,LibAppletMode); Result a
 Result appletHolderRequestExit(AppletHolder*); inline Result appletHolderRequestExitOrTerminate(AppletHolder*,u64){return 0;}
 Result appletRequestToGetForeground(); Result appletStartSleepSequence(bool); inline Result appletStartShutdownSequence(){return 0;} inline Result appletStartRebootSequence(){return 0;} inline Result appletInvalidateTransitionLayer(){return 0;}
 Result appletGetMessage(u32*); inline void appletProcessMessage(u32){} inline Result appletPopFromGeneralChannel(AppletStorage*){return 1;} inline Result appletApproveToDisplay(){return 0;} inline Result appletSetHandlesRequestToDisplay(bool){return 0;} inline Result appletLoadAndApplyIdlePolicySettings(){return 0;}
+struct HidHomeButtonState { u64 sampling_number, buttons; };
+inline int simHomeButton=-1;
+inline size_t hidGetHomeButtonStates(HidHomeButtonState* state, size_t) {
+    if (simHomeButton<0) return 0;
+    state->buttons=simHomeButton;
+    return 1;
+}
 inline Result hidsysInitialize(){return 1;} inline Result hidsysActivateHomeButton(){return 0;} inline Result hidsysAcquireHomeButtonEventHandle(Event*,bool){return 1;} inline Result eventWait(Event*,u64){return 1;}
 void simLog(const char*,va_list);

@@ -162,6 +162,12 @@ void loadLang() {
 }
 const char* T(const char* uk) {
     static const char* const EN[][2] = {
+    { "Забути пристрій?  A — так · B — ні", "Forget device?  A yes · B no" },
+    { "Знайти пристрій", "Find device" }, { "Зупинити пошук", "Stop scanning" }, { "Збережено", "Saved" },
+    { "Увімкнути Bluetooth", "Turn on Bluetooth" }, { "Bluetooth недоступний", "Bluetooth unavailable" },
+    { "Пристроїв немає", "No devices" }, { "Не вдалося змінити підключення", "Could not change connection" },
+    { "Підключення…", "Connecting…" }, { "Увімкніть на навушниках режим сполучення", "Put the headphones in pairing mode" },
+    { "A — підключити · Y — забути", "A connect · Y forget" }, { "A — відключити", "A disconnect" }, { "A — підключити", "A connect" },
     { "Панель", "Panel" }, { "Музика", "Music" }, { "Плеєр недоступний", "Player unavailable" },
     { "Додай MP3 до /music", "Add MP3 files to /music" }, { "Пошук…", "Scanning…" },
     { "Режим", "Mode" }, { "По порядку", "In order" }, { "Випадково", "Shuffle" },
@@ -178,7 +184,6 @@ const char* T(const char* uk) {
     { "Мережа", "Network" },
     { "Не підключено", "Not connected" },
     { "Продуктивність", "Performance" },
-    { "Підключено", "Connected" },
     { "Режим польоту", "Airplane mode" },
     { "Сховати", "Hide" },
     { "Сон", "Sleep" }, { "Закрити гру", "Close game" },
@@ -197,7 +202,6 @@ const char* T(const char* uk) {
 }
 
 // ---------- система ----------
-// Команди ядру onyxcore: підключення до його служби і є командою (закрити гру, сон, налаштування, живлення)
 // Коротка плашка від onyxshell («гру видалено», «не вдалося запустити»…): один рядок у toast.txt
 std::string loadToast() {
     std::string msg;
@@ -257,6 +261,26 @@ bool volumeRange(AudioTarget& tg, s32& lo, s32& hi) {
     return true;
 }
 s32 volumeSteps() { AudioTarget tg; s32 lo, hi; volumeRange(tg, lo, hi); return hi - lo; }
+// Read-only snapshot for troubleshooting routing changes. Never log on every key repeat.
+void logAudioRoute(const char* reason) {
+    if (!okAud) { olog("audio %s: audctl unavailable",reason); return; }
+    AudioTarget target=AudioTarget_Invalid;
+    Result rc=audctlGetActiveOutputTarget(&target);
+    if (R_FAILED(rc) || target==AudioTarget_Invalid) {
+        olog("audio %s: no output, rc=0x%X",reason,rc);
+        return;
+    }
+    s32 level=-1, maxLevel=-1;
+    float master=-1.f;
+    bool mute=false;
+    if (R_FAILED(audctlGetTargetVolume(&level,target))) level=-1;
+    if (R_FAILED(audctlGetTargetVolumeMax(&maxLevel))) maxLevel=-1;
+    if (R_FAILED(audctlGetSystemOutputMasterVolume(&master))) master=-1.f;
+    int muted=R_SUCCEEDED(audctlIsTargetMute(&mute,target)) ? int(mute) : -1;
+    olog("audio %s: target=%d level=%d/%d mute=%d masterPct=%d",
+         reason,int(target),int(level),int(maxLevel),muted,master<0 ? -1 : int(std::lround(master*100)));
+}
+
 float volume() {
     AudioTarget tg; s32 lo, hi, v = 0;
     if (!volumeRange(tg, lo, hi) || R_FAILED(audctlGetTargetVolume(&v, tg))) return .5f;
@@ -599,6 +623,19 @@ struct Player {
     u64 waveTick=0;
 } player;
 
+// Вкладка Bluetooth: навушники (btm:sys) — підключені, збережені й знайдені. Рядок 0 — пошук, далі пристрої.
+enum class BtState { Found, Saved, Connected };
+struct BtDev { BtdrvAddress addr; std::string name; BtState state; };
+struct Bt {
+    bool confirmForget=false, open=false, ready=false, scanning=false, connecting=false, unavailable=false, failed=false;
+    int row=0, first=0;
+    u64 deadline=0;
+    std::vector<BtDev> devs;
+} bt;
+constexpr int BT_ROWS=9;                                          // пристроїв на екрані; рядок пошуку стоїть окремо зверху
+constexpr float BT_Y=72, BT_H=52, BT_STEP=56, BT_LIST_Y=BT_Y+BT_STEP+10;
+int curTab() { return bt.open ? 2 : player.open ? 1 : 0; }
+
 // Розкладка плеєра: одна картка (назва, хвиля-перемотка, кнопки), під нею гучність і список
 namespace pl {
 constexpr float CARD_Y=72, TITLE_Y=100, ARTIST_Y=124, SEEK_Y=166, TIME_Y=192, CTRL_Y=240, CARD_H=211;
@@ -623,11 +660,11 @@ void musicTab(bool open) {
 
 void drawTabs(float ox) {
     float x=ox+MX0;
-    for (int i=0;i<2;++i) {
-        auto label=i ? T("Музика") : T("Панель");
-        const float width=textWidth(label,16,Semi)+30;
-        if (i==int(player.open)) round(x,20,width,36,18,CARD2);
-        text(label,16,Semi,x+width/2,38,i==int(player.open) ? INK : INK2,Center);
+    for (int i=0;i<3;++i) {
+        auto label=i==2 ? "Bluetooth" : i ? T("Музика") : T("Панель");
+        const float width=textWidth(label,15,Semi)+22;
+        if (i==curTab()) round(x,20,width,36,18,CARD2);
+        text(label,15,Semi,x+width/2,38,i==curTab() ? INK : INK2,Center);
         ui.hits.push_back({x,14,width,48,3,i,0});
         x+=width+4;
     }
@@ -806,6 +843,176 @@ void drawMusic(float dt,const music::View& v,bool partial) {
     end();
 }
 
+// ---------- вкладка Bluetooth ----------
+void btStopScan() { if (bt.scanning) { btmsysStopAudioDeviceDiscovery(); bt.scanning=false; } }
+void btClose() {                                                  // сесію btm:sys тримаємо, лише поки вкладку видно
+    bt.confirmForget=false;
+    if (bt.ready) { btStopScan(); btmsysExit(); bt.ready=false; }
+    bt.scanning=false;
+}
+void btRefresh() {
+    ui.bt=btOn();
+    BtdrvAddress keep{}; const bool keepRow=bt.row>=1 && bt.row<=int(bt.devs.size());   // фокус тримається за пристроєм, а не за номером рядка
+    if (keepRow) keep=bt.devs[bt.row-1].addr;
+    bt.devs.clear();
+    if (!ui.bt) { bt.unavailable=false; bt.row=0; btClose(); return; }
+    if (!bt.ready) bt.ready=hosversionAtLeast(13,0,0) && ports::exists("btm:sys") && R_SUCCEEDED(btmsysInitialize());
+    bt.unavailable=!bt.ready;
+    if (!bt.ready) { bt.row=0; bt.confirmForget=false; return; }
+    if (bt.scanning && armGetSystemTick()>bt.deadline) btStopScan();
+    bt.connecting=false;
+    btmsysIsConnectingAudioDevice(&bt.connecting);
+    auto add=[&](auto get,int max,BtState state) {
+        BtmAudioDevice list[15]{};
+        s32 count=0;
+        if (R_FAILED(get(list,max,&count))) return;
+        for (int i=0;i<std::min<s32>(count,max);++i) {
+            const auto addr=list[i].addr;
+            if (std::any_of(bt.devs.begin(),bt.devs.end(),[&](const BtDev& d){ return !memcmp(&d.addr,&addr,sizeof addr); })) continue;
+            std::string name(list[i].name,strnlen(list[i].name,sizeof list[i].name));
+            if (name.empty()) { char b[32]; snprintf(b,sizeof b,"Bluetooth %02X%02X",addr.address[4],addr.address[5]); name=b; }
+            bt.devs.push_back({addr,name,state});
+        }
+    };
+    add(btmsysGetConnectedAudioDevices,8,BtState::Connected);
+    add(btmsysGetPairedAudioDevices,10,BtState::Saved);
+    if (bt.scanning) add(btmsysGetDiscoveredAudioDevice,15,BtState::Found);
+    bt.row=0;
+    if (keepRow) for (int i=0;i<int(bt.devs.size());++i) if (!memcmp(&bt.devs[i].addr,&keep,sizeof keep)) { bt.row=i+1; break; }
+    if (!bt.row || bt.devs[bt.row-1].state!=BtState::Saved) bt.confirmForget=false;
+}
+void btEnter() { bt.open=true; bt.row=0; bt.first=0; bt.failed=false; bt.confirmForget=false; ui.dragRow=-1; ui.ringInit=false; btRefresh(); }
+void setTab(int t) {                                               // 0 панель, 1 музика, 2 Bluetooth
+    if (t==curTab()) return;
+    if (bt.open) { bt.open=false; btClose(); }
+    musicTab(t==1);
+    if (t==2) btEnter();
+}
+void btAction(int row,bool forget=false) {
+    if (row<0 || row>int(bt.devs.size()) || (forget && (!bt.confirmForget || !row || row!=bt.row))) return;
+    bt.confirmForget=false;
+    bt.row=row; bt.failed=false;
+    if (row==0) {
+        if (!btOn()) setBt(true);
+        else if (bt.scanning) btStopScan();
+        else if (bt.ready && R_SUCCEEDED(btmsysStartAudioDeviceDiscovery())) { bt.scanning=true; bt.deadline=armGetSystemTick()+armNsToTicks(30'000'000'000ULL); }
+        else bt.failed=true;
+    } else if (row<=int(bt.devs.size())) {
+        const BtDev d=bt.devs[row-1];
+        if (forget && d.state!=BtState::Saved) return;                              // забути можна лише збережений; пошук від цього не зупиняємо
+        btStopScan();
+        Result rc=0;
+        if (forget) rc=btmsysRemoveAudioDevicePairing(d.addr);
+        else rc=d.state==BtState::Connected ? btmsysDisconnectAudioDevice(d.addr) : btmsysConnectAudioDevice(d.addr);
+        bt.failed=R_FAILED(rc);
+    }
+    btRefresh();
+}
+void btKeys(u64 down) {
+    const int n=int(bt.devs.size());
+    if (bt.confirmForget) {
+        if (down&HidNpadButton_B) bt.confirmForget=false;
+        else if (down&HidNpadButton_A) btAction(bt.row,true);
+        else if (down) bt.confirmForget=false;
+        return;
+    }
+    if (down&HidNpadButton_AnyUp) bt.row=std::max(0,bt.row-1);
+    if (down&HidNpadButton_AnyDown) bt.row=std::min(n,bt.row+1);
+    if (down&HidNpadButton_A) btAction(bt.row);
+    else if ((down&HidNpadButton_Y) && bt.row>=1 && bt.devs[bt.row-1].state==BtState::Saved) { bt.failed=false; bt.confirmForget=true; }
+}
+
+struct BtTouch {
+    int row=-1, origin=0;
+    BtdrvAddress addr{};
+
+    void begin(bool active,float x,float y) {
+        row=-1;
+        if (!active || x<MX0 || x>MX1 || y<BT_LIST_Y || y>=BT_LIST_Y+BT_ROWS*BT_STEP) return;
+        origin=bt.first;
+        row=origin+1+int((y-BT_LIST_Y)/BT_STEP);
+        if (row<=int(bt.devs.size())) addr=bt.devs[row-1].addr;
+        else row=0;
+    }
+
+    bool scroll(float dy) {
+        if (row<0 || std::fabs(dy)<=14) return false;
+        bt.confirmForget=false;
+        int last=std::max(0,int(bt.devs.size())-BT_ROWS);
+        bt.first=std::clamp(origin+int(std::round(dy/BT_STEP)),0,last);
+        if (bt.row<=bt.first || bt.row>bt.first+BT_ROWS) bt.row=0;
+        return true;
+    }
+
+    void tap(int target) {
+        if (bt.confirmForget) { bt.confirmForget=false; return; }
+        // Discovery can reorder devices between touch-down and release.
+        if (target<0 || target>int(bt.devs.size())) return;
+        if (target && (target!=row || memcmp(&addr,&bt.devs[target-1].addr,sizeof addr))) return;
+        btAction(target);
+    }
+};
+
+void drawBtDevice(const BtDev& d,float x,float y) {
+    const float cy=y+BT_H/2;
+    round(x,y,MW,BT_H,R_S,CARD);
+    const bool connected=d.state==BtState::Connected;
+    ico(icons::Bluetooth,x+28,cy,connected ? INK : INK2,.8f);
+    const char* status=d.state==BtState::Saved ? T("Збережено") : "";
+    const float reserve=connected ? 32.f : d.state==BtState::Saved ? textWidth(status,13,Medium)+14 : 0.f;
+    text(d.name,16,connected ? Semi : Medium,x+54,cy,INK,Left,MW-70-reserve);
+    if (connected) {
+        const float cx=x+MW-27;
+        circle(cx,cy,10,rgb(0x8de3c1));
+        line(cx-4.5f,cy,cx-1.4f,cy+3.1f,2.2f,PANEL);
+        line(cx-1.4f,cy+3.1f,cx+4.6f,cy-3.1f,2.2f,PANEL);
+    } else if (d.state==BtState::Saved) text(status,13,Medium,x+MW-16,cy,INK2,Right);
+}
+
+void drawBt(float dt) {
+    setActiveRows(gfx::H);
+    begin();
+    ui.hits.clear();
+    float ox=(1-ui.slide.x)*(gfx::W+40), x=ox+MX0;
+    rect(ox,0,gfx::W,gfx::H,PANEL);
+    rect(ox,0,1,gfx::H,LINE);
+    drawStatus(ox+MX1,38);
+    drawTabs(ox);
+    float rt[5]{};
+    auto item=[&](int row,float by) {
+        ui.hits.push_back({x,by,MW,BT_H,5,row,0});
+        if (bt.row==row) { rt[0]=x-5; rt[1]=by-5; rt[2]=MW+10; rt[3]=BT_H+10; rt[4]=R_S+5; }
+    };
+    // рядок пошуку (або вмикання Bluetooth)
+    round(x,BT_Y,MW,BT_H,R_S,CARD);
+    const char* head=!ui.bt ? T("Увімкнути Bluetooth") : bt.scanning ? T("Зупинити пошук") : bt.connecting ? T("Підключення…") : T("Знайти пристрій");
+    ico(ui.bt ? icons::Search : icons::Bluetooth,x+28,BT_Y+BT_H/2,INK,.86f);
+    text(head,16,Medium,x+54,BT_Y+BT_H/2,INK,Left,MW-70);
+    item(0,BT_Y);
+    float hy=BT_LIST_Y;
+    if (bt.unavailable || bt.devs.empty() || !ui.bt) {
+        const char* msg=!ui.bt ? "" : bt.unavailable ? T("Bluetooth недоступний") : bt.scanning ? T("Увімкніть на навушниках режим сполучення") : T("Пристроїв немає");
+        text(msg,15,Medium,x+MW/2,hy+40,INK2,Center,MW-20);
+    }
+    if (bt.row>=1) bt.first=std::clamp(bt.first,bt.row-BT_ROWS,bt.row-1);
+    bt.first=std::clamp(bt.first,0,std::max(0,int(bt.devs.size())-BT_ROWS));
+    for (int i=0;i<BT_ROWS && i+bt.first<int(bt.devs.size());++i) {
+        const float y=hy+i*BT_STEP;
+        drawBtDevice(bt.devs[i+bt.first],x,y);
+        item(i+bt.first+1,y);
+    }
+    if (bt.confirmForget) text(T("Забути пристрій?  A — так · B — ні"),14,Medium,x+MW/2,gfx::H-30,rgb(0xff8a80),Center,MW);
+    else if (bt.failed) text(T("Не вдалося змінити підключення"),14,Medium,x+MW/2,gfx::H-48,rgb(0xff8a80),Center,MW);
+    else if (bt.row>=1 && bt.row<=int(bt.devs.size()))
+        text(bt.devs[bt.row-1].state==BtState::Saved ? T("A — підключити · Y — забути") : bt.devs[bt.row-1].state==BtState::Connected ? T("A — відключити") : T("A — підключити"),13,Medium,x+MW/2,gfx::H-30,INK3,Center,MW);
+    if (int(bt.devs.size())>BT_ROWS) {                                // смуга прокрутки, як у списку музики
+        const float trackH=BT_ROWS*BT_STEP-(BT_STEP-BT_H), h=std::max(20.f,trackH*BT_ROWS/int(bt.devs.size())), maxFirst=float(int(bt.devs.size())-BT_ROWS);
+        round(x+MW+10,BT_LIST_Y+(trackH-h)*bt.first/maxFirst,4,h,2,alpha(INK,.45f));
+    }
+    focusRing(rt,rt[2]>0,dt);
+    end();
+}
+
 void draw(float dt) {
     setActiveRows(gfx::H);
     begin();
@@ -892,6 +1099,23 @@ void draw(float dt) {
 
 // ---------- індикатор гучності / яскравості й короткі сповіщення: зверху по центру ----------
 // kind: 0 — гучність, 1 — сповіщення з текстом (icon: 0 камера, 1 батарея, 2 заряджання, 3 відео), 2 — яскравість
+// Bluetooth mute/level negotiation produces the same events as volume keys.
+// Suppress only the popup, briefly extending the window for a burst of events.
+struct BtVolumeSync {
+    u64 until=0, limit=0;
+
+    void begin(u64 now) {
+        until=now+armNsToTicks(1'500'000'000ULL);
+        limit=now+armNsToTicks(2'800'000'000ULL);
+    }
+
+    bool suppress(u64 now) {
+        if (now>=until) return false;
+        until=std::min(limit,std::max(until,now+armNsToTicks(600'000'000ULL)));
+        return true;
+    }
+};
+
 struct VolUi { bool on = false; int level = 0, max = 15; bool mute = false; float shown = 0, value = 0; Spring slide; u64 until = 0; int kind = 0, icon = 0; std::string text; } vui;
 
 void drawOsd(float dt) {
@@ -1138,9 +1362,9 @@ bool lockPress(u64 key) {
 
 bool animating() {
     if (ui.slide.moving(1)) return true;
-    if ((ui.copy || (!player.open && cp.button)) && std::fabs(cp.shown - copyFrac()) > .002f) return true;
+    if ((ui.copy || (curTab()==0 && cp.button)) && std::fabs(cp.shown - copyFrac()) > .002f) return true;
     if (ui.ringInit) for (auto& s : ui.ring) if (std::fabs(s.v) > .01f) return true;
-    if (player.open && !ui.power && !ui.copy) return false;
+    if ((player.open || bt.open) && !ui.power && !ui.copy) return false;
     for (auto& sp : ui.press) if (sp.moving(0)) return true;
     if (std::fabs(ui.autoFill - (ui.autoB ? 1.f : 0.f)) > .01f || std::fabs(ui.planeFill - (ui.plane ? 1.f : 0.f)) > .01f) return true;
     if (std::fabs(ui.brightShown - ui.bright) > .002f || std::fabs(ui.volShown - ui.vol) > .002f) return true;
@@ -1174,7 +1398,7 @@ Act powerAction(int i) {
     return ActHide;
 }
 
-void drawCurrent(float dt) { gfx::setLayerX(layerX()); if (ui.copy) drawCopy(dt); else if (ui.power) drawPower(dt); else if (player.open) drawMusic(dt,music::view(),false); else draw(dt); }
+void drawCurrent(float dt) { gfx::setLayerX(layerX()); if (ui.copy) drawCopy(dt); else if (ui.power) drawPower(dt); else if (bt.open) drawBt(dt); else if (player.open) drawMusic(dt,music::view(),false); else draw(dt); }
 
 Act handleButtons(u64 down) {
     if (ui.copy) {
@@ -1188,8 +1412,9 @@ Act handleButtons(u64 down) {
         if (down & HidNpadButton_B) { osnd::play(snd::Back); return ActHide; }
         return ActNone;
     }
-    if (down & HidNpadButton_L) { musicTab(false); return ActNone; }
-    if (down & HidNpadButton_R) { musicTab(true); return ActNone; }
+    if (down & HidNpadButton_L) { setTab(std::max(0, curTab() - 1)); return ActNone; }
+    if (down & HidNpadButton_R) { setTab(std::min(2, curTab() + 1)); return ActNone; }
+    if (bt.open) { if ((down&HidNpadButton_B) && !bt.confirmForget) return ActHide; btKeys(down); return ActNone; }
     if (player.open) { if (down&HidNpadButton_B) return ActHide; musicKeys(down); return ActNone; }
     buildRows();
     if (down & HidNpadButton_B) { osnd::play(snd::Back); return ActHide; }
@@ -1223,9 +1448,11 @@ int main(int argc, char** argv) {
     bootGuard();
     rotateLog("overlay");
     olog("onyxoverlay start (system overlay)");
+    logAudioRoute("boot");
     startDog();
     // Ввід собі лишається ввімкненим і в схованої панелі: саме в такому стані перевірено блокування й сон
     bool asleep = false;
+    BtVolumeSync btSync;
     auto hiddenInput = [&](bool on) { hidsysEnableAppletToGetInput(on); };
     hiddenInput(true);
     lockLoad();
@@ -1233,10 +1460,10 @@ int main(int argc, char** argv) {
     { const bool ok = osnd::init(); osnd::g_enabled = soundsOn(); olog("sounds %s", ok ? "ok" : "off"); }
     const u64 started = armGetSystemTick(); bool guardReset = false;
 
-    ports::Port pPanel, pPower, pToast, pCopy, pQuiet, pWoke, pLock, pLockEnd, pCover, pMenuBg;   // сигнали — source/ports.hpp
+    ports::Port pPanel, pPower, pToast, pCopy, pQuiet, pWoke, pBtSync, pLock, pLockEnd, pCover, pMenuBg;   // сигнали — source/ports.hpp
     const std::pair<ports::Port*, const char*> allPorts[] = {
         { &pPanel, ports::PANEL }, { &pPower, ports::POWER }, { &pToast, ports::TOAST }, { &pCopy, ports::TRANSFER },
-        { &pQuiet, ports::QUIET }, { &pWoke, ports::WOKE }, { &pLock, ports::LOCK }, { &pLockEnd, ports::LOCK_END },
+        { &pQuiet, ports::QUIET }, { &pWoke, ports::WOKE }, { &pBtSync, ports::BT_SYNC }, { &pLock, ports::LOCK }, { &pLockEnd, ports::LOCK_END },
         { &pCover, ports::COVER }, { &pMenuBg, ports::MENU_BG } };
     for (auto& [port, name] : allPorts) if (const Result rc = port->open(name); R_FAILED(rc)) olog("port %s: 0x%X", name, rc);
 
@@ -1290,9 +1517,11 @@ int main(int argc, char** argv) {
         visible = true; ui.slide = { 0, 0 }; ui.ringInit = false; ui.row = 0; ui.col = 0;
         ui.power = power; ui.copy = copy; ui.prow = 0;
         if (!power && !copy && player.open) player.unavailable=!music::scan();
+        if (!power && !copy && bt.open) btEnter();
         cp.shown = copyFrac();
         refresh();
         ui.autoFill = ui.autoB ? 1.f : 0.f; ui.planeFill = ui.plane ? 1.f : 0.f; ui.brightShown = ui.bright; ui.volShown = ui.vol;
+        if (!power && !copy) logAudioRoute("panel");
         refreshTick = shownAt = armGetSystemTick(); lastSig.clear();
         grabInput();
         dirty = true;
@@ -1301,6 +1530,7 @@ int main(int argc, char** argv) {
         if (!visible) return;
         if (cp.state == 0) cp.dismissed = true;                   // закрили під час передачі — до затишшя саме не відкриваємо
         player.preview=-1; ui.dragRow=-1;
+        btClose();                                                // пошук не лишаємо ввімкненим, сесію btm:sys віддаємо
         visible = false; closing = true;                          // панель плавно від'їжджає (малюється далі), кнопки — одразу грі
         releaseInput();
     };
@@ -1385,6 +1615,7 @@ int main(int argc, char** argv) {
         if (!guardReset && armTicksToNs(now - started) > 15'000'000'000ULL) { guardReset = true; bootOk(); }
         if (pLock.knocked()) blackout();
         if (pQuiet.knocked()) {
+            btSync={};
             ostage("sleep");
             if (pLock.knocked()) blackout();                      // сигнали подано поспіль: цей міг прийти щойно
             hide();                                               // якщо панель відкрита — кнопки одразу грі
@@ -1400,6 +1631,7 @@ int main(int argc, char** argv) {
             olog("sleep: quiet");
             ports::knock(ports::QUIET_OK);                        // ядро чекає на цю відповідь і лише тоді присипляє
         }
+        if (pBtSync.knocked()) btSync.begin(now);
         if (pWoke.knocked() && asleep) {
             asleep = false;
             lk.at = lk.polled = now;
@@ -1440,7 +1672,7 @@ int main(int argc, char** argv) {
         // повідомлення системи для оверлея
         for (u32 msg; R_SUCCEEDED(appletGetMessage(&msg));) {
             olog("message %u", msg);
-            if (msg == 21) show(0);                                   // утримання HOME
+            if (msg == 21) { if (!ports::knock(ports::HOME_HOLD)) show(0); }                                   // утримання HOME
             else if (msg == 23 || msg == 24) show(1);                  // утримання живлення
             else if (msg == 20 && visible) hide();                        // коротке HOME
             else if (msg == 20 && lk.grab && !lk.out && lk.n < 3 && armTicksToNs(now - lk.at) > 500'000'000ULL) { if (lockPress(1ULL << 62)) unlock(); }   // не те, що розбудило
@@ -1470,6 +1702,12 @@ int main(int argc, char** argv) {
                 u16 d0 = 0; memcpy(&d0, m.data, 2);
                 switch (m.tag) {
                 case 1000: case 1004: {                                   // кнопки гучності (на прошивці 23 — 1004, рівень у даних)
+                    // A reconnect may have started after the port check above.
+                    if (pBtSync.knocked()) btSync.begin(armGetSystemTick());
+                    if (asleep || btSync.suppress(armGetSystemTick())) {
+                        // The open panel still refreshes its actual volume on its normal timer.
+                        break;
+                    }
                     AudioTarget tg; s32 v = 0; bool mu = false;
                     if (okAud && R_SUCCEEDED(audctlGetActiveOutputTarget(&tg)) && R_SUCCEEDED(audctlGetTargetVolume(&v, tg))) {
                         audctlIsTargetMute(&mu, tg);
@@ -1536,7 +1774,7 @@ int main(int argc, char** argv) {
         u64 down = 0;
         if (visible) { padUpdate(&pad); down = padGetButtonsDown(&pad); }   // кнопки потрібні лише відкритій панелі
         static u64 repeatKey=0, repeatAt=0;
-        if (visible && player.open && !ui.copy && !ui.power) {
+        if (visible && (player.open || bt.open) && !ui.copy && !ui.power) {
             u64 dirs=HidNpadButton_AnyUp|HidNpadButton_AnyDown|HidNpadButton_AnyLeft|HidNpadButton_AnyRight;
             if (down&dirs) { repeatKey=down&dirs; repeatAt=now+armNsToTicks(360000000); }
             else if (!(padGetButtons(&pad)&repeatKey)) repeatKey=0;
@@ -1557,11 +1795,13 @@ int main(int argc, char** argv) {
         const bool touchNow = hidGetTouchScreenStates(&ts, 1) && ts.count > 0;
         ostage("input: touch handling");
         static int listOrigin=0;
+        static BtTouch btTouch;
         if (!visible) touching = false;                           // дотик до гри чи меню — не наш
         else if (touchNow) {
             tx = ts.touches[0].x; ty = ts.touches[0].y;
             if (!touching) {
                 touching = true; t0x = tx; t0y = ty; ui.dragRow = -1;
+                btTouch.begin(visible && bt.open && !ui.power && !ui.copy,tx-LX,ty);
                 if (visible && player.open && !ui.power && !ui.copy && tx>=LX+MX0 && tx<=LX+MX1) {
                     if (ty>=pl::WAVE_TOP && ty<pl::WAVE_BOT) ui.dragRow=20;
                     if (ty>=pl::VOL_Y && ty<=pl::VOL_Y+pl::VOL_H) ui.dragRow=21;
@@ -1572,6 +1812,10 @@ int main(int argc, char** argv) {
                         if (h.kind == 0 && (h.row == RBright || h.row == RVol) && h.col == 0 && tx - LX >= h.x && tx - LX <= h.x + h.w && ty >= h.y && ty <= h.y + h.h) ui.dragRow = h.row;
             }
             if (visible && !ui.power && ui.dragRow < 0 && t0x > LX && tx - t0x > 90 && std::fabs(ty - t0y) < 120) { hide(); touching = false; continue; }
+            if (visible && bt.open && !ui.copy && !ui.power && btTouch.scroll(t0y-ty)) {
+                ui.dragRow=23;
+                dirty=true;
+            }
             if (visible && player.open && !ui.copy && !ui.power && t0x>=LX && t0y>=pl::LIST_Y && std::fabs(ty-t0y)>14) {
                 auto v=music::view();
                 if (v.count>pl::ROWS) {
@@ -1698,8 +1942,9 @@ int main(int argc, char** argv) {
                     const Hit& h = ui.hits[i];
                     if (lx < h.x || ty < h.y || lx > h.x + h.w || ty > h.y + h.h) continue;
                     if (h.kind==3 || h.kind==4) player.tick=true; else haptics::press();
-                    if (h.kind==3) musicTab(h.row!=0);
+                    if (h.kind==3) setTab(h.row);
                     else if (h.kind==4) musicAction(h.row,h.col);
+                    else if (h.kind==5) btTouch.tap(h.row);
                     else if (h.kind == 2) { ui.prow = h.row; act = powerAction(h.row); }
                     else {
                         buildRows();
@@ -1722,7 +1967,8 @@ int main(int argc, char** argv) {
 
         // вібрація на кожен рух вибору — як у меню
         char sig[64]; snprintf(sig, sizeof sig, "%d:%d:%d:%d:%d", int(ui.power), int(ui.copy), ui.prow, ui.row, ui.col);
-        if (player.open && !ui.power && !ui.copy) snprintf(sig,sizeof sig,"music:%d:%d",player.row,player.col);
+        if (bt.open && !ui.power && !ui.copy) snprintf(sig,sizeof sig,"bt:%d",bt.row);
+        else if (player.open && !ui.power && !ui.copy) snprintf(sig,sizeof sig,"music:%d:%d",player.row,player.col);
         const bool quiet=(player.open && !ui.power && !ui.copy) || lastSig.starts_with("music:");
         if (buzz && player.tick && lastSig==sig) haptics::tick();
         player.tick=false;
@@ -1733,7 +1979,7 @@ int main(int argc, char** argv) {
         }
 
         ostage("refresh");
-        if (armTicksToNs(now - refreshTick) > 1'000'000'000ULL) { refreshTick = now; refresh(); dirty = true; }
+        if (armTicksToNs(now - refreshTick) > 1'000'000'000ULL) { refreshTick = now; refresh(); if (bt.open && !ui.power && !ui.copy) btRefresh(); dirty = true; }
         ostage("draw panel");
         ui.slide.step(1, dt, 3.8f, .9f);
         if (dirty || animating()) { drawCurrent(dt); dirty = false; }

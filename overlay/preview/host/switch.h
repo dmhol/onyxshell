@@ -76,7 +76,7 @@ enum { SfOutHandleAttr_HipcCopy = 1, SfBufferAttr_In = 1, SfBufferAttr_Out = 2, 
 #define serviceDispatchIn(s, id, in, ...) (::Result)1
 #define serviceDispatchOut(s, id, out, ...) (::Result)1
 #define serviceDispatchInOut(s, id, in, out, ...) ((void)(in), (void)(out), (::Result)1)
-#define tipcDispatchInOut(s, id, in, out, ...) ((void)(in), (void)(out), (::Result)1)
+#define tipcDispatchInOut(s, id, in, out, ...) ((void)(in), (out) = 1, (::Result)0)   /* у перегляді всі служби «є» */
 inline void* smGetServiceSessionTipc() { return nullptr; }
 inline void hosversionSet(u32) {}
 inline bool hosversionAtLeast(u32, u32, u32) { return true; }
@@ -114,7 +114,7 @@ inline Result appletSetHealthWarningShowingState(bool) { return 0; }
 inline Service* appletGetServiceSession_Functions() { static Service s; return &s; }
 
 // ---------- ввід і вібрація ----------
-enum { HidNpadButton_A = 1 << 0, HidNpadButton_B = 1 << 1, HidNpadButton_L = 1 << 6, HidNpadButton_R = 1 << 7,
+enum { HidNpadButton_A = 1 << 0, HidNpadButton_B = 1 << 1, HidNpadButton_Y = 1 << 3, HidNpadButton_L = 1 << 6, HidNpadButton_R = 1 << 7,
        HidNpadButton_ZL = 1 << 8, HidNpadButton_ZR = 1 << 9,
        HidNpadButton_AnyLeft = 1 << 12, HidNpadButton_AnyUp = 1 << 13, HidNpadButton_AnyRight = 1 << 14, HidNpadButton_AnyDown = 1 << 15 };
 enum : u64 { HidNpadButton_StickLLeft = 1ULL << 16, HidNpadButton_StickLUp = 1ULL << 17, HidNpadButton_StickLRight = 1ULL << 18, HidNpadButton_StickLDown = 1ULL << 19, HidNpadButton_StickRLeft = 1ULL << 20, HidNpadButton_StickRUp = 1ULL << 21, HidNpadButton_StickRRight = 1ULL << 22, HidNpadButton_StickRDown = 1ULL << 23 };
@@ -242,3 +242,21 @@ inline Result framebufferMakeLinear(Framebuffer*) { return 0; }
 inline void framebufferClose(Framebuffer*) {}
 inline void* framebufferBegin(Framebuffer*, u32* stride);   // у preview.cpp: stride = ширина шару × 4
 inline void framebufferEnd(Framebuffer*) {}
+
+// ---------- Bluetooth-аудіо (btm:sys): кілька вигаданих пристроїв ----------
+typedef struct { u8 address[6]; } BtdrvAddress;
+typedef struct { BtdrvAddress addr; char name[0x20]; u8 pad[0x40]; } BtmAudioDevice;
+namespace host {
+inline BtmAudioDevice btDevs[3] = { { { { 1,2,3,4,0xA1,0xB2 } }, "AirPods Pro" }, { { { 1,2,3,4,0xC3,0xD4 } }, "WH-1000XM4" }, { { { 1,2,3,4,0xE5,0xF6 } }, "" } };
+inline bool btScan = false;
+}
+inline Result btmsysInitialize() { return 0; } inline void btmsysExit() {}
+inline Result btmsysIsConnectingAudioDevice(bool* b) { *b = false; return 0; }
+inline Result btmsysStartAudioDeviceDiscovery() { host::btScan = true; return 0; }
+inline Result btmsysStopAudioDeviceDiscovery() { host::btScan = false; return 0; }
+inline Result btmsysGetConnectedAudioDevices(BtmAudioDevice* o, s32, s32* n) { o[0] = host::btDevs[0]; *n = 1; return 0; }
+inline Result btmsysGetPairedAudioDevices(BtmAudioDevice* o, s32, s32* n) { o[0] = host::btDevs[0]; o[1] = host::btDevs[1]; *n = 2; return 0; }
+inline Result btmsysGetDiscoveredAudioDevice(BtmAudioDevice* o, s32, s32* n) { o[0] = host::btDevs[2]; *n = 1; return 0; }
+inline Result btmsysConnectAudioDevice(BtdrvAddress) { return 0; }
+inline Result btmsysDisconnectAudioDevice(BtdrvAddress) { return 0; }
+inline Result btmsysRemoveAudioDevicePairing(BtdrvAddress) { return 0; }
