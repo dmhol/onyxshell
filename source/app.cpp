@@ -954,12 +954,15 @@ void App::handleTap(float x, float y) {
             return;
         }
         case HLib: {
-            if (zone == ZTop) zone = ZLib;
+            // з верхнього рядка (профіль, «Грає», док) торкання плитки лише вибирає її: курсор сітки стояв на ній і далі,
+            // тож без цього друге «перше» торкання вважалось повторним і запускало гру
+            const bool fromTop = zone == ZTop;
+            if (fromTop) zone = ZLib;
             if (zone != ZLib) return;
             if (h.idx < 0) { if (collOf(libTab) >= 0 && !libraryCount()) editMembers(); return; }
             if (h.idx >= libraryCount()) return;
             int& cur = cursorFor(libTab);
-            if (cur != h.idx) { cur = h.idx; syncSelection(); return; }
+            if (fromTop || cur != h.idx) { cur = h.idx; syncSelection(); return; }
             press(HidNpadButton_A); return;
         }
         case HLibTab:
