@@ -396,7 +396,7 @@ void App::drawSettings(float dt) {
     };
 
     // розділи
-    const float LX = EDGE, LW = 360, TOP = 96, SH = 68, GROUP = 21, DX = LX + LW + 26, viewH = 720 - TOP - 80;
+    const float LX = EDGE, LW = 290, TOP = 96, SH = 68, GROUP = 21, DX = LX + LW + 26, viewH = 720 - TOP - 80;
     std::vector<float> secY(sets.size());                    // між групами — лінія з проміжком
     float navH = 0;
     for (int i = 0; i < int(sets.size()); i++) { if (i && sets[i].groupStart) navH += GROUP; secY[i] = navH; navH += SH + 4; }
@@ -416,14 +416,20 @@ void App::drawSettings(float dt) {
         const bool sel = i == si;
         if (sel) fillRound(LX, y, LW, SH, R_S, ROWC);
         if (sel && !setInItems && zone == ZSet) focusRect(LX, y, LW, SH, R_S);
-        if (sets[i].icon >= 0) icon(sets[i].icon, LX + 36, y + SH / 2, 30, sel ? INK : INK2);
-        textMid(sets[i].name, 21, sel ? Medium : Regular, LX + 72, y + SH / 2, sel ? INK : INK2);
+        if (sets[i].icon >= 0) icon(sets[i].icon, LX + 32, y + SH / 2, 28, sel ? INK : INK2);
+        textMid(sets[i].name, 20, sel ? Medium : Regular, LX + 64, y + SH / 2, sel ? INK : INK2, Left, int(LW - 64 - 12));
         // зона дотику — від краю екрана до роздільника і впритул до сусідніх рядків: повз розділ не влучити
         const float top = std::max(TOP, y - 2), end = std::min(TOP + viewH, y + SH + 2);
         if (end > top) hits.push_back({ { 0, top, DX, end - top }, HSetSec, i, 0 });
     }
     resetScissor();
-    fillRect(DX, TOP, 1, 720 - TOP - 70, SEP);
+    if (navSwipe.limit > 0) {                                // роздільник водночас є смугою прокрутки списку розділів
+        const float x = DX - 2, y0 = TOP + slide;
+        const float contentH = navH - 4, thumbH = std::max(32.f, viewH * viewH / contentH);
+        const float offset = (viewH - thumbH) * (navScroll / navSwipe.limit);
+        fillRound(x, y0, 4, viewH, 2, TRK);
+        fillRound(x, y0 + offset, 4, thumbH, 2, INK2);
+    } else fillRect(DX, TOP, 1, 720 - TOP - 70, SEP);
 
     // пункти
     SetSection& sec = sets[si];                       // не const: перенесені підписи пунктів запам'ятовуються в них
