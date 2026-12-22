@@ -19,6 +19,7 @@ struct Config {
     bool lockScreen = true;     // екран блокування після ввімкнення і сну (як «Блокування HOME-меню» у стоку)
     bool developer = false;
     bool bridgeEnabled = false;
+    bool bridgeTrust = false;       // сполучений ПК пише файли, ставить збірки й перезавантажує без згоди на консолі
     // Бібліотека (вона ж головний екран)
     std::string mainTab = "all";    // головна вкладка: all / homebrew / c:<назва колекції>
     bool libHoriz = true;           // прокрутка: горизонтальна (типово — один ряд, як колишній головний) чи вертикальна
@@ -53,6 +54,7 @@ struct Config {
             else if (k == "lock") lockScreen = v == "1";
             else if (k == "developer") developer = v == "1";
             else if (k == "bridge") bridgeEnabled = v == "1";
+            else if (k == "bridgetrust") bridgeTrust = v == "1";
             else if (k == "lang") lang = atoi(v.c_str());
             else if (k == "maintab") mainTab = v;
             else if (k == "libhoriz") libHoriz = v == "1";
@@ -87,6 +89,7 @@ struct Config {
         for (const auto& tab : tabOrder) fprintf(f, "taborder=%s\n", tab.c_str());
         if (developer) fprintf(f, "developer=1\n");
         if (developer && bridgeEnabled) fprintf(f, "bridge=1\n");
+        if (developer && bridgeTrust) fprintf(f, "bridgetrust=1\n");
         if (!user.empty()) fprintf(f, "user=%s\n", user.c_str());
         if (!updateShown.empty()) fprintf(f, "updshown=%s\n", updateShown.c_str());
         fclose(f);
