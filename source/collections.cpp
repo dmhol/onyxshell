@@ -390,7 +390,7 @@ void App::buildAllCards() {
     // Без hbmenu.nro кнопки в доці немає — плитка лишається. Пошук і колекції його бачать.
     const bool hideKefir = hasHb && q.empty();
     for (int k = 0; k < int(libOrd.size()); k++)
-        if (!hideKefir || !isKefirForwarder(tiles[view[libOrd[k]]].g) || (cfg.playingTile && isActive(libOrd[k]))) allCards.push_back({ false, k });
+        if (!hideKefir || !isKefirForwarder(tiles[view[libOrd[k]]].g)) allCards.push_back({ false, k });
     std::vector<std::pair<int,u64>> hb;                  // індекс у nros, час
     for (int k = 0; k < int(nros.size()); k++)
         for (const auto& e : allHb)
@@ -409,11 +409,10 @@ void App::buildAllCards() {
     });
     // Останнє відкрите (cfg.lastFirst) — перше за будь-якого порядку; запущене зараз — перше поготів. Час додавання в «Усі ігри»
     // (when) тут не годиться: рахуємо лише запуски. Обгортка «Onyx Box» і форвардер Kefir Hub місця не забирають.
-    if (q.empty() && !allCards.empty() && (cfg.lastFirst || cfg.playingTile)) {
+    if (q.empty() && !allCards.empty() && cfg.lastFirst) {
         const auto opened = [&](CardRef r) -> u64 {
             if (isAppSlot(r)) return 0;
             if (cardActive(r)) return ~0ull;
-            if (!cfg.lastFirst) return 0;
             if (r.hb) return launchTime(nros[r.index].path);
             const auto& g = tiles[view[lv(r.index)]].g;
             return isKefirForwarder(g) ? 0 : playedAt(g);

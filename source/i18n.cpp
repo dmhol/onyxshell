@@ -210,8 +210,6 @@ static const char* const EN[][2] = {
     { "Анімований WebP оживає прямо на головній", "Animated WebP comes alive right on Home" },
     { "Останнє відкрите — першим", "Last opened goes first" }, { "Гра чи homebrew в «Усіх іграх», за будь-якого порядку", "A game or homebrew in “All games”, in any sort order" },
     { "Кнопка Kefir Hub", "Kefir Hub button" }, { "Кольоровий значок", "Color icon" }, { "Літера «К»", "Letter K" }, { "У нижньому рядку головного екрана", "In the bottom row of the home screen" },
-    { "Запущена програма", "Running app" }, { "Велика плитка", "Large tile" }, { "Значок біля профілю", "Icon next to the profile" },
-    { "Плитка стоїть першою в «Усіх іграх»", "The tile comes first in All games" },
     { "Вібрація при навігації", "Vibration on navigation" }, { "Звуки інтерфейсу", "Interface sounds" },
     // налаштування: інтернет
     { "Інтернет", "Internet" },

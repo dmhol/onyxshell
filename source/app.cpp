@@ -765,7 +765,7 @@ void App::press(u64 k) {
         return;
     }
     if (zone == ZTop) {                                       // профіль · «Грає» · вкладки; док унизу
-        if (topSel == TopPlaying && !topShown(TopPlaying)) topSel = TopAvatar;   // гру закрили — пігулки вже немає
+        if (topSel == TopPlaying && !sys::game::active()) topSel = TopAvatar;   // гру закрили — пігулки вже немає
         if (k & (HidNpadButton_R | HidNpadButton_L)) {
             zone = ZLib;
             if (const int t = nextTab((k & HidNpadButton_R) ? 1 : -1); t >= 0) setLibTab(t);

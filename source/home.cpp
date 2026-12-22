@@ -118,7 +118,7 @@ void App::drawTop(float dt) {
     const float ps = pressScale("top"), ar = AV / 2 * ps;
     // ліва капсула: аватар, а коли гра запущена — він і «Грає» (обкладинка) на одній підкладці;
     // «острів» розгортає її праворуч під подію (повідомлення, завантаження оновлення), обкладинка лишається.
-    const bool playing = playingPill();
+    const bool playing = sys::game::active();
     std::string itext; int prog = -1;
     if (islandT > 0) { islandT -= dt; itext = islandMsg; }
     else if (update::status() == update::Downloading) { prog = std::clamp(update::progress(), 0, 100); itext = i18n::fmt("Оновлення · %d%%", prog); }
@@ -225,7 +225,7 @@ void App::drawHints() {
     switch (zone) {
     case ZTop:
         add("B", T("Назад"));
-        if ((topSel == TopPlaying && topShown(TopPlaying)) || (topSel == TopKefir && kefirRunning())) { add("X", T("Закрити")); add("A", T("Продовжити")); }
+        if ((topSel == TopPlaying && sys::game::active()) || (topSel == TopKefir && kefirRunning())) { add("X", T("Закрити")); add("A", T("Продовжити")); }
         else add("A", topSel == TopAvatar ? T("Змінити профіль") : topSel == TopTabs ? T("Вибрати") : T("Відкрити"));
         break;
     case ZModal: add("B", T("Назад")); add("A", "OK"); break;
