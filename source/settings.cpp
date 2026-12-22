@@ -91,6 +91,11 @@ void App::buildSettings() {
         s.items.back().sub = T("Після ввімкнення і сну");
         if (soundsOk) s.items.push_back(toggle(T("Звуки інтерфейсу"), cfg.sounds, [this](int) { cfg.sounds = !cfg.sounds; snd::setEnabled(cfg.sounds); markDirty(); }));
         endCard(s);
+        // швидке меню (довге утримання HOME): вкладка «Панель» є завжди, решту можна вимкнути
+        s.items.push_back(toggle(T("Вкладка «Музика» у швидкому меню"), cfg.quickMusic, [this](int) { cfg.quickMusic = !cfg.quickMusic; markDirty(); }));
+        s.items.push_back(toggle(T("Вкладка «Bluetooth» у швидкому меню"), cfg.quickBt, [this](int) { cfg.quickBt = !cfg.quickBt; markDirty(); }));
+        s.items.back().sub = T("Меню, що відкривається довгим утриманням HOME");
+        endCard(s);
         {   // оновлення: сама перевіряє раз на добу й завантажує у фоні; тут — перевірити зараз або встановити завантажене
             const auto st = update::status();
             const std::string ready = update::readyVersion(), v = update::available();

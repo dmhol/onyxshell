@@ -636,6 +636,22 @@ constexpr int BT_ROWS=9;                                          // прист�
 constexpr float BT_Y=72, BT_H=52, BT_STEP=56, BT_LIST_Y=BT_Y+BT_STEP+10;
 int curTab() { return bt.open ? 2 : player.open ? 1 : 0; }
 
+// Які вкладки показувати: у налаштуваннях оболонки (config.ini qmusic= / qbt=) «Музику» й «Bluetooth» можна вимкнути; «Панель» є завжди
+bool g_tabMusic=true, g_tabBt=true;
+void loadTabs() {
+    g_tabMusic=g_tabBt=true;
+    if (FILE* f=fopen("sdmc:/config/onyxshell/config.ini","r")) {
+        char line[128];
+        while (fgets(line,sizeof line,f)) {
+            if (!strncmp(line,"qmusic=",7)) g_tabMusic=atoi(line+7)!=0;
+            else if (!strncmp(line,"qbt=",4)) g_tabBt=atoi(line+4)!=0;
+        }
+        fclose(f);
+    }
+}
+bool tabOn(int t) { return t==0 || (t==1 ? g_tabMusic : g_tabBt); }
+int stepTab(int d) { for (int t=curTab()+d;t>=0 && t<=2;t+=d) if (tabOn(t)) return t; return curTab(); }
+
 // Розкладка плеєра: одна картка (назва, хвиля-перемотка, кнопки), під нею гучність і список
 namespace pl {
 constexpr float CARD_Y=72, TITLE_Y=100, ARTIST_Y=124, SEEK_Y=166, TIME_Y=192, CTRL_Y=240, CARD_H=211;
@@ -660,7 +676,9 @@ void musicTab(bool open) {
 
 void drawTabs(float ox) {
     float x=ox+MX0;
+    if (!tabOn(1) && !tabOn(2)) return;                               // одна вкладка — перемикати нічого
     for (int i=0;i<3;++i) {
+        if (!tabOn(i)) continue;
         auto label=i==2 ? "Bluetooth" : i ? T("Музика") : T("Панель");
         const float width=textWidth(label,15,Semi)+22;
         if (i==curTab()) round(x,20,width,36,18,CARD2);
@@ -883,7 +901,7 @@ void btRefresh() {
 }
 void btEnter() { bt.open=true; bt.row=0; bt.first=0; bt.failed=false; bt.confirmForget=false; ui.dragRow=-1; ui.ringInit=false; btRefresh(); }
 void setTab(int t) {                                               // 0 панель, 1 музика, 2 Bluetooth
-    if (t==curTab()) return;
+    if (t==curTab() || !tabOn(t)) return;
     if (bt.open) { bt.open=false; btClose(); }
     musicTab(t==1);
     if (t==2) btEnter();
@@ -1412,8 +1430,8 @@ Act handleButtons(u64 down) {
         if (down & HidNpadButton_B) { osnd::play(snd::Back); return ActHide; }
         return ActNone;
     }
-    if (down & HidNpadButton_L) { setTab(std::max(0, curTab() - 1)); return ActNone; }
-    if (down & HidNpadButton_R) { setTab(std::min(2, curTab() + 1)); return ActNone; }
+    if (down & HidNpadButton_L) { setTab(stepTab(-1)); return ActNone; }
+    if (down & HidNpadButton_R) { setTab(stepTab(1)); return ActNone; }
     if (bt.open) { if ((down&HidNpadButton_B) && !bt.confirmForget) return ActHide; btKeys(down); return ActNone; }
     if (player.open) { if (down&HidNpadButton_B) return ActHide; musicKeys(down); return ActNone; }
     buildRows();
@@ -1487,6 +1505,7 @@ int main(int argc, char** argv) {
         loadLang();
         ACCENT_HEX = theme::readAccent(0x6b9bff); ACCENT = rgb(ACCENT_HEX);
         buzz = hapticsOn();
+        loadTabs(); if (!tabOn(curTab())) setTab(0);                        // вкладку вимкнули в налаштуваннях, поки вона була відкрита
         osnd::g_enabled = soundsOn();
         if (!osnd::g_ok || osnd::g_clips.empty()) osnd::init();             // файл звуків з'являється після першого старту onyxshell
     };

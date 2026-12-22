@@ -208,6 +208,8 @@ static const char* const EN[][2] = {
     { "В Альбомі немає знімків", "No screenshots in the Album" }, { "Свої фони", "Your own backgrounds" },
     { "Анімований WebP оживає прямо на головній", "Animated WebP comes alive right on Home" },
     { "Вібрація при навігації", "Vibration on navigation" }, { "Звуки інтерфейсу", "Interface sounds" },
+    { "Вкладка «Музика» у швидкому меню", "Music tab in the quick menu" }, { "Вкладка «Bluetooth» у швидкому меню", "Bluetooth tab in the quick menu" },
+    { "Меню, що відкривається довгим утриманням HOME", "The menu opened by holding HOME" },
     // налаштування: інтернет
     { "Інтернет", "Internet" },
     { "Налаштування мережі", "Network settings" },
