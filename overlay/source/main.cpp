@@ -1281,6 +1281,7 @@ void drawLaunch(float dt) {
 struct LockUi {
     bool on = false, out = false;
     bool plain = false, in = false;               // plain — лише фон меню: заслінка переходу гра ↔ меню; in — ще проявляється
+    bool black = false;                           // заслінка між грою й меню — чорна; фон меню лишається тільки після розблокування
     bool grab = false;                            // кнопки забрано в гри чи меню
     float a = 1;                                  // прозорість, коли проявляється чи зникає
     int n = 0; u64 key = 0;                       // скільки разів поспіль натиснуто ту саму кнопку
@@ -1301,7 +1302,7 @@ constexpr int LOCK_ROWS = 260 + lockcard::S + 32 + 80;
 void lockShow(bool hintOnly = false) {
     gfx::Part q[4]; int n = 0, row = 0;
     if (lk.px) for (auto& p : LOCK_PARTS) { q[n++] = { lk.px + size_t(row) * gfx::W * 4, gfx::W, p.h, p.x, p.y }; row += p.h; }
-    gfx::partsFrame(lk.a, lk.px || lk.plain ? menuBg : nullptr, q, n, hintOnly ? LOCK_PARTS[3].y : 0, hintOnly ? LOCK_PARTS[3].y + LOCK_PARTS[3].h : gfx::H);   // до пробудження — просто чорне
+    gfx::partsFrame(lk.a, lk.px || (lk.plain && !lk.black) ? menuBg : nullptr, q, n, hintOnly ? LOCK_PARTS[3].y : 0, hintOnly ? LOCK_PARTS[3].y + LOCK_PARTS[3].h : gfx::H);   // до пробудження — просто чорне
 }
 
 void lockLoad() {
@@ -1347,7 +1348,7 @@ void lockDraw(bool hintOnly = false) {
 }
 
 void lockDrop() {
-    lk.on = lk.out = lk.status = lk.plain = lk.in = false; lk.n = 0; lk.key = 0; lk.a = 1;
+    lk.on = lk.out = lk.status = lk.plain = lk.black = lk.in = false; lk.n = 0; lk.key = 0; lk.a = 1;
     free(lk.px); free(lk.cover); lk.px = lk.cover = nullptr; lk.card = false;
 }
 
@@ -1653,7 +1654,7 @@ int main(int argc, char** argv) {
                 if (lui.on) { lui.on = false; launchHide(); }
                 gfx::setLayerFull(false);
                 if (!lk.on) lk.a = 0;                             // попередня ще зникає — продовжуємо з її прозорості
-                lk.on = lk.plain = lk.in = true; lk.out = false; lk.at = now;
+                lk.on = lk.plain = lk.in = true; lk.out = false; lk.at = now; lk.black = true;
             } else {
                 // Розблоковано, а меню ще стартує: лишається сам фон
                 if (lk.on && !lk.plain && lk.n >= 3) { lockEnd(); lk.on = lk.plain = true; lk.at = now; lockShow(); }

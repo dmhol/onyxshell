@@ -521,6 +521,8 @@ static void gameToFront() {
 
 static void startCreated() {
     g_created = false;
+    // Перехідний шар — останній кадр меню: система показує його, доки програма не намалює свій перший. Скинути — буде чорне.
+    { Result ri = appletInvalidateTransitionLayer(); log("transition layer before start: 0x%X", ri); }
     appletUnlockForeground();
     Result rc = appletApplicationStart(&g_app);
     log("start: 0x%X", rc);

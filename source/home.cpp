@@ -703,7 +703,7 @@ void App::resumeGame() {
     if (resuming) return;
     writeLockBg();
     sys::game::resume();
-    resuming = true;
+    resuming = launching = true;
 }
 
 void App::writeLockCard() {
