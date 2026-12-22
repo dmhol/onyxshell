@@ -217,7 +217,8 @@ private:
         if (key != ringFor) { ringFor = key; ringPop = { 1.07f, 0.f }; }   // нова гра — рамка з'являється трохи більшою
         ringPop.step(1.f, dt, 7.f, .42f);
         const float g = 4, t = FOCUS_W;                      // зазор від плитки і товщина
-        const float s = ringPop.x, ew = (w + 2 * (g + t)) * s, eh = (h + 2 * (g + t)) * s;
+        const float pop = (std::min(w, h) + 2 * (g + t)) * (ringPop.x - 1);   // від меншого боку: довгий рядок списку не вистрибує за екран
+        const float ew = w + 2 * (g + t) + pop, eh = h + 2 * (g + t) + pop;
         const float ex = x + w / 2 - ew / 2, ey = y + h / 2 - eh / 2;
         // переливна рамка, як на Switch 2, з кольору акценту (налаштування): градієнт між двома зсувами відтінку, що повільно
         // обертається, і світліший відблиск під іншим кутом. Синій акцент дає фіолетовий → синій, як у Switch 2.
@@ -273,7 +274,9 @@ private:
     int bgIndex = 0;
 
     // ресурси
-    bool kefir = false;                                   // sdmc:/hbmenu.nro — це Kefir Hub: на кнопці hbmenu значок Kefir
+    Image kefirIcon; bool kefirIconTried = false;          // значок Kefir Hub із hbmenu.nro — на кнопці в доці замість літери
+    static constexpr u64 kKefirIconKey = 0xE0FEF1B0B0000001ULL;
+    bool kefir = false;                                  // sdmc:/hbmenu.nro — це Kefir Hub: на кнопці hbmenu значок Kefir
     bool hasHb = false;                                   // є sdmc:/hbmenu.nro — у верхній панелі й доку кнопка hbmenu
     void openKefir();
     void powerDown(bool off);                           // зберегти, екран зі значком, системна послідовність (запасне — bpc)
@@ -346,7 +349,12 @@ private:
     float morphT = 0;
     void startMorph() { morphT = .6f; }
     Rect focusRect{};                                     // екранний квадрат вибраної плитки
-    bool topShown(int item) const { return item == TopPlaying ? sys::game::active() : item == TopKefir ? hasHb : true; }
+    // Те, що запущено, показуємо капсулою біля аватара або (cfg.playingTile) першою плиткою в «Усіх іграх». Плитки немає
+    // (пошук, .nro не зі списку) — лишається капсула.
+    bool playingPill() const {
+        return sys::game::active() && !(cfg.playingTile && std::any_of(allCards.begin(), allCards.end(), [&](CardRef c) { return cardActive(c) && !isAppSlot(c); }));
+    }
+    bool topShown(int item) const { return item == TopPlaying ? playingPill() : item == TopKefir ? hasHb : true; }
     void topMove(int dir) {                               // стіком між пунктами; приховані пропускаються
         const bool dock = topSel >= TopAlbum;              // дві групи: верхній рядок і док; ← → не перескакують між ними
         const int lo = dock ? TopAlbum : TopAvatar, hi = dock ? TopPower : TopTabs;
@@ -529,6 +537,8 @@ private:
     // «Усі ігри»: ігри системи + homebrew, доданий вручну (+ → «Додати в Усі ігри»). allHb — шлях .nro і час додавання
     // чи останнього запуску з меню: за ним homebrew стоїть серед ігор у сортуванні «Нещодавні».
     int allCur = 0;
+    bool cardActive(CardRef c) const { return c.hb ? activeNro(nros[c.index].path) : isActive(lv(c.index)); }
+    bool isAppSlot(CardRef c) const { return !c.hb && tiles[view[lv(c.index)]].g.id == sys::kAppSlotId; }   // «Onyx Box» — обгортка, а не програма
     std::vector<CardRef> allCards;
     std::vector<std::string> allKeys;                     // ключі allCards з минулої збірки: щоб курсор лишався на тій самій картці
     std::vector<std::pair<std::string,u64>> allHb;
@@ -541,6 +551,7 @@ private:
     // Час останнього запуску з меню: ключ — шлях .nro або «G <id гри>» (файл nrotimes.txt)
     std::unordered_map<std::string,u64> launchTimes;
     void loadLaunchTimes();
+    void importHubLaunches();                             // homebrew, запущене з Kefir Hub, — теж у «Останній запуск»
     void touchLaunch(const std::string& key);             // щойно запущено — запам'ятати час
     u64 launchTime(const std::string& key) const;
     static std::string gameKey(u64 id) { char b[20]; snprintf(b, sizeof b, "G %016llX", (unsigned long long)id); return b; }
@@ -626,6 +637,9 @@ private:
     void drawLibrary(float dt);
     void drawLibGrid(int tab, float dx, float alpha, bool live, float dt);
     void drawLibRow(int tab, float dx, float a0, bool live, float dt);   // один рядок — як колишній головний ряд
+    struct CardInfo { std::string file, version, author, stat; };   // stat — розмір .nro чи час у грі; порожнє не показуємо
+    CardInfo cardInfo(CardRef c) const;
+    void drawCellText(CardRef c, const Rect& cell, float a, bool focused);   // назва й подробиці у виглядах «Список» і «Деталі»
     void drawCard(int tab, int pos, float tx, float ty, float w, float a, bool ring, int focusKey, float lift, float dt);
     std::string cardPressKey(int tab, int pos) const;
     LibName& cardLibName(int tab, int pos);

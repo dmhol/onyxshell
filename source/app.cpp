@@ -575,6 +575,7 @@ void App::loadAvatars() {
 void App::graphicsReset() {
     for (auto& t : tiles) { t.icon = {}; t.tried = false; }   // обкладинки довантажаться, щойно їх знову побачать
     for (auto& im : nroIcon) im = {};
+    kefirIcon = {}; kefirIconTried = false;
     std::fill(nroTried.begin(), nroTried.end(), u8(0));
     coverBorn.clear();
     for (auto& th : bgThumbs) th = {};
@@ -744,7 +745,7 @@ void App::press(u64 k) {
         }
         if (k & (HidNpadButton_ZL | HidNpadButton_ZR)) {     // ZL / ZR — на екран назад / вперед (у вертикальній — на три ряди)
             using L = LibraryScroll;
-            const int jump = !L::horizontal ? L::columns * 3 : L::rows == 1 ? int((L::right - L::left) / L::step) : L::perPage();
+            const int jump = !L::horizontal ? L::columns * (L::view == L::List ? int((L::bottom - L::first) / L::step) : 3) : L::rows == 1 ? int((L::right - L::left) / L::step) : L::perPage();
             cur = std::clamp(cur + ((k & HidNpadButton_ZR) ? jump : -jump), 0, last);
         }
         syncSelection();
@@ -764,7 +765,7 @@ void App::press(u64 k) {
         return;
     }
     if (zone == ZTop) {                                       // профіль · «Грає» · вкладки; док унизу
-        if (topSel == TopPlaying && !sys::game::active()) topSel = TopAvatar;   // гру закрили — пігулки вже немає
+        if (topSel == TopPlaying && !topShown(TopPlaying)) topSel = TopAvatar;   // гру закрили — пігулки вже немає
         if (k & (HidNpadButton_R | HidNpadButton_L)) {
             zone = ZLib;
             if (const int t = nextTab((k & HidNpadButton_R) ? 1 : -1); t >= 0) setLibTab(t);
@@ -1230,6 +1231,7 @@ int App::run() {
             nros = std::move(fresh); nroIcon = std::move(icons); nroTried = std::move(tried); nroSeen.assign(nros.size(), frameNo); nroName = std::move(names);
             hi = 0;
             for (int k = 0; k < int(nros.size()); k++) if (nros[k].path == focused) hi = k;
+            importHubLaunches();
             refreshCollections();
             nrosLoaded = true;
             hits.clear(); hintHits.clear();

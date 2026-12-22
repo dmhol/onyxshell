@@ -129,6 +129,18 @@ void App::buildSettings() {
         const char* sizes[3] = { T("Малі"), T("Звичайні"), T("Великі") };
         s.items.push_back(choice(T("Розмір плиток"), sizes[cfg.libSize], [this, relayout](int d) {
             cfg.libSize = (cfg.libSize + d + 3) % 3; relayout(); }, { sizes[0], sizes[1], sizes[2] }, cfg.libSize));
+        endCard(s);
+        const std::vector<std::string> playing{ T("Велика плитка"), T("Значок біля профілю") };
+        s.items.push_back(choice(T("Запущена програма"), playing[cfg.playingTile ? 0 : 1], [this](int d) {
+            if (d % 2) { cfg.playingTile = !cfg.playingTile; markDirty(); refreshCollections(); } }, playing, cfg.playingTile ? 0 : 1,
+            T("Плитка стоїть першою в «Усіх іграх»")));
+        s.items.push_back(toggle(T("Останнє відкрите — першим"), cfg.lastFirst, [this](int) { cfg.lastFirst = !cfg.lastFirst; markDirty(); refreshCollections(); }));
+        s.items.back().sub = T("Гра чи homebrew в «Усіх іграх», за будь-якого порядку");
+        if (kefir) {
+            const std::vector<std::string> dock{ T("Кольоровий значок"), T("Літера «К»") };
+            s.items.push_back(choice(T("Кнопка Kefir Hub"), dock[cfg.kefirLetter ? 1 : 0], [this](int d) {
+                if (d % 2) { cfg.kefirLetter = !cfg.kefirLetter; markDirty(); } }, dock, cfg.kefirLetter ? 1 : 0, T("У нижньому рядку головного екрана")));
+        }
         sets.push_back(std::move(s));
     }
     // Інтернет

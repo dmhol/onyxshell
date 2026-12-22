@@ -62,6 +62,7 @@ static const char* const EN[][2] = {
     { "Додано в Усі ігри", "Added to All games" }, { "Прибрано з Усіх ігор", "Removed from All games" }, { "Додати homebrew…", "Add homebrew…" },
     { "Homebrew в «Усіх іграх»", "Homebrew in All games" }, { "Вигляд вкладки", "Tab layout" }, { "Перемістити вкладку", "Move tab" }, { "Перемістити", "Move" }, { "Вкладка", "Tab" }, { "Вигляд вкладки «%s»", "Layout of «%s»" }, { "Свій", "Custom" }, { "Розкладка", "Layout" }, { "Плитки", "Tiles" },
     { "1 ряд", "1 row" }, { "2 ряди", "2 rows" }, { "3 ряди", "3 rows" }, { "Сітка", "Grid" },
+    { "Список", "List" }, { "Деталі", "Details" }, { "%.1f МБ", "%.1f MB" }, { "%d год %d хв", "%d h %d min" }, { "%d хв", "%d min" },
     { "Прибрати з колекції", "Remove from collection" },
     { "Не вдалося зберегти колекції", "Could not save collections" },
     { "Додати ігри та Homebrew", "Add games and homebrew" },
@@ -207,6 +208,10 @@ static const char* const EN[][2] = {
     { "Не вдалося записати фон на SD-карту", "Couldn't save the background to the SD card" },
     { "В Альбомі немає знімків", "No screenshots in the Album" }, { "Свої фони", "Your own backgrounds" },
     { "Анімований WebP оживає прямо на головній", "Animated WebP comes alive right on Home" },
+    { "Останнє відкрите — першим", "Last opened goes first" }, { "Гра чи homebrew в «Усіх іграх», за будь-якого порядку", "A game or homebrew in “All games”, in any sort order" },
+    { "Кнопка Kefir Hub", "Kefir Hub button" }, { "Кольоровий значок", "Color icon" }, { "Літера «К»", "Letter K" }, { "У нижньому рядку головного екрана", "In the bottom row of the home screen" },
+    { "Запущена програма", "Running app" }, { "Велика плитка", "Large tile" }, { "Значок біля профілю", "Icon next to the profile" },
+    { "Плитка стоїть першою в «Усіх іграх»", "The tile comes first in All games" },
     { "Вібрація при навігації", "Vibration on navigation" }, { "Звуки інтерфейсу", "Interface sounds" },
     // налаштування: інтернет
     { "Інтернет", "Internet" },

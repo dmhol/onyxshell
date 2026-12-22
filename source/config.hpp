@@ -17,6 +17,9 @@ struct Config {
     bool haptics = true;
     bool sounds = true;
     bool lockScreen = true;     // екран блокування після ввімкнення і сну (як «Блокування HOME-меню» у стоку)
+    bool playingTile = true;    // запущене — перша велика плитка в «Усіх іграх»; false — капсула «Грає» біля аватара
+    bool lastFirst = true;      // останнє відкрите — перше в «Усіх іграх» за будь-якого порядку
+    bool kefirLetter = false;   // кнопка Kefir Hub у доці: літера «К» замість кольорового значка
     bool developer = false;
     bool bridgeEnabled = false;
     // Бібліотека (вона ж головний екран)
@@ -51,6 +54,9 @@ struct Config {
             else if (k == "haptics") haptics = v == "1";
             else if (k == "sounds") sounds = v == "1";
             else if (k == "lock") lockScreen = v == "1";
+            else if (k == "playingtile") playingTile = v == "1";
+            else if (k == "lastfirst") lastFirst = v == "1";
+            else if (k == "kefirletter") kefirLetter = v == "1";
             else if (k == "developer") developer = v == "1";
             else if (k == "bridge") bridgeEnabled = v == "1";
             else if (k == "lang") lang = atoi(v.c_str());
@@ -85,6 +91,8 @@ struct Config {
         for (const auto& [tab, code] : looks) fprintf(f, "look=%d|%s\n", code, tab.c_str());
         for (const auto& [tab, id] : tabBgs) fprintf(f, "tabbg=%s|%s\n", id.c_str(), tab.c_str());
         for (const auto& tab : tabOrder) fprintf(f, "taborder=%s\n", tab.c_str());
+        fprintf(f, "playingtile=%d\n", playingTile ? 1 : 0);
+        fprintf(f, "lastfirst=%d\nkefirletter=%d\n", lastFirst ? 1 : 0, kefirLetter ? 1 : 0);
         if (developer) fprintf(f, "developer=1\n");
         if (developer && bridgeEnabled) fprintf(f, "bridge=1\n");
         if (!user.empty()) fprintf(f, "user=%s\n", user.c_str());
