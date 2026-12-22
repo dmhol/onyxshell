@@ -72,6 +72,16 @@ void App::buildSettings() {
             cfg.accent = ACCENT_ORDER[(pos + d + ACCENT_N * 4) % ACCENT_N]; markDirty(); }, acc, pos);
         if (cfg.accent != ACCENT_GAME) { ai.swatch = true; ai.swatchC = rgb(ACCENTS[std::clamp(cfg.accent, 0, ACCENT_N - 1)]); }
         s.items.push_back(ai);
+        // рамка вибору: 0 — різнокольорова, 1 — як акцент, далі 2 + номер кольору з ACCENTS
+        std::vector<int> ringCode{ 0, 1 };
+        std::vector<std::string> ringName{ T("Як на Switch 2"), T("Як акцент") };
+        for (const int k : ACCENT_ORDER) if (k != ACCENT_GAME) { ringCode.push_back(2 + k); ringName.push_back(T(ACCENT_NAMES[k])); }
+        const int rp = int(std::find(ringCode.begin(), ringCode.end(), cfg.ring) - ringCode.begin()) % int(ringCode.size());
+        SetItem ri = choice(T("Колір рамки"), ringName[rp], [this, rp, ringCode](int d) {
+            const int n = int(ringCode.size());
+            cfg.ring = ringCode[((rp + d) % n + n) % n]; markDirty(); }, ringName, rp);
+        if (ringCode[rp] >= 2) { ri.swatch = true; ri.swatchC = rgb(ACCENTS[ringCode[rp] - 2]); }
+        s.items.push_back(ri);
         if (!bgs.empty()) {
             std::vector<std::string> names; for (auto& b : bgs) names.push_back(T(b.name.c_str()));
             const int cur = bgDefault();
@@ -392,7 +402,7 @@ void App::drawSettings(float dt) {
     text(T("Налаштування"), 24, Semi, EDGE + 4, 46 + slide, INK);
     auto focusRect = [&](float x, float y, float w, float h, float r) {      // переливна рамка, як скрізь
         const float g = 6;
-        shimmerStroke(1.f, x - g, y - g, w + 2 * g, h + 2 * g, [&] { nvgRoundedRect(vg, x - g + FOCUS_W / 2, y - g + FOCUS_W / 2, w + 2 * g - FOCUS_W, h + 2 * g - FOCUS_W, r + g - FOCUS_W / 2); });
+        shimmerStroke(1.f, x - g, y - g, w + 2 * g, h + 2 * g, r + g);
     };
 
     // розділи
