@@ -346,7 +346,12 @@ private:
     float morphT = 0;
     void startMorph() { morphT = .6f; }
     Rect focusRect{};                                     // екранний квадрат вибраної плитки
-    bool topShown(int item) const { return item == TopPlaying ? sys::game::active() : item == TopKefir ? hasHb : true; }
+    // Те, що запущено, показуємо капсулою біля аватара або (cfg.playingTile) першою плиткою в «Усіх іграх». Плитки немає
+    // (пошук, .nro не зі списку) — лишається капсула.
+    bool playingPill() const {
+        return sys::game::active() && !(cfg.playingTile && std::any_of(allCards.begin(), allCards.end(), [&](CardRef c) { return cardActive(c) && !isAppSlot(c); }));
+    }
+    bool topShown(int item) const { return item == TopPlaying ? playingPill() : item == TopKefir ? hasHb : true; }
     void topMove(int dir) {                               // стіком між пунктами; приховані пропускаються
         const bool dock = topSel >= TopAlbum;              // дві групи: верхній рядок і док; ← → не перескакують між ними
         const int lo = dock ? TopAlbum : TopAvatar, hi = dock ? TopPower : TopTabs;
@@ -529,6 +534,8 @@ private:
     // «Усі ігри»: ігри системи + homebrew, доданий вручну (+ → «Додати в Усі ігри»). allHb — шлях .nro і час додавання
     // чи останнього запуску з меню: за ним homebrew стоїть серед ігор у сортуванні «Нещодавні».
     int allCur = 0;
+    bool cardActive(CardRef c) const { return c.hb ? activeNro(nros[c.index].path) : isActive(lv(c.index)); }
+    bool isAppSlot(CardRef c) const { return !c.hb && tiles[view[lv(c.index)]].g.id == sys::kAppSlotId; }   // «Onyx Box» — обгортка, а не програма
     std::vector<CardRef> allCards;
     std::vector<std::string> allKeys;                     // ключі allCards з минулої збірки: щоб курсор лишався на тій самій картці
     std::vector<std::pair<std::string,u64>> allHb;

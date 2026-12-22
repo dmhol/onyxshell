@@ -236,8 +236,7 @@ Rect App::morphCard(int tab, CardRef c, float x, float y, float s, float dt) {
 
 void App::focusRunning() {
     for (int k = 0; k < int(allCards.size()); k++) {
-        const CardRef r = allCards[k];
-        if (r.hb ? activeNro(nros[r.index].path) : isActive(lv(r.index))) { allCur = k; break; }
+        if (cardActive(allCards[k]) && !isAppSlot(allCards[k])) { allCur = k; break; }
     }
     if (libTab == TabAll) syncSelection();
 }
@@ -344,7 +343,7 @@ void App::buildAllCards() {
     // Без hbmenu.nro кнопки в доці немає — плитка лишається. Пошук і колекції його бачать.
     const bool hideKefir = hasHb && q.empty();
     for (int k = 0; k < int(libOrd.size()); k++)
-        if (!hideKefir || !isKefirForwarder(tiles[view[libOrd[k]]].g)) allCards.push_back({ false, k });
+        if (!hideKefir || !isKefirForwarder(tiles[view[libOrd[k]]].g) || (cfg.playingTile && isActive(libOrd[k]))) allCards.push_back({ false, k });
     std::vector<std::pair<int,u64>> hb;                  // індекс у nros, час
     for (int k = 0; k < int(nros.size()); k++)
         for (const auto& e : allHb)
@@ -361,6 +360,10 @@ void App::buildAllCards() {
         if (cfg.sort == 1 && !a.hb && !b.hb) return a.index < b.index;
         return strcasecmp(cardName(a).c_str(), cardName(b).c_str()) < 0;
     });
+    // Запущене — перше за будь-якого порядку (cfg.playingTile). Обгортка «Onyx Box» місця не забирає
+    if (q.empty() && cfg.playingTile)
+        if (const auto it = std::find_if(allCards.begin(), allCards.end(), [&](CardRef r) { return cardActive(r) && !isAppSlot(r); }); it != allCards.end())
+            std::rotate(allCards.begin(), it, it + 1);
     std::vector<std::string> keys;
     keys.reserve(allCards.size());
     for (const auto& r : allCards) keys.push_back(cardKey(r));

@@ -118,7 +118,7 @@ void App::drawTop(float dt) {
     const float ps = pressScale("top"), ar = AV / 2 * ps;
     // ліва капсула: аватар, а коли гра запущена — він і «Грає» (обкладинка) на одній підкладці;
     // «острів» розгортає її праворуч під подію (повідомлення, завантаження оновлення), обкладинка лишається.
-    const bool playing = sys::game::active();
+    const bool playing = playingPill();
     std::string itext; int prog = -1;
     if (islandT > 0) { islandT -= dt; itext = islandMsg; }
     else if (update::status() == update::Downloading) { prog = std::clamp(update::progress(), 0, 100); itext = i18n::fmt("Оновлення · %d%%", prog); }
@@ -189,7 +189,7 @@ void App::drawDock() {
 }
 
 // Запущена гра — біля аватара: кругла обкладинка й «Грає» (підкладка спільна з аватаром). Фокус — переливна рамка.
-float App::playingWidth() { return 49 + textWidth(T("Грає"), 15, Medium) + 16; }   // обкладинка 34 з полями, відступ 10, текст, поле 16
+float App::playingWidth() { return 49 + textWidth(T("Грає"), 19, Semi) + 16; }   // обкладинка 34 з полями, відступ 10, текст, поле 16
 
 float App::drawPlaying(float x, float cy, float labelA) {
     const Playing run = playing();
@@ -198,7 +198,7 @@ float App::drawPlaying(float x, float cy, float labelA) {
     const float ccx = x + H / 2, cr = C / 2 * ps;
     if (run.icon && *run.icon) image(*run.icon, ccx - cr, cy - cr, 2 * cr, 2 * cr, cr);
     else { fillCircle(ccx, cy, cr, run.icon ? run.tint : rgb(C_ROW_HI)); if (!run.name.empty()) textCentered(firstLetter(run.name), 15, Semi, ccx, cy, INK); }
-    if (labelA > .01f) textMid(T("Грає"), 15, Medium, x + H / 2 + C / 2 + 10, cy, withA(INK, labelA));
+    if (labelA > .01f) textMid(T("Грає"), 19, Semi, x + H / 2 + C / 2 + 10, cy, withA(rgb(C_BAT_CHARGE), labelA));
     if (topOn(TopPlaying)) {
         const float g = 4 + FOCUS_W, fx = sx - g, fy = cy - sh / 2 - g, fw = sw + 2 * g, fh = sh + 2 * g;
         shimmerStroke(1.f, fx, fy, fw, fh, [&] { nvgRoundedRect(vg, fx + FOCUS_W / 2, fy + FOCUS_W / 2, fw - FOCUS_W, fh - FOCUS_W, fh / 2 - FOCUS_W / 2); });
@@ -215,7 +215,7 @@ void App::drawHints() {
     switch (zone) {
     case ZTop:
         add("B", T("Назад"));
-        if ((topSel == TopPlaying && sys::game::active()) || (topSel == TopKefir && kefirRunning())) { add("X", T("Закрити")); add("A", T("Продовжити")); }
+        if ((topSel == TopPlaying && topShown(TopPlaying)) || (topSel == TopKefir && kefirRunning())) { add("X", T("Закрити")); add("A", T("Продовжити")); }
         else add("A", topSel == TopAvatar ? T("Змінити профіль") : topSel == TopTabs ? T("Вибрати") : T("Відкрити"));
         break;
     case ZModal: add("B", T("Назад")); add("A", "OK"); break;
@@ -508,12 +508,14 @@ void App::drawCard(int tab, int pos, float tx, float ty, float w, float a, bool 
         fillRound(tx+6, ty+6, 26, 26, 7, withA(rgb(0x121212), a*.82f));
         icon(icons::Card, tx+19, ty+19, 19, withA(INK,a));
     }
-    if (card.hb ? activeNro(nros[card.index].path) : isActive(lv(card.index))) {   // запущена — чорна плашка «Грає» знизу, як на Switch 2
-        const float k = std::clamp(w / 216.f, .6f, 1.2f), fs = 15 * k, ph = 30 * k;
+    if (cfg.playingLabel && cardActive(card)) {   // запущена — чорна плашка «Грає» знизу, як на Switch 2
+        const float k = std::clamp(w / 216.f, .7f, 1.25f), ph = 42 * k, room = w - 32 * k;
         const std::string label = T("Грає");
-        const float pw = std::min(w - 16 * k, textWidth(label, int(fs), Medium) + 34 * k);
+        float fs = 24 * k;                                    // довге слово (інша мова) — дрібніше, але вміщається
+        if (const float tw = float(textWidth(label, int(fs), Semi)); tw > room) fs *= room / tw;
+        const float pw = std::min(w - 16 * k, textWidth(label, int(fs), Semi) + 36 * k);
         fillRound(tx + (w - pw) / 2, ty + w - ph - 10 * k, pw, ph, ph / 2, withA(rgb(0x000000), a * .78f));
-        textCentered(label, int(fs), Medium, tx + w / 2, ty + w - ph / 2 - 10 * k, withA(INK, a));
+        textCentered(label, int(fs), Semi, tx + w / 2, ty + w - ph / 2 - 10 * k, withA(rgb(C_BAT_CHARGE), a));
     }
     if (ring) gameRing(tx, ty, w, w, r, a, focusKey, dt);
 }
