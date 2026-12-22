@@ -1101,6 +1101,7 @@ void App::park() {
     }
     rebuildView();
     reloadGames();                                            // час у грі й порядок — оновляться, коли меню вже на екрані
+    sys::startScanNros(nros);                                 // поки меню не було на екрані, .nro могли додати, оновити чи видалити (Sphaira, FTP)
     statusTimer = 0;
     openStart(sys::homeFlags());
 }
