@@ -548,7 +548,7 @@ std::vector<u64> languages() {
 u64 language() { u64 c = 0; if (okSet) setGetSystemLanguage(&c); return c; }
 void setLanguage(u64 code) { if (okSetsys) setsysSetLanguageCode(code); }
 
-// Назви мов — мовою оболонки (у шрифті немає китайських, японських і корейських літер)
+// Назви мов — мовою оболонки
 std::string languageName(u64 code) {
     static const char* names[SetLanguage_Total] = {
         "Японська", "Англійська (США)", "Французька", "Німецька", "Італійська", "Іспанська", "Китайська (спрощена)",
