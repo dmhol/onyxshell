@@ -373,7 +373,7 @@ struct Ui {
     int row = 0, col = 0;
     std::vector<int> rows;
     float bright = .5f, vol = .5f, temp = 0;
-    bool wifi = true, bt = true, plane = false, autoB = false, charging = false;
+    bool wifi = true, bt = true, plane = false, autoB = false, charging = false, headset = false;
     int bars = 0; u32 pct = 100;
     s64 sdFree = 0, sdTotal = 0;
     std::string clock;
@@ -436,9 +436,11 @@ void buildRows() {
 }
 int colsOf(int row) { return row == RSys ? (cp.button ? 3 : 2) : 1; }
 
+bool headsetNow();                                                // нижче, поруч із вкладкою Bluetooth
 void refresh() {
     ui.bright = brightness(); ui.vol = volume(); ui.autoB = autoBrightness();
     ui.wifi = wifiOn(); ui.bt = btOn(); ui.plane = !ui.wifi && !ui.bt; ui.bars = wifiBars();
+    ui.headset = headsetNow();
     ui.pct = batteryPct(); ui.charging = charging();
     sdSpace(ui.sdFree, ui.sdTotal);
     ui.clock = clockNow();
@@ -537,6 +539,13 @@ void drawStatus(float right, float cy) {
             OvPen pen(conn && (p == 0 || ui.bars >= p + 1) ? INK : dim);
             icons::wifiPart(pen, p, x + 12, cy, 26);
         }
+    }
+    if (ui.headset && !ui.plane) {                                // навушники з Bluetooth: ліворуч від Wi-Fi
+        const float bx = x - 18, hx = x - 34;                     // bx — значок Bluetooth, hx — навушники
+        arc(hx, cy + 2, 7.5f, float(M_PI), 2 * float(M_PI), 2.2f, INK);
+        round(hx - 10, cy + 1, 5, 9, 2, INK); round(hx + 5, cy + 1, 5, 9, 2, INK);
+        ico(icons::Bluetooth, bx, cy, INK, .56f);
+        x -= 44;
     }
     x -= 14;
     text(ui.clock, 20, Semi, x, cy, INK, Right);
@@ -880,6 +889,16 @@ void btRefresh() {
     bt.row=0;
     if (keepRow) for (int i=0;i<int(bt.devs.size());++i) if (!memcmp(&bt.devs[i].addr,&keep,sizeof keep)) { bt.row=i+1; break; }
     if (!bt.row || bt.devs[bt.row-1].state!=BtState::Saved) bt.confirmForget=false;
+}
+// Підключені Bluetooth-навушники: для значка в рядку статусу. Коли вкладку відкрито — список уже свіжий; інакше коротка сесія btm:sys.
+bool headsetNow() {
+    if (!ui.bt) return false;
+    if (bt.ready) { for (const auto& d : bt.devs) if (d.state==BtState::Connected) return true; return false; }
+    if (!hosversionAtLeast(13,0,0) || !ports::exists("btm:sys") || R_FAILED(btmsysInitialize())) return false;
+    BtmAudioDevice list[8]{}; s32 n=0;
+    const bool on=R_SUCCEEDED(btmsysGetConnectedAudioDevices(list,8,&n)) && n>0;
+    btmsysExit();
+    return on;
 }
 void btEnter() { bt.open=true; bt.row=0; bt.first=0; bt.failed=false; bt.confirmForget=false; ui.dragRow=-1; ui.ringInit=false; btRefresh(); }
 void setTab(int t) {                                               // 0 панель, 1 музика, 2 Bluetooth
