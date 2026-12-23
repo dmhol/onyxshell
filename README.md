@@ -10,7 +10,7 @@ Onyx Shell replaces the Switch HOME menu. It looks calm: true black for OLED scr
 
 ![Library and navigation tabs](docs/library.png)
 
-*Edited screenshots of an earlier version. The covers, titles and profile icon are made up.*
+*Screenshots of 1.0.384. The covers, titles and profile icon are made up.*
 
 ## What it does
 
