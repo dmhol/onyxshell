@@ -3,6 +3,7 @@
 #include "haptics.hpp"
 #include "theme.hpp"
 #include "ports.hpp"
+#include "bt_audio.hpp"
 #include "i18n.hpp"
 #include <thread>
 #include <unordered_map>
@@ -77,8 +78,8 @@ static Thread g_statThread;
 // Колір рамки для onyxoverlay: пише фоновий потік. З «кольором від гри» він міняється майже на кожен рух по ряду,
 // а запис на SD у головному потоці — це пропущені кадри.
 static std::atomic<s64> g_accentWant{ -1 };
-static void flushAccent() { const s64 v = g_accentWant.exchange(-1); if (v >= 0) theme::write(unsigned(v & 0xFFFFFF), int(v >> 32) - 1); }
-void saveAccent(s64 colors) { g_accentWant = colors; }
+static void flushAccent() { const s64 v = g_accentWant.exchange(-1); if (v >= 0) theme::writeAccent(unsigned(v)); }
+void saveAccent(unsigned rgb) { g_accentWant = rgb; }
 static std::atomic<bool> g_parked{ false };
 static UEvent g_unparkEv;                                // меню знову показують: будить потік статусу
 static void statusLoop(void*) {
@@ -399,6 +400,7 @@ Net net() {
         n.bars = n.connected ? int(std::min<u32>(strength, 3)) : 0;
         if (type == NifmInternetConnectionType_Ethernet && n.connected) n.bars = 3;
     }
+    n.headset = !n.airplane && bluetoothEnabled() && btAudioConnected();
     return n;
 }
 

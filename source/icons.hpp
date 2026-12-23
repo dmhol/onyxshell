@@ -98,6 +98,12 @@ inline float battery(Pen& frame, Pen& level, Pen* bolt, Pen* boltEdge, float x, 
     return 54 * k;
 }
 
+// Bluetooth-навушники в рядку статусу: дуга й дві чашки
+inline void headset(Pen& pen, float cx, float cy) {
+    pen.arc(cx, cy + 2, 7.5f, 3.1415927f, 6.2831853f, 2.2f);
+    for (const float x : { cx - 7.5f, cx + 7.5f }) { const float cup[] = { x, cy + 3.5f, x, cy + 7.5f }; pen.poly(cup, 2, 5, false); }
+}
+
 // Wi-Fi — за стоковим значком (SVG 45×32): три суцільні частини. part: 0 — нижній сектор, 1 — середня дуга, 2 — зовнішня.
 // Рядок статусу малює частини окремо: світиться стільки, скільки рівнів сигналу.
 inline void wifiPart(Pen& pen, int part, float cx, float cy, float size) {

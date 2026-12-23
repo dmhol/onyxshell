@@ -1,6 +1,6 @@
 // Малювання головного екрана: верхній рядок, ряд ігор, меню-значки, підказки, бібліотека, блокування.
 #include "app.hpp"
-#include "icons.hpp"
+#include "nvg_pen.hpp"
 #include "covers.hpp"
 #include "lock_card.hpp"
 #include "lock_bg.hpp"
@@ -8,40 +8,6 @@
 #include "update.hpp"
 
 namespace ui {
-
-// Векторні значки (source/icons.hpp — ті самі, що в onyxoverlay) через nanovg.
-struct NvgPen : icons::Pen {
-    NVGcolor c;
-    explicit NvgPen(Color col) : c(nvgRGBA(col.r, col.g, col.b, col.a)) {}
-    void stroke(float w, int cap) { nvgStrokeWidth(vg, w); nvgStrokeColor(vg, c); nvgLineCap(vg, cap); nvgLineJoin(vg, NVG_ROUND); nvgStroke(vg); nvgLineCap(vg, NVG_BUTT); nvgLineJoin(vg, NVG_MITER); }
-    void poly(const float* xy, int n, float w, bool closed) override {
-        nvgBeginPath(vg); nvgMoveTo(vg, xy[0], xy[1]);
-        for (int i = 1; i < n; i++) nvgLineTo(vg, xy[2 * i], xy[2 * i + 1]);
-        if (closed) nvgClosePath(vg);
-        stroke(w, NVG_ROUND);
-    }
-    void arc(float cx, float cy, float r, float a0, float a1, float w) override {
-        nvgBeginPath(vg);
-        if (a1 - a0 >= 2 * NVG_PI - 1e-3f) nvgCircle(vg, cx, cy, r); else nvgArc(vg, cx, cy, r, a0, a1, NVG_CW);
-        stroke(w, NVG_ROUND);
-    }
-    void dot(float cx, float cy, float r) override { nvgBeginPath(vg); nvgCircle(vg, cx, cy, r); nvgFillColor(vg, c); nvgFill(vg); }
-    void bar(float x0, float y0, float x1, float y1, float w) override { nvgBeginPath(vg); nvgMoveTo(vg, x0, y0); nvgLineTo(vg, x1, y1); stroke(w, NVG_BUTT); }
-    void fill(const float* xy, int n) override {
-        nvgBeginPath(vg); nvgMoveTo(vg, xy[0], xy[1]);
-        for (int i = 1; i < n; i++) nvgLineTo(vg, xy[2 * i], xy[2 * i + 1]);
-        nvgClosePath(vg); nvgFillColor(vg, c); nvgFill(vg);
-    }
-    void fillPaths(const float* xy, const int* counts, const bool* hole, int nc) override {
-        nvgBeginPath(vg);
-        for (int k = 0, o = 0; k < nc; o += counts[k], k++) {
-            nvgMoveTo(vg, xy[2 * o], xy[2 * o + 1]);
-            for (int i = 1; i < counts[k]; i++) nvgLineTo(vg, xy[2 * (o + i)], xy[2 * (o + i) + 1]);
-            nvgClosePath(vg); nvgPathWinding(vg, hole[k] ? NVG_HOLE : NVG_SOLID);
-        }
-        nvgFillColor(vg, c); nvgFill(vg);
-    }
-};
 
 void App::icon(int i, float cx, float cy, float size, Color c) { NvgPen p(c); icons::draw(p, icons::Id(i), cx, cy, size); }
 
@@ -102,6 +68,12 @@ float App::drawStatus(float right, float cy, bool interactive, bool withClock) {
         }
     }
     if (interactive) hits.push_back({ { wx - 6, cy - 30, 36, 60 }, HTopIcon, 2, 0 });              // Wi-Fi -> Налаштування → Інтернет
+    if (nt.headset) {                                         // Bluetooth-навушники: ліворуч від Wi-Fi (такий самий значок, як в оверлеї)
+        const float hx = x - 20;
+        NvgPen pen(INK);
+        icons::headset(pen, hx, cy);
+        x -= 30;
+    }
     if (!withClock) return x;                                 // екран блокування: там свій великий годинник
     // годинник
     x -= 14;
@@ -124,10 +96,12 @@ void App::drawTop(float dt) {
     else if (update::status() == update::Downloading) { prog = std::clamp(update::progress(), 0, 100); itext = i18n::fmt("Оновлення · %d%%", prog); }
     const bool open = !itext.empty();
     islandA = approach(islandA, open ? 1.f : 0.f, dt, open ? 12.f : 8.f);
+    const bool hasUpdate = topShown(TopUpdate);
+    const float playW = playing ? playingWidth() : 0.f;
     constexpr float ISLAND_MAX = 240;                        // «острів» не ширший: довше — трикрапкою
     const float px = acx + AV / 2 + RING + 10, lead =   // +10: рамки фокуса аватара й «Грає» не заходять одна на одну
                  playing ? 49.f : 8.f + (prog >= 0 ? 16.f : 0.f);   // lead — до тексту (після обкладинки)
-    const float want = open ? std::min(ISLAND_MAX + (playing ? 41.f : 0.f), lead + textWidth(itext, 15, Medium) + 14) : playing ? playingWidth() : 0.f;
+    const float want = open ? std::min(ISLAND_MAX + (playing ? 41.f : 0.f), lead + textWidth(itext, 15, Medium) + 14) : playW + (hasUpdate ? updateWidth() : 0.f);
     islandW = approach(islandW, want, dt, 12);
     const float pw = islandW;
     if (pw > 1) backing(acx - AV / 2 - RING, acy - AV / 2 - RING, px + pw + 6 - (acx - AV / 2 - RING), AV + 2 * RING, AV / 2 + RING, 175);
@@ -140,6 +114,7 @@ void App::drawTop(float dt) {
     }
     hits.push_back({ { acx - AV / 2 - 8, acy - AV / 2 - 8, AV + 16, AV + 16 }, HTopItem, TopAvatar, 0 });
     if (playing && pw > 30) drawPlaying(px, acy, 1 - islandA);
+    if (hasUpdate && islandA < .99f) drawUpdate(px + playW, acy, (1 - islandA) * std::clamp(pw / std::max(1.f, want), 0.f, 1.f));
     if (islandA > .01f && pw > lead) {                       // текст «острова» — у межах капсули, що розгортається
         if (open) islandShown = itext;
         scissor(px, acy - 24, pw, 48);
@@ -188,25 +163,39 @@ void App::drawDock() {
     }
 }
 
+void App::pillRing(float cx, float cy, float w, float h, float a) {
+    w += 2 * (4 + FOCUS_W); h += 2 * (4 + FOCUS_W);
+    shimmerStroke(a, cx - w / 2, cy - h / 2, w, h, h / 2);
+}
+
 // Запущена гра — біля аватара: кругла обкладинка й «Грає» (підкладка спільна з аватаром). Фокус — переливна рамка.
 float App::playingWidth() { return 49 + textWidth(T("Грає"), 15, Medium) + 16; }   // обкладинка 34 з полями, відступ 10, текст, поле 16
 
 float App::drawPlaying(float x, float cy, float labelA) {
     const Playing run = playing();
     constexpr float H = 44, C = 34;
-    const float w = playingWidth(), ps = pressScale("playing"), sh = H * ps, sw = w * ps, sx = x + (w - sw) / 2;
+    const float w = playingWidth(), ps = pressScale("playing"), sh = H * ps, sw = w * ps;
     const float ccx = x + H / 2, cr = C / 2 * ps;
     if (run.icon && *run.icon) image(*run.icon, ccx - cr, cy - cr, 2 * cr, 2 * cr, cr);
     else { fillCircle(ccx, cy, cr, run.icon ? run.tint : rgb(C_ROW_HI)); if (!run.name.empty()) textCentered(firstLetter(run.name), 15, Semi, ccx, cy, INK); }
     if (labelA > .01f) textMid(T("Грає"), 15, Medium, x + H / 2 + C / 2 + 10, cy, withA(INK, labelA));
     if (topOn(TopPlaying)) {
-        const float g = 4 + FOCUS_W, fx = sx - g, fy = cy - sh / 2 - g, fw = sw + 2 * g, fh = sh + 2 * g;
-        shimmerStroke(1.f, fx, fy, fw, fh, fh / 2);
+        pillRing(x + w / 2, cy, sw, sh);
     }
     hits.push_back({ { x, cy - H / 2, w, H }, HTopItem, TopPlaying, 0 });
     return w;
 }
 
+// «Є оновлення»: висить, доки завантажену версію не встановлять. Перше торкання виділяє, друге (або A) відкриває вікно.
+float App::updateWidth() { return textWidth(T("Є оновлення"), 15, Medium) + 32; }
+
+void App::drawUpdate(float x, float cy, float a) {
+    constexpr float H = 44;
+    const float w = updateWidth(), ps = pressScale("topupdate");
+    textMid(T("Є оновлення"), 15, Medium, x + w / 2, cy, withA(INK, a * a), Center);
+    if (topOn(TopUpdate)) pillRing(x + w / 2, cy, w * ps, H * ps, a);
+    hits.push_back({ { x, cy - H / 2, w, H }, HTopItem, TopUpdate, 0 });
+}
 
 void App::drawHints() {
     struct Hint { const char* k; const char* l; };
@@ -226,7 +215,7 @@ void App::drawHints() {
             SetKind kd = sets[si].items[sj].kind;
             add("B", T("Назад"));
             if (kd == SChoice) add("← →", T("Змінити"));
-            else if (kd != SInfo && kd != SVersion) add("A", kd == SToggle ? T("Змінити") : "OK");
+            else if (kd != SInfo && kd != SVersion && kd != SNews && kd != SStatus) add("A", kd == SToggle ? T("Змінити") : "OK");
         }
         break;
     case ZLib:
@@ -799,7 +788,7 @@ void App::draw(float dt) {
         drawSettings(dt);
         drawHints();
         modalA = approach(modalA, zone == ZModal ? 1.f : 0.f, dt, 20);
-        drawModal();
+        drawModal(dt);
         char sig[64]; snprintf(sig, sizeof sig, "s%d:%d:%d:%d:%d", int(zone), si, sj, int(setInItems), mi);
         if (lastFocusSig != sig) {
             if (!lastFocusSig.empty()) { if (cfg.haptics) sys::vibrateTick(); if (zone == lastZone) snd::play(setInItems ? snd::Focus : snd::NaviFocus); }
@@ -821,7 +810,7 @@ void App::draw(float dt) {
 
     modalA = approach(modalA, zone == ZModal ? 1.f : 0.f, dt, 20);
     drawSettings(dt);
-    drawModal();
+    drawModal(dt);
 
     // вібрація на кожен рух вибору
     char sig[64]; snprintf(sig, sizeof sig, "%d:%d:%d:%d:%d", int(zone), mi, zone == ZLib ? cursorFor(libTab) : -1, zone == ZLib ? libTab : -1, zone == ZTop ? topSel : zone == ZMove ? tabPos(libTab) : -1);

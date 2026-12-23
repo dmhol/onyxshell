@@ -456,7 +456,7 @@ static bool g_gameComing = false;                          // гру попро�
 static bool g_lockNext = false;                            // наступне меню відкрити заблокованим
 
 // Поки меню стартує (~1 с) чи закривається (~0,7 с), на екрані нема нічого — чорне блимання. Тому перехід закриває onyxoverlay:
-// плавно накриває екран фоном меню, відповідає COVERED, і лише тоді гра чи меню йде з екрана; зникає, коли наступне вже видно.
+// плавно накриває екран чорним, відповідає COVERED, і лише тоді гра чи меню йде з екрана; зникає, коли наступне вже видно.
 enum CoverNext { CoverNothing, CoverMenu };
 static CoverNext g_coverNext = CoverNothing;
 static double g_coverBy = -1;

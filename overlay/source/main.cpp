@@ -28,6 +28,7 @@ using namespace style;
 #include "gfx.hpp"
 #include "ovln.hpp"
 #include "../../source/haptics.hpp"
+#include "../../source/bt_audio.hpp"
 #include "../../source/theme.hpp"
 #include "osnd.hpp"
 
@@ -133,8 +134,8 @@ namespace {
 const Col INK = rgb(style::C_INK), INK2 = rgb(style::C_INK2), INK3 = rgb(style::C_INK3);
 const Col PANEL = rgb(style::C_BG), CARD = rgb(style::C_ROW), CARD2 = rgb(style::C_ROW_HI), LINE = rgb(0xffffff, .06f);
 unsigned ACCENT_HEX = 0x6b9bff;
-int RING = -1;                                                   // колір рамки вибору звідти ж; −1 — різнокольорова
-Col ACCENT = rgb(0x6b9bff);                                     // колір акценту оболонки (theme.ini), читається при кожному відкритті
+bool WHEEL = false;                                              // рамка фокуса — різнокольорова (theme.ini)
+Col ACCENT = rgb(0x6b9bff);                                      // колір акценту оболонки (theme.ini), читається при кожному відкритті
 const Col DARK = rgb(style::C_INK_DARK), TRACK = rgb(style::C_TRACK), ON = rgb(style::C_INK);
 
 // ---------- пружина для анімацій ----------
@@ -151,15 +152,25 @@ struct Spring {
     bool moving(float target) const { return std::fabs(x - target) > .002f || std::fabs(v) > .01f; }
 };
 
-// ---------- мова: та сама, що в onyxshell (config.ini, lang=0 — українська, 1 — English) ----------
-int g_lang = 0;
-void loadLang() {
-    g_lang = 0;
-    if (FILE* f = fopen("sdmc:/config/onyxshell/config.ini", "r")) {
-        char line[128];
-        while (fgets(line, sizeof line, f)) if (!strncmp(line, "lang=", 5)) g_lang = atoi(line + 5);
-        fclose(f);
+// ---------- налаштування оболонки, потрібні панелі (config.ini) ----------
+struct Prefs {
+    int lang = 0;                                                 // 0 — українська, 1 — English
+    int haptics = 1, sounds = 1;
+    int music = 1, bt = 1;                                        // вкладки швидкого меню; «Панель» є завжди
+} prefs;
+void loadPrefs() {
+    prefs = {};
+    FILE* f = fopen("sdmc:/config/onyxshell/config.ini", "r");
+    if (!f) return;
+    const struct { const char* key; int* to; } keys[] = { { "lang", &prefs.lang }, { "haptics", &prefs.haptics }, { "sounds", &prefs.sounds }, { "qmusic", &prefs.music }, { "qbt", &prefs.bt } };
+    char line[512];
+    while (fgets(line, sizeof line, f)) {
+        char* eq = strchr(line, '=');
+        if (!eq) continue;
+        *eq = 0;
+        for (const auto& k : keys) if (!strcmp(line, k.key)) *k.to = atoi(eq + 1);
     }
+    fclose(f);
 }
 const char* T(const char* uk) {
     static const char* const EN[][2] = {
@@ -197,7 +208,7 @@ const char* T(const char* uk) {
     { "Передача на Switch", "Sending to Switch" }, { "Передача на ПК", "Sending to PC" }, { "Оновлення оболонки", "Shell update" },
     { "Натисни тричі", "Press any button 3 times" }, { "Готово", "Done" }, { "Помилка", "Failed" }, { " МБ", " MB" },
     };
-    if (g_lang != 1) return uk;
+    if (prefs.lang != 1) return uk;
     for (auto& e : EN) if (!strcmp(e[0], uk)) return e[1];
     return uk;
 }
@@ -311,24 +322,6 @@ int wifiBars() {                                                 // 0..3 — я�
 }
 u32 batteryPct() { u32 p = 100; if (okPsm) psmGetBatteryChargePercentage(&p); return p; }
 bool charging() { PsmChargerType c = PsmChargerType_Unconnected; if (okPsm) psmGetChargerType(&c); return c != PsmChargerType_Unconnected; }
-bool hapticsOn() {                                               // як в оболонці: config.ini haptics=
-    bool on = true;
-    if (FILE* f = fopen("sdmc:/config/onyxshell/config.ini", "r")) {
-        char line[128];
-        while (fgets(line, sizeof line, f)) if (!strncmp(line, "haptics=", 8)) on = atoi(line + 8) != 0;
-        fclose(f);
-    }
-    return on;
-}
-bool soundsOn() {                                                // як в оболонці: config.ini sounds=
-    bool on = true;
-    if (FILE* f = fopen("sdmc:/config/onyxshell/config.ini", "r")) {
-        char line[128];
-        while (fgets(line, sizeof line, f)) if (!strncmp(line, "sounds=", 7)) on = atoi(line + 7) != 0;
-        fclose(f);
-    }
-    return on;
-}
 bool btOn() { bool e = true; setsysGetBluetoothEnableFlag(&e); return e; }
 void setBt(bool on) { setsysSetBluetoothEnableFlag(on); }
 
@@ -374,7 +367,7 @@ struct Ui {
     int row = 0, col = 0;
     std::vector<int> rows;
     float bright = .5f, vol = .5f, temp = 0;
-    bool wifi = true, bt = true, plane = false, autoB = false, charging = false;
+    bool wifi = true, bt = true, plane = false, autoB = false, charging = false, headset = false;
     int bars = 0; u32 pct = 100;
     s64 sdFree = 0, sdTotal = 0;
     std::string clock;
@@ -384,7 +377,7 @@ struct Ui {
     bool power = false; int prow = 0;
     bool copy = false;                                            // вікно передачі файлів (Onyx Bridge)
     bool ringInit = false;
-    u64 ringTick = 0;                                             // коли востаннє повернули колесо рамки
+    u64 wheelTick = 0;                                            // коли востаннє малювали рамку фокуса
     std::vector<Hit> hits;
     int dragRow = -1;
 } ui;
@@ -438,9 +431,11 @@ void buildRows() {
 }
 int colsOf(int row) { return row == RSys ? (cp.button ? 3 : 2) : 1; }
 
+bool headsetNow();                                                // нижче, поруч із вкладкою Bluetooth
 void refresh() {
     ui.bright = brightness(); ui.vol = volume(); ui.autoB = autoBrightness();
     ui.wifi = wifiOn(); ui.bt = btOn(); ui.plane = !ui.wifi && !ui.bt; ui.bars = wifiBars();
+    ui.headset = headsetNow();
     ui.pct = batteryPct(); ui.charging = charging();
     sdSpace(ui.sdFree, ui.sdTotal);
     ui.clock = clockNow();
@@ -540,6 +535,12 @@ void drawStatus(float right, float cy) {
             icons::wifiPart(pen, p, x + 12, cy, 26);
         }
     }
+    if (ui.headset && !ui.plane) {                                // навушники з Bluetooth: ліворуч від Wi-Fi
+        const float hx = x - 20;                                  // без знака Bluetooth: при 100 % заряду годинник налазив би на вкладки
+        OvPen pen(INK);
+        icons::headset(pen, hx, cy);
+        x -= 30;
+    }
     x -= 14;
     text(ui.clock, 20, Semi, x, cy, INK, Right);
 }
@@ -548,8 +549,10 @@ void focusRing(float rt[5], bool has, float dt) {
     if (!has) return;
     if (!ui.ringInit) { for (int k = 0; k < 5; k++) ui.ring[k] = { rt[k], 0 }; ui.ringInit = true; }
     for (int k = 0; k < 5; k++) ui.ring[k].step(rt[k], dt, 5.5f, .62f);   // рамка їде на пружині, як у меню
-    roundStrokeShimmer(ui.ring[0].x, ui.ring[1].x, ui.ring[2].x, ui.ring[3].x, std::max(4.f, ui.ring[4].x), FOCUS_W,
-                       style::Wheel(armTicksToNs(armGetSystemTick()) / 1e9, RING));
+    const float x = ui.ring[0].x, y = ui.ring[1].x, w = ui.ring[2].x, h = ui.ring[3].x, r = std::max(4.f, ui.ring[4].x);
+    ui.wheelTick = armGetSystemTick();
+    if (WHEEL) roundStrokeWheel(x, y, w, h, r, FOCUS_W, armTicksToNs(ui.wheelTick) / 1e9);
+    else roundStrokeShimmer(x, y, w, h, r, FOCUS_W, ACCENT_HEX);
 }
 
 // ---------- вікно живлення (утримання кнопки живлення або значок на панелі): картка по центру екрана ----------
@@ -634,6 +637,9 @@ constexpr int BT_ROWS=9;                                          // прист�
 constexpr float BT_Y=72, BT_H=52, BT_STEP=56, BT_LIST_Y=BT_Y+BT_STEP+10;
 int curTab() { return bt.open ? 2 : player.open ? 1 : 0; }
 
+bool tabOn(int t) { return t==0 || (t==1 ? prefs.music : prefs.bt) != 0; }
+int stepTab(int d) { for (int t=curTab()+d;t>=0 && t<=2;t+=d) if (tabOn(t)) return t; return curTab(); }
+
 // Розкладка плеєра: одна картка (назва, хвиля-перемотка, кнопки), під нею гучність і список
 namespace pl {
 constexpr float CARD_Y=72, TITLE_Y=100, ARTIST_Y=124, SEEK_Y=166, TIME_Y=192, CTRL_Y=240, CARD_H=211;
@@ -658,7 +664,9 @@ void musicTab(bool open) {
 
 void drawTabs(float ox) {
     float x=ox+MX0;
+    if (!tabOn(1) && !tabOn(2)) return;                               // одна вкладка — перемикати нічого
     for (int i=0;i<3;++i) {
+        if (!tabOn(i)) continue;
         auto label=i==2 ? "Bluetooth" : i ? T("Музика") : T("Панель");
         const float width=textWidth(label,15,Semi)+22;
         if (i==curTab()) round(x,20,width,36,18,CARD2);
@@ -879,9 +887,15 @@ void btRefresh() {
     if (keepRow) for (int i=0;i<int(bt.devs.size());++i) if (!memcmp(&bt.devs[i].addr,&keep,sizeof keep)) { bt.row=i+1; break; }
     if (!bt.row || bt.devs[bt.row-1].state!=BtState::Saved) bt.confirmForget=false;
 }
+// Підключені Bluetooth-навушники: для значка в рядку статусу. Коли вкладку відкрито — список уже свіжий; інакше коротка сесія btm:sys.
+bool headsetNow() {
+    if (!ui.bt) return false;
+    if (bt.ready) { for (const auto& d : bt.devs) if (d.state==BtState::Connected) return true; return false; }
+    return btAudioConnected();
+}
 void btEnter() { bt.open=true; bt.row=0; bt.first=0; bt.failed=false; bt.confirmForget=false; ui.dragRow=-1; ui.ringInit=false; btRefresh(); }
 void setTab(int t) {                                               // 0 панель, 1 музика, 2 Bluetooth
-    if (t==curTab()) return;
+    if (t==curTab() || !tabOn(t)) return;
     if (bt.open) { bt.open=false; btClose(); }
     musicTab(t==1);
     if (t==2) btEnter();
@@ -1278,7 +1292,8 @@ void drawLaunch(float dt) {
 // Закриває гру ще до сну (чорним), на пробудженні малює годинник, дату, стан і «Натисни тричі» там само, де App::drawLock.
 struct LockUi {
     bool on = false, out = false;
-    bool plain = false, in = false;               // plain — лише фон меню: заслінка переходу гра ↔ меню; in — ще проявляється
+    bool plain = false, in = false;               // plain — без блокування: чорна заслінка переходу гра ↔ меню; in — ще проявляється
+    bool bg = false;                              // під plain — фон меню: щойно розблоковано, а меню ще стартує
     bool grab = false;                            // кнопки забрано в гри чи меню
     float a = 1;                                  // прозорість, коли проявляється чи зникає
     int n = 0; u64 key = 0;                       // скільки разів поспіль натиснуто ту саму кнопку
@@ -1299,7 +1314,7 @@ constexpr int LOCK_ROWS = 260 + lockcard::S + 32 + 80;
 void lockShow(bool hintOnly = false) {
     gfx::Part q[4]; int n = 0, row = 0;
     if (lk.px) for (auto& p : LOCK_PARTS) { q[n++] = { lk.px + size_t(row) * gfx::W * 4, gfx::W, p.h, p.x, p.y }; row += p.h; }
-    gfx::partsFrame(lk.a, lk.px || lk.plain ? menuBg : nullptr, q, n, hintOnly ? LOCK_PARTS[3].y : 0, hintOnly ? LOCK_PARTS[3].y + LOCK_PARTS[3].h : gfx::H);   // до пробудження — просто чорне
+    gfx::partsFrame(lk.a, lk.px || lk.bg ? menuBg : nullptr, q, n, hintOnly ? LOCK_PARTS[3].y : 0, hintOnly ? LOCK_PARTS[3].y + LOCK_PARTS[3].h : gfx::H);   // до пробудження — просто чорне
 }
 
 void lockLoad() {
@@ -1309,6 +1324,7 @@ void lockLoad() {
 }
 
 void lockDraw(bool hintOnly = false) {
+    if (!hintOnly) loadPrefs();                                   // мова й вібрація — поточні, а не з минулого відкриття панелі
     if (!lk.px) {
         lk.px = (u8*)malloc(size_t(gfx::W) * LOCK_ROWS * 4);
         lk.cover = (u8*)malloc(size_t(lockcard::S) * lockcard::S * 4);
@@ -1326,7 +1342,7 @@ void lockDraw(bool hintOnly = false) {
         if (okTime && R_SUCCEEDED(timeGetCurrentTime(TimeType_UserSystemClock, &now)) && R_SUCCEEDED(timeToCalendarTimeWithMyRule(now, &c, &ai))) {
             lk.clock = clockNow();
             text(lk.clock, 164, Semi, 60, gfx::centerOfTop(128, 164, Semi), INK);
-            text(dates::line(g_lang == 1, ai.wday, c.month, c.day), 28, Medium, 66, 344, INK2);
+            text(dates::line(prefs.lang == 1, ai.wday, c.month, c.day), 28, Medium, 66, 344, INK2);
         }
         if (lk.card) {
             constexpr int S = lockcard::S;
@@ -1345,14 +1361,14 @@ void lockDraw(bool hintOnly = false) {
 }
 
 void lockDrop() {
-    lk.on = lk.out = lk.status = lk.plain = lk.in = false; lk.n = 0; lk.key = 0; lk.a = 1;
+    lk.on = lk.out = lk.status = lk.plain = lk.bg = lk.in = false; lk.n = 0; lk.key = 0; lk.a = 1;
     free(lk.px); free(lk.cover); lk.px = lk.cover = nullptr; lk.card = false;
 }
 
 // true — розблоковано. Як у меню: тричі та сама кнопка, інша починає рахунок заново
 bool lockPress(u64 key) {
     if (key == lk.key) lk.n++; else { lk.key = key; lk.n = 1; }
-    if (hapticsOn()) haptics::tick();
+    if (prefs.haptics) haptics::tick();
     osnd::play(lk.n >= 3 ? snd::Decide : snd::Focus);
     lockDraw(true);
     return lk.n >= 3;
@@ -1410,8 +1426,8 @@ Act handleButtons(u64 down) {
         if (down & HidNpadButton_B) { osnd::play(snd::Back); return ActHide; }
         return ActNone;
     }
-    if (down & HidNpadButton_L) { setTab(std::max(0, curTab() - 1)); return ActNone; }
-    if (down & HidNpadButton_R) { setTab(std::min(2, curTab() + 1)); return ActNone; }
+    if (down & HidNpadButton_L) { setTab(stepTab(-1)); return ActNone; }
+    if (down & HidNpadButton_R) { setTab(stepTab(1)); return ActNone; }
     if (bt.open) { if ((down&HidNpadButton_B) && !bt.confirmForget) return ActHide; btKeys(down); return ActNone; }
     if (player.open) { if (down&HidNpadButton_B) return ActHide; musicKeys(down); return ActNone; }
     buildRows();
@@ -1442,7 +1458,7 @@ Act handleButtons(u64 down) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    loadLang();
+    loadPrefs();
     bootGuard();
     rotateLog("overlay");
     olog("onyxoverlay start (system overlay)");
@@ -1455,7 +1471,7 @@ int main(int argc, char** argv) {
     hiddenInput(true);
     lockLoad();
     { Result r = ovln::init(); olog("ovln:rcv 0x%X", r); }
-    { const bool ok = osnd::init(); osnd::g_enabled = soundsOn(); olog("sounds %s", ok ? "ok" : "off"); }
+    { const bool ok = osnd::init(); osnd::g_enabled = prefs.sounds; olog("sounds %s", ok ? "ok" : "off"); }
     const u64 started = armGetSystemTick(); bool guardReset = false;
 
     ports::Port pPanel, pPower, pToast, pCopy, pQuiet, pWoke, pBtSync, pLock, pLockEnd, pCover, pMenuBg;   // сигнали — source/ports.hpp
@@ -1474,7 +1490,7 @@ int main(int argc, char** argv) {
     const bool okPower = R_SUCCEEDED(hidsysAcquireSleepButtonEventHandle(&powerEv, false));
 
     bool lockTouch = false;
-    bool visible = false, closing = false, gfxOk = false, touching = false, buzz = true;
+    bool visible = false, closing = false, gfxOk = false, touching = false;
     float lastBright = -1; u64 brightPoll = 0, brightOwnAt = 0;
     float t0x = 0, t0y = 0, tx = 0, ty = 0;
     u64 lastTick = armGetSystemTick(), refreshTick = 0, shownAt = 0;
@@ -1482,10 +1498,10 @@ int main(int argc, char** argv) {
     std::string lastSig;
 
     auto prepare = [&] {                                          // мова, колір і вібрація — як в оболонці зараз
-        loadLang();
-        ACCENT_HEX = theme::readAccent(0x6b9bff); ACCENT = rgb(ACCENT_HEX); RING = theme::readRing();
-        buzz = hapticsOn();
-        osnd::g_enabled = soundsOn();
+        loadPrefs();
+        ACCENT_HEX = theme::readAccent(0x6b9bff); WHEEL = ACCENT_HEX & theme::WHEEL; ACCENT_HEX &= 0xFFFFFF; ACCENT = rgb(ACCENT_HEX);
+        if (!tabOn(curTab())) setTab(0);                        // вкладку вимкнули в налаштуваннях, поки вона була відкрита
+        osnd::g_enabled = prefs.sounds;
         if (!osnd::g_ok || osnd::g_clips.empty()) osnd::init();             // файл звуків з'являється після першого старту onyxshell
     };
     // Кнопки — лише нам, гра й меню їх не бачать. Звичайний шлях — стежити за HOME, як системне вікно; відмовила система —
@@ -1654,7 +1670,7 @@ int main(int argc, char** argv) {
                 lk.on = lk.plain = lk.in = true; lk.out = false; lk.at = now;
             } else {
                 // Розблоковано, а меню ще стартує: лишається сам фон
-                if (lk.on && !lk.plain && lk.n >= 3) { lockEnd(); lk.on = lk.plain = true; lk.at = now; lockShow(); }
+                if (lk.on && !lk.plain && lk.n >= 3) { lockEnd(); lk.on = lk.plain = lk.bg = true; lk.at = now; lockShow(); }
                 ports::knock(ports::COVERED);
             }
         }
@@ -1743,7 +1759,7 @@ int main(int argc, char** argv) {
             show(1);
         }
         if (pToast.knocked()) {      // нове сповіщення від onyxshell
-            loadLang();
+            loadPrefs();
             const std::string msg = loadToast();
             if (!msg.empty()) osd(1, 4, msg);
         }
@@ -1968,11 +1984,11 @@ int main(int argc, char** argv) {
         if (bt.open && !ui.power && !ui.copy) snprintf(sig,sizeof sig,"bt:%d",bt.row);
         else if (player.open && !ui.power && !ui.copy) snprintf(sig,sizeof sig,"music:%d:%d",player.row,player.col);
         const bool quiet=(player.open && !ui.power && !ui.copy) || lastSig.starts_with("music:");
-        if (buzz && player.tick && lastSig==sig) haptics::tick();
+        if (prefs.haptics && player.tick && lastSig==sig) haptics::tick();
         player.tick=false;
         if (lastSig != sig) {
             static int lastPow = -1;
-            if (!lastSig.empty()) { if (buzz) haptics::tick(); if (!quiet && int(ui.power) == lastPow) osnd::play(snd::Focus); }
+            if (!lastSig.empty()) { if (prefs.haptics) haptics::tick(); if (!quiet && int(ui.power) == lastPow) osnd::play(snd::Focus); }
             lastSig = sig; lastPow = int(ui.power);
         }
 
@@ -1980,16 +1996,21 @@ int main(int argc, char** argv) {
         if (armTicksToNs(now - refreshTick) > 1'000'000'000ULL) { refreshTick = now; refresh(); if (bt.open && !ui.power && !ui.copy) btRefresh(); dirty = true; }
         ostage("draw panel");
         ui.slide.step(1, dt, 3.8f, .9f);
-        // колесо рамки обертається завжди: досить 20 кадрів на секунду — панель малює процесор, а під нею гра
-        const bool turn = ui.ringInit && armTicksToNs(now - ui.ringTick) >= 48'000'000ULL;
-        if (turn) ui.ringTick = now;
-        if (dirty || turn || animating()) { drawCurrent(dt); dirty = false; }
-        else if (player.open && !ui.power && !ui.copy && armTicksToNs(now-player.waveTick)>=50'000'000ULL) {
-            auto v=music::view();
-            if (v.revision!=player.revision) drawMusic(dt,v,false);
-            else if (v.playing || player.amp>.01f) drawMusic(dt,v,true);   // після паузи хвиля ще випрямляється
-            else { player.waveTick=now; gfx::waitVsync(); }
-        } else gfx::waitVsync();
+        const auto due = [&](u64 since) { return armTicksToNs(now - since) >= 50'000'000ULL; };
+        bool shown = true;
+        if (dirty || animating()) { drawCurrent(dt); dirty = false; }
+        else {
+            shown = false;
+            if (player.open && !ui.power && !ui.copy && due(player.waveTick)) {
+                auto v=music::view();
+                if (v.revision!=player.revision) { drawMusic(dt,v,false); shown = true; }
+                else if (v.playing || player.amp>.01f) { drawMusic(dt,v,true); shown = true; }   // після паузи хвиля ще випрямляється
+                else player.waveTick=now;
+            }
+            // колесо рамки — 20 разів на секунду, і лише її пікселі: під панеллю йде гра
+            if (WHEEL && due(ui.wheelTick)) { ui.wheelTick = now; shown |= gfx::turnWheel(armTicksToNs(now) / 1e9); }
+        }
+        if (!shown) gfx::waitVsync();
     }
     return 0;
 }

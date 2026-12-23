@@ -58,6 +58,31 @@ std::string ellipsize(const std::string& s, int size, Weight w, int maxw) {
     return cache.emplace(std::move(key), ellipsizeRaw(s, size, w, maxw)).first->second;
 }
 
+// Вікна переносять свій текст щокадру, тож результат теж запам'ятовуємо
+std::vector<std::string> wrap(const std::string& s, int size, Weight w, int maxw, int maxLines) {
+    if (s.empty()) return {};
+    static std::unordered_map<std::string, std::vector<std::string>> cache;
+    std::string key = s;
+    key += '\x1f'; key += char(size); key += char(int(w)); key += std::to_string(maxw) + "/" + std::to_string(maxLines);
+    if (const auto it = cache.find(key); it != cache.end()) return it->second;
+    std::vector<std::string> out; std::string cur;
+    for (size_t i = 0; i < s.size();) {
+        const size_t e = std::min(s.find(' ', i), s.size());
+        if (e > i) {
+            const std::string word = s.substr(i, e - i), t = cur.empty() ? word : cur + " " + word;
+            if (!cur.empty() && textWidth(t, size, w) > maxw) { out.push_back(cur); cur = word; } else cur = t;
+        }
+        i = e + 1;
+    }
+    if (!cur.empty()) out.push_back(cur);
+    if (maxLines > 0 && int(out.size()) > maxLines) {
+        for (size_t k = maxLines; k < out.size(); k++) out[maxLines - 1] += " " + out[k];
+        out.resize(maxLines); out.back() = ellipsizeRaw(out.back(), size, w, maxw);
+    }
+    if (cache.size() > 256) cache.clear();
+    return cache.emplace(std::move(key), std::move(out)).first->second;
+}
+
 void text(const std::string& s0, int size, Weight w, float x, float y, Color c, Align a, int maxw) {
     if (s0.empty() || c.a == 0) return;
     const std::string s = maxw > 0 ? ellipsize(s0, size, w, maxw) : s0;

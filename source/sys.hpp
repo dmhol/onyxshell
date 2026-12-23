@@ -36,12 +36,12 @@ void refreshStats(std::vector<Game>& games, AccountUid user);
 struct Power { int percent = 0; bool charging = false; bool charger = false; bool docked = false; };
 Power power();
 
-struct Net { bool wifiEnabled = true; bool connected = false; int bars = 0; bool airplane = false; };   // airplane — Wi-Fi і Bluetooth вимкнені (як «Літак» у панелі)
+struct Net { bool wifiEnabled = true; bool connected = false; int bars = 0; bool airplane = false; bool headset = false; };   // airplane — Wi-Fi і Bluetooth вимкнені (як «Літак» у панелі); headset — підключені Bluetooth-навушники
 Net net();
 // Те саме для рядка статусу: останній знімок фонового потоку, без звернень до служб (головний цикл не чекає).
 Power powerNow();
 Net netNow();
-void saveAccent(s64 colors);              // акцент і рамка ((колір + 1) << 32, 0 — різнокольорова) для onyxoverlay — на SD у фоні
+void saveAccent(unsigned rgb);            // колір рамки для onyxoverlay — на SD у фоні
 
 struct Pads {
     bool handheld = true;                 // Joy-Con на консолі — нічого не показуємо

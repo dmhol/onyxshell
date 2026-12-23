@@ -52,7 +52,7 @@ bool App::bridgeTools(const std::string& op) {
             else if (hit.kind==HSetSec && i>=0 && i<int(sets.size())) label=sets[i].name;
             else if (hit.kind==HSetItem && zone==ZSet && i>=0 && i<int(sets[si].items.size())) label=sets[si].items[i].label;
             else if (hit.kind==HTopItem && i>=TopAvatar && i<=TopPower) {
-                static const char* const top[TopPower+1]={"Profile","Playing","Tabs","Album","Kefir Hub","Search","Settings","Power"};
+                static const char* const top[TopPower+1]={"Profile","Playing","Update","Tabs","Album","Kefir Hub","Search","Settings","Power"};
                 label=top[i];
             } else continue;
             char loc[96];
@@ -171,9 +171,6 @@ bool App::bridgeTools(const std::string& op) {
         modal.focus=mi=0;
         return done("Confirm HOME change and reboot on Switch");
     }
-    if (op=="system reboot") return confirm(T("Перезавантажити консоль?"),[this]{
-        powerDown(false);
-    });
     if (op=="system nfc_on" || op=="system nfc_off" || op=="system usb3_on" || op=="system usb3_off") {
         bool usb=op.starts_with("system usb3"), on=op.ends_with("_on");
         std::string label=usb?T("USB 3.0 у доку"):"NFC";

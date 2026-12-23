@@ -1,5 +1,6 @@
 // Інтерфейс Onyx Shell: головний цикл, повідомлення ядра, кнопки й дотики, ігри та вікна-дії.
 #include "app.hpp"
+#include "preset.hpp"
 #include "bridge.hpp"
 #include "update.hpp"
 #include "bridge_saves.hpp"
@@ -368,9 +369,22 @@ void App::startBridge() {
     notify(T("Не вдалося запустити Onyx Bridge"));
 }
 
-// hbmenu та інші .nro відкриває ядро, коли меню завмре; спершу дати дограти звук відкриття
+// Меню темніє до чорного. Його останній кадр система тримає на екрані, доки програма не намалює свій перший, тож він має бути чорний
+void App::fadeToBlack(float seconds) {
+    if (!gfx::ready()) return;
+    const u64 t0 = armGetSystemTick();
+    for (float a = 0; a < 1.f;) {
+        a = std::min(1.f, float(armTicksToNs(armGetSystemTick() - t0)) / 1e9f / seconds);
+        beginFrame();
+        if (a < 1.f) draw(0.f);
+        fillRect(0, 0, 1280, 720, rgb(0x000000, Uint8(255 * a)));
+        endFrame();
+    }
+}
+
+// hbmenu та інші .nro відкриває ядро, коли меню завмре; поки екран темніє, дограє звук відкриття
 void App::closeToLoader() {
-    svcSleepThread(350000000ULL);
+    fadeToBlack(.35f);
     sys::openLoader();
 }
 
@@ -637,6 +651,7 @@ void App::topAction(int item) {
     case TopPlaying:
         if (pending || !sys::game::active()) return;
         pressFx("playing", false); snd::play(snd::Resume); later([this] { resumeGame(); }, .16f); break;
+    case TopUpdate: pressFx("topupdate"); later([this] { openUpdate(); }); break;
     case TopAlbum: pressFx("topalbum", false); later([this] { dockAction(ActAlbum); }, .16f); break;
     case TopKefir: pressFx("topkefir", false); later([this] { dockAction(ActKefir); }, .16f); break;
     case TopSearch: pressFx("topsearch", false); later([this] { dockAction(ActSearch); }, .16f); break;
@@ -654,6 +669,12 @@ void App::press(u64 k) {
         if (modal.partConfirm && (k & HidNpadButton_B)) { cancelPart(); return; }
         if (modal.backToOptions && (k & HidNpadButton_B)) { snd::play(snd::Back); libraryOptions(); return; }
         if (k & HidNpadButton_B) { snd::play(snd::Back); launchUser = -1; closeModal(); return; }
+        if (!modal.news.empty() && (k & (HidNpadButton_AnyUp | HidNpadButton_AnyDown))) {   // ↑ ↓ гортають новинки, кнопки — ← →
+            const float to = std::clamp(newsTo + ((k & HidNpadButton_AnyDown) ? 100.f : -100.f), 0.f, choiceSwipe.limit);
+            if (to == newsTo) snd::play(snd::Limit);
+            newsTo = to;
+            return;
+        }
         const int n = int(modal.opts.size());
         const bool row = modal.pair || modal.people;
         const u64 prev = row ? HidNpadButton_AnyLeft : HidNpadButton_AnyUp, next = row ? HidNpadButton_AnyRight : HidNpadButton_AnyDown;
@@ -674,25 +695,25 @@ void App::press(u64 k) {
     if (zone == ZSet) {
         const int ns = int(sets.size()), ni = int(sets[si].items.size());
         navFollow = true;
-        auto pickSection = [&](int n) { if (n == si) return; si = n; sj = 0; setScroll = 0; buildSettings(); };
+        auto pickSection = [&](int n) { if (n == si) return; updatePage = false; si = n; sj = 0; setScroll = 0; buildSettings(); };
         if (!setInItems) {
             if (k & HidNpadButton_AnyUp) { if (si == 0) snd::play(snd::Limit); pickSection(std::max(0, si - 1)); }
             if (k & HidNpadButton_AnyDown) { if (si == ns - 1) snd::play(snd::Limit); pickSection(std::min(ns - 1, si + 1)); }
-            if ((k & (HidNpadButton_AnyRight | HidNpadButton_A)) && ni) { setInItems = true; sj = 0; }
+            if ((k & (HidNpadButton_AnyRight | HidNpadButton_A)) && ni) { setInItems = true; sj = firstItem(); }
             if (k & HidNpadButton_B) { snd::play(snd::Back); zone = ZTop; topSel = TopSettings; }   // назад — на шестерню, звідки прийшли
             return;
         }
-        if (k & HidNpadButton_AnyUp) sj = std::max(0, sj - 1);
+        if (k & HidNpadButton_AnyUp) sj = std::max(firstItem(), sj - 1);
         if (k & HidNpadButton_AnyDown) sj = std::min(ni - 1, sj + 1);
         const auto it = sets[si].items[sj].kind;
         if (k & HidNpadButton_AnyLeft) { if (it == SChoice) { pressFx("set" + std::to_string(sj), false); settingsChange(-1); } else setInItems = false; }
         if ((k & HidNpadButton_AnyRight) && it == SChoice) { pressFx("set" + std::to_string(sj), false); settingsChange(1); }
-        if ((k & HidNpadButton_A) && it != SInfo) {
+        if ((k & HidNpadButton_A) && it != SInfo && it != SNews && it != SStatus) {
             bool act = it == SAction;
             pressFx("set" + std::to_string(sj), act);
             if (act) later([this] { settingsChange(0); }); else settingsChange(0);
         }
-        if (k & HidNpadButton_B) { snd::play(snd::Back); setInItems = false; }
+        if (k & HidNpadButton_B) { snd::play(snd::Back); if (updatePage) closeUpdatePage(); else setInItems = false; }
         return;
     }
     if (k & HidNpadButton_Minus) {
@@ -764,7 +785,7 @@ void App::press(u64 k) {
         return;
     }
     if (zone == ZTop) {                                       // профіль · «Грає» · вкладки; док унизу
-        if (topSel == TopPlaying && !sys::game::active()) topSel = TopAvatar;   // гру закрили — пігулки вже немає
+        if (!topShown(topSel)) topSel = TopAvatar;            // гру закрили — пігулки вже немає
         if (k & (HidNpadButton_R | HidNpadButton_L)) {
             zone = ZLib;
             if (const int t = nextTab((k & HidNpadButton_R) ? 1 : -1); t >= 0) setLibTab(t);
@@ -974,7 +995,7 @@ void App::handleTap(float x, float y) {
             setInItems = true; sj = h.idx;
             if (sj < 0 || sj >= int(sets[si].items.size())) { sj=0; return; }
             const SetItem& it = sets[si].items[sj];
-            if (it.kind == SInfo) return;
+            if (it.kind == SInfo || it.kind == SNews) return;
             bool act = it.kind == SAction;
             pressFx("set" + std::to_string(sj), act);
             if (act) later([this] { settingsChange(0); }); else settingsChange(0);   // вибір: торкання відкриває список
@@ -1017,8 +1038,38 @@ void App::onMessage(u32 msg) {
     }
 }
 
+bool App::pickPreset() {
+    uint64_t size, at;
+    if (!preset::fileInfo(preset::kPath, size, at) || (size == presetSeen[0] && at == presetSeen[1])) return false;
+    const auto r = preset::read(cfg);
+    if (r != preset::Incomplete) { presetSeen[0] = size; presetSeen[1] = at; }   // недокопійований прочитаємо ще раз
+    if (r == preset::None) return false;
+    sys::log("settings.onyx: %s", r == preset::Applied ? "applied" : r == preset::Failed ? "could not write backgrounds" : "broken or still being copied");
+    if (r == preset::Incomplete) return false;
+    markDirty();
+    i18n::set(cfg.lang);
+    notify(r == preset::Applied ? T("Налаштування застосовано з файлу") : T("Не вдалося застосувати файл налаштувань"));
+    return r == preset::Applied;
+}
+
+void App::exportSettings() {
+    if (exportWorker.joinable()) return;
+    exportState = 1;
+    exportWorker = std::thread([this, copy = cfg] { sys::onCore(1); exportState = preset::write(copy, exportStamp) ? 2 : -1; });
+}
+
+void App::finishExport(bool wait) {
+    if (!exportWorker.joinable() || (!wait && exportState == 1)) return;
+    exportWorker.join();
+    const bool ok = exportState.exchange(0) == 2;
+    if (ok) { cfg.preset = exportStamp; markDirty(); }
+    else snd::play(snd::Error);
+    notify(ok ? T("Налаштування збережено у файл") : T("Не вдалося записати на SD-карту"));
+}
+
 void App::loadState() {
-    if (!cfg.load()) markDirty();                            // перший запуск: створити файл і теку фонів
+    if (!cfg.load()) { cfg.save(); markDirty(); }            // перший запуск: створити файл і теку фонів
+    pickPreset();
     sys::syncLockScreen(cfg.lockScreen);
     loadLaunchTimes();
     loadCollections();
@@ -1073,6 +1124,7 @@ static u64 shownTick = 0;
 void App::park() {
     const u64 from = armGetSystemTick();
     snd::fadeForClose();
+    if (resuming) fadeToBlack(.13f);                         // стільки ж проявляється чорна заслінка оверлея
     writeLockCard();
     if (bgOpen) closeBgPicker(false);
     if (zone == ZModal) closeModal();
@@ -1098,6 +1150,15 @@ void App::park() {
     if (sys::homeFlags() & homeipc::FlagGameFailed) {
         failedId = sys::homeArg();
         if (failedId == sys::kAppSlotId) failedGame = "Homebrew";
+    }
+    finishExport(true);                                       // інакше власний щойно записаний файл здався б новим
+    if (pickPreset()) {
+        snd::setEnabled(cfg.sounds);
+        sys::syncLockScreen(cfg.lockScreen);
+        rebuildTabOrder();
+        applyLibraryLayout();
+        mainTab = tabFromKey(cfg.mainTab);
+        refreshBgs();                                         // показаний фон змінить bgSync
     }
     rebuildView();
     reloadGames();                                            // час у грі й порядок — оновляться, коли меню вже на екрані
@@ -1192,7 +1253,8 @@ int App::run() {
         sys::stage("audio scan");
         if (audioReady && (asleep || !((zone == ZSet || (zone == ZModal && beforeModal == ZSet)) && sets[si].icon == icons::Bluetooth))) stopAudioScan();
         sys::stage("bridge allow");
-        if (bridge::active()) bridge::allow(zone != ZLock);         // на час сну Bridge і так зупинений (pauseNet)
+        // На час сну Bridge і так зупинений (pauseNet). З довірою — і за екрана блокування: інакше після перезавантаження з ПК не зайти
+        if (bridge::active()) { bridge::trust(cfg.bridgeTrust); bridge::allow(zone != ZLock || cfg.bridgeTrust); }
         if (asleep) {                                                // сон: жодних кадрів, лише повідомлення системи
             // Будить лише ядро — «прокинулись» (26) чи HOME; ввід під час сну не опитуємо
             sys::stage("asleep");
@@ -1241,6 +1303,7 @@ int App::run() {
         statusTimer -= dt;
         sys::stage("status");
         if (statusTimer <= 0) { updateStatus(); statusTimer = 1.f; }
+        finishExport(false);
         sys::stage("config save");
         if (dirty && (dirtyTimer -= dt) <= 0) { cfg.save(); dirty = false; }
 
@@ -1251,17 +1314,9 @@ int App::run() {
         }
         sys::stage("input");
         if (!bridge::saveBusy() && !resuming) input(dt);
-        if (bridge::active() && running && !asleep && zone != ZLock && !contentWorker.joinable()) bridgeInput(dt);
+        if (bridge::active() && running && !asleep && (zone != ZLock || cfg.bridgeTrust) && !contentWorker.joinable()) bridgeInput(dt);
         sys::vibrateUpdate();
-        if (nowSec() >= updateCheckAt && zone != ZLock) {      // нова версія на GitHub — одне сповіщення на версію
-            updateCheckAt = nowSec() + 5;
-            const std::string v = update::readyVersion();      // сповіщаємо, коли вже завантажено: лишається натиснути «Встановити»
-            if (!v.empty() && v != cfg.updateShown) {
-                cfg.updateShown = v; markDirty();
-                notify(i18n::fmt("Onyx Shell %s завантажено: Налаштування → Оболонка", v.c_str()));
-            }
-        }
-        if (int us = update::status() * 1000 + update::progress(); us != updateState) { updateState = us; if (zone == ZSet) buildSettings(); }
+        if (int us = update::status() * 1000 + update::progress(); us != updateState) { if (updatePage && us / 1000 != updateState / 1000) updateNews = update::news(i18n::get() == i18n::Uk ? "uk" : "en"); updateState = us; updateReady = update::readyVersion(); if (zone == ZSet) buildSettings(); }
 
         if (!running || sys::quitRequested()) continue;       // закриваємось (гра, Альбом, вимкнення) — без зайвого кадру
         sys::stage("prepare");
