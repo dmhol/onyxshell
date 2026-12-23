@@ -6,10 +6,11 @@
 #include <vector>
 
 namespace saves {
-struct Profile { u64 id; AccountUid uid; std::string game, user; };
-struct Copy { std::string path, date; };
-std::vector<Copy> list(const Profile& profile);
+struct Profile { u64 id; AccountUid uid; std::string game, user; u64 save=0; };   // save — збереження із SaveRef; 0 — знайти
 bool run(const Profile& profile,const std::string& restorePath);
+
+struct SaveRef { u64 game, save; AccountUid user; };
+std::vector<SaveRef> accountSaves();   // усі збереження профілів на консолі, за один прохід
 
 // Копія без вікон. stop обриває її за один блок: гра не відкриє збереження, поки воно відкрите тут.
 enum class Made { Copied, Unchanged, NoSave, Space, Stopped, Failed };
@@ -26,8 +27,9 @@ struct Found {
     Source source=Source::Other;
     bool automatic=false, broken=false;
 };
-std::vector<Found> all(const std::atomic<bool>& stop);
-bool removeCopy(const std::string& path);
+std::vector<Found> all(const std::atomic<bool>& stop,const std::vector<Found>& before);   // before — минулий список, щоб не відкривати ті самі архіви
+std::vector<Found> list(const Profile& profile);                    // копії однієї гри одного профілю
+bool removeCopies(const std::vector<std::string>& paths);           // false — якісь лишились
 
 std::set<u64> due();                   // ігри, які запускали, а копії ще не зроблено
 void setDue(u64 game,bool on);

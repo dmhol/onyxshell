@@ -21,7 +21,6 @@ SetItem option(const char* name, std::vector<std::string> labels, int current, s
     it.change = [current, n = int(it.opts.size()), change](int d) { change((current + d + n) % n); };
     return it;
 }
-bool sameUser(AccountUid a, AccountUid b) { return a.uid[0] == b.uid[0] && a.uid[1] == b.uid[1]; }
 }
 
 void App::deviceSettings() {

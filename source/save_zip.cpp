@@ -10,6 +10,7 @@
 #include <set>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <unordered_map>
 
 namespace saves {
 namespace {
@@ -32,14 +33,17 @@ std::string readText(const char* path) {
     return text;
 }
 std::mutex indexLock;
-saveindex::Index loadIndex() {
-    auto text=readText(indexPath);
-    if (text.empty()) text=readText((std::string(indexPath)+".new").c_str());   // обірвалось між видаленням і перейменуванням
-    return saveindex::parse(text);
+saveindex::Index& index() {               // читається раз: міняє його лише цей процес. Тільки під indexLock
+    static saveindex::Index x=[] {
+        auto text=readText(indexPath);
+        if (text.empty()) text=readText((std::string(indexPath)+".new").c_str());   // обірвалось між видаленням і перейменуванням
+        return saveindex::parse(text);
+    }();
+    return x;
 }
 template<class F> void changeIndex(F change) {
     std::lock_guard lock(indexLock);
-    auto x=loadIndex();
+    auto& x=index();
     const auto before=saveindex::format(x);
     change(x);
     const auto text=saveindex::format(x);
@@ -85,21 +89,11 @@ bool matches(const Profile& p,const FsSaveDataAttribute& a) {
         !a.save_data_index && !a.save_data_rank && !memcmp(&p.uid,&a.uid,sizeof p.uid);
 }
 bool metadata(const Profile& p,FsSaveDataExtraData& extra) {
-    FsSaveDataInfoReader reader{};
-    if (R_FAILED(fsOpenSaveDataInfoReader(&reader,FsSaveDataSpaceId_User))) return false;
-    FsSaveDataInfo info{};
-    s64 count=0;
-    bool ok=false;
-    while (R_SUCCEEDED(fsSaveDataInfoReaderRead(&reader,&info,1,&count)) && count==1) {
-        if (info.application_id!=p.id || info.save_data_type!=FsSaveDataType_Account ||
-            info.save_data_index || info.save_data_rank || memcmp(&info.uid,&p.uid,sizeof p.uid)) continue;
-        ok=R_SUCCEEDED(fsReadSaveDataFileSystemExtraDataBySaveDataSpaceId(&extra,sizeof extra,
-            FsSaveDataSpaceId_User,info.save_data_id)) && matches(p,extra.attr) && extra.data_size>0;
-        break;
-    }
-    fsSaveDataInfoReaderClose(&reader);
+    u64 save=p.save;
+    if (!save) for (const auto& s:accountSaves()) if (s.game==p.id && !memcmp(&s.user,&p.uid,sizeof p.uid)) save=s.save;
+    if (!save || R_FAILED(fsReadSaveDataFileSystemExtraDataBySaveDataSpaceId(&extra,sizeof extra,FsSaveDataSpaceId_User,save))) return false;
     memset(extra.unused,0,sizeof extra.unused);
-    return ok;
+    return matches(p,extra.attr) && extra.data_size>0;
 }
 bool readExtra(unzFile z,FsSaveDataExtraData& extra) {
     if (unzLocateFile(z,extraName,1)!=UNZ_OK && unzLocateFile(z,"/.dbi_save_extra",1)!=UNZ_OK) return false;
@@ -288,33 +282,16 @@ Made backup(FsFileSystem& fs,const Profile& p,const FsSaveDataExtraData& extra,i
 }
 } // namespace
 
-std::vector<Copy> list(const Profile& p) {
-    std::vector<Copy> out;
-    auto prefix=titleId(p.id)+"_A_";
-    auto base=std::string(root)+"/"+gameFolder(p);
-    DIR* parent=opendir(base.c_str());
-    if (!parent) return out;
-    while (auto day=readdir(parent)) {
-        if (strlen(day->d_name)!=8 || strspn(day->d_name,"0123456789")!=8) continue;
-        auto folder=base+"/"+day->d_name;
-        DIR* dir=opendir(folder.c_str());
-        if (!dir) continue;
-        while (auto entry=readdir(dir)) {
-            std::string name=entry->d_name;
-            if (name.size()!=39 || name.compare(0,19,prefix) || !name.ends_with("_0.zip")) continue;
-            auto d=name.substr(19,14);
-            if (d.find_first_not_of("0123456789")!=d.npos) continue;
-            auto path=folder+"/"+name;
-            auto z=unzOpen(path.c_str());
-            if (!z) continue;
-            if (owner(z,p)) out.push_back({path,d.substr(0,4)+"-"+d.substr(4,2)+"-"+d.substr(6,2)+
-                "  "+d.substr(8,2)+":"+d.substr(10,2)+":"+d.substr(12,2)});
-            unzClose(z);
-        }
-        closedir(dir);
-    }
-    closedir(parent);
-    std::sort(out.begin(),out.end(),[](auto& a,auto& b){return a.date>b.date;});
+std::vector<SaveRef> accountSaves() {
+    std::vector<SaveRef> out;
+    FsSaveDataInfoReader reader{};
+    if (R_FAILED(fsOpenSaveDataInfoReader(&reader,FsSaveDataSpaceId_User))) return out;
+    std::vector<FsSaveDataInfo> info(32);
+    for (s64 n=0;R_SUCCEEDED(fsSaveDataInfoReaderRead(&reader,info.data(),info.size(),&n)) && n>0;)
+        for (s64 i=0;i<n;++i)
+            if (info[i].save_data_type==FsSaveDataType_Account && !info[i].save_data_index && !info[i].save_data_rank)
+                out.push_back({info[i].application_id,info[i].save_data_id,info[i].uid});
+    fsSaveDataInfoReaderClose(&reader);
     return out;
 }
 
@@ -342,7 +319,7 @@ Made copy(const Profile& p,int keepDays,const std::atomic<bool>& stop) {
     if (!p.id || !accountUidIsValid(&p.uid) || !metadata(p,extra)) return Made::NoSave;
     {
         std::lock_guard lock(indexLock);
-        const auto x=loadIndex();
+        const auto& x=index();
         const auto it=x.last.find(keyOf(p));
         if (it!=x.last.end() && it->second.commit==extra.commit_id && access(it->second.path.c_str(),F_OK)==0) return Made::Unchanged;
     }
@@ -358,7 +335,9 @@ Made copy(const Profile& p,int keepDays,const std::atomic<bool>& stop) {
 }
 
 namespace {
-void walk(const std::string& dir,int depth,Source source,const std::atomic<bool>& stop,std::vector<Found>& out) {
+using Known=std::unordered_map<std::string,const Found*>;
+// Архів, який уже відкривали (той самий файл того самого розміру), удруге не відкриваємо
+void walk(const std::string& dir,int depth,Source source,const std::atomic<bool>& stop,const Known& known,std::vector<Found>& out) {
     DIR* d=opendir(dir.c_str());
     if (!d) return;
     std::vector<std::string> dirs;
@@ -373,7 +352,9 @@ void walk(const std::string& dir,int depth,Source source,const std::atomic<bool>
         f.game=name.game; f.type=name.type; f.date=name.date; f.path=path; f.source=source; f.size=u64(st.st_size);
         const auto day=path.rfind('/'), game=path.rfind('/',day-1);           // <гра>/<день>/<файл>
         if (const auto from=path.rfind('/',game-1); from!=path.npos) f.folder=path.substr(from+1,game-from-1);
-        if (auto z=unzOpen(path.c_str())) {
+        if (const auto it=known.find(path); it!=known.end() && it->second->size==f.size) {
+            f.user=it->second->user; f.broken=it->second->broken;
+        } else if (auto z=unzOpen(path.c_str())) {
             FsSaveDataExtraData extra{};
             if (readExtra(z,extra) && extra.attr.application_id==f.game && extra.attr.save_data_type==FsSaveDataType_Account) f.user=extra.attr.uid;
             unzClose(z);
@@ -381,41 +362,52 @@ void walk(const std::string& dir,int depth,Source source,const std::atomic<bool>
         out.push_back(std::move(f));
     }
     closedir(d);
-    if (depth>1) for (const auto& sub:dirs) if (!stop) walk(sub,depth-1,source,stop,out);
+    if (depth>1) for (const auto& sub:dirs) if (!stop) walk(sub,depth-1,source,stop,known,out);
 }
+void newestFirst(std::vector<Found>& v) { std::sort(v.begin(),v.end(),[](const Found& a,const Found& b) { return a.date>b.date; }); }
 }
 
-std::vector<Found> all(const std::atomic<bool>& stop) {
+std::vector<Found> all(const std::atomic<bool>& stop,const std::vector<Found>& before) {
+    Known known;
+    for (const auto& f:before) known[f.path]=&f;
     std::vector<Found> out;
-    walk(root,3,Source::Other,stop,out);
-    walk("sdmc:/switch/DBI/saves",3,Source::Dbi,stop,out);
-    walk("sdmc:/DBISaves",3,Source::Dbi,stop,out);
+    walk(root,3,Source::Other,stop,known,out);
+    for (const char* dbi:{"sdmc:/switch/DBI/saves","sdmc:/DBISaves"}) walk(dbi,3,Source::Dbi,stop,known,out);
+
+    std::unordered_map<std::string,bool> own;                                 // файл — чи автокопія
+    { std::lock_guard lock(indexLock); for (const auto& f:index().files) own[f.path]=f.automatic; }
     const auto kefir=readText("sdmc:/config/kefir/autobackup.txt");           // «<збереження> <позначка> <файл>»
-    saveindex::Index x;
-    { std::lock_guard lock(indexLock); x=loadIndex(); }
     for (auto& f:out) {
-        for (const auto& own:x.files) if (own.path==f.path) { f.source=Source::Onyx; f.automatic=own.automatic; }
-        if (f.source==Source::Other && kefir.find(" "+f.path.substr(5)+"\n")!=kefir.npos) { f.source=Source::KefirAuto; f.automatic=true; }
+        if (const auto it=own.find(f.path); it!=own.end()) { f.source=Source::Onyx; f.automatic=it->second; }
+        else if (f.source==Source::Other && kefir.find(" "+f.path.substr(5)+"\n")!=kefir.npos) { f.source=Source::KefirAuto; f.automatic=true; }
     }
-    std::sort(out.begin(),out.end(),[](const Found& a,const Found& b) { return a.date>b.date; });
+    newestFirst(out);
     return out;
 }
 
-bool removeCopy(const std::string& path) {
-    if (!saveindex::parseName(path) || !dropFile(path)) return false;
-    changeIndex([&](saveindex::Index& x) { saveindex::forget(x,path); });
-    return true;
+std::vector<Found> list(const Profile& p) {
+    std::vector<Found> out;
+    walk(std::string(root)+"/"+gameFolder(p),2,Source::Other,false,{},out);
+    std::erase_if(out,[&](const Found& f) { return f.game!=p.id || f.type!='A' || memcmp(&f.user,&p.uid,sizeof p.uid); });
+    newestFirst(out);
+    return out;
+}
+
+bool removeCopies(const std::vector<std::string>& paths) {
+    std::vector<std::string> gone;
+    for (const auto& path:paths) if (saveindex::parseName(path) && dropFile(path)) gone.push_back(path);
+    changeIndex([&](saveindex::Index& x) { for (const auto& path:gone) saveindex::forget(x,path); });
+    return gone.size()==paths.size();
 }
 
 std::set<u64> due() {
     std::lock_guard lock(indexLock);
-    const auto x=loadIndex();
-    return {x.due.begin(),x.due.end()};
+    return {index().due.begin(),index().due.end()};
 }
 void setDue(u64 game,bool on) { changeIndex([&](saveindex::Index& x) { if (on) x.due.insert(game); else x.due.erase(game); }); }
 bool excluded(u64 game) {
     std::lock_guard lock(indexLock);
-    return loadIndex().off.count(game)>0;
+    return index().off.count(game)>0;
 }
 void setExcluded(u64 game,bool on) { changeIndex([&](saveindex::Index& x) { if (on) x.off.insert(game); else x.off.erase(game); }); }
 } // namespace saves

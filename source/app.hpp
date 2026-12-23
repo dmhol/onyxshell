@@ -32,6 +32,8 @@ using namespace gfx;
 
 namespace ui {
 std::string spaceLabel(u64 size);
+std::string whenText(const std::string& stamp);              // РРРРММДДггххсс → «24 грудня, 01:13» (backups.cpp)
+inline bool sameUser(AccountUid a, AccountUid b) { return a.uid[0] == b.uid[0] && a.uid[1] == b.uid[1]; }
 
 // ---------- палітра й розміри (як у макеті) ----------
 // текст і значки — ті самі сірі, що в оверлеї (style.hpp)
@@ -168,17 +170,17 @@ private:
     enum class SaveAction { None, List, Backup, Restore };
     SaveAction saveAction=SaveAction::None;
     saves::Profile saveProfile{};
-    std::vector<saves::Copy> saveCopies;
+    std::vector<saves::Found> saveCopies;
     void chooseSaves();
     void saveJob(SaveAction action,std::string path={});
-    void confirmRestore(const saves::Copy& copy,std::function<void()> back);
+    void confirmRestore(const saves::Found& copy,std::function<void()> back);
 
     // --- резервні копії збережень (backups.cpp) ---
     std::set<u64> savesDue;                                  // у ці ігри грали, а копії ще немає
     std::thread copyWorker, scanWorker;                      // робить копії; збирає список копій для розділу
     std::atomic<bool> copyStop{false}, copyDone{false}, copySpace{false}, scanStop{false}, scanDone{false};
-    std::atomic<int> copyAt{0}, copyMade{0};
-    int copyTotal=0, copyShown=0;
+    std::atomic<int> copyAt{0}, copyTotal{0}, copyMade{0};
+    int copyShown=0;
     bool copyEvery=false, copiesValid=false;                 // copyEvery — на прохання, для всіх ігор
     float copyIdle=0;
     std::string copyFailed;                                  // ці два пише лише потік, читають після join
@@ -186,6 +188,8 @@ private:
     std::vector<saves::Found> copies, scanResult;
     u64 copyGame=0; int copyRow=0;                           // відкрита сторінка гри й пункт, з якого її відкрили
     void startCopies(const std::set<u64>& ids,bool every);
+    void copyGames(const std::vector<std::pair<u64,std::string>>& games,const std::vector<std::pair<AccountUid,std::string>>& people,int days);   // у потоці
+    std::string copyProgress() const { return copyTotal ? std::to_string(copyAt)+" / "+std::to_string(copyTotal) : "…"; }
     void stopCopies();
     void finishCopies();
     void markSaveDue(u64 id);
@@ -231,6 +235,7 @@ private:
     std::vector<std::pair<Rect, u64>> hintHits;
 
     // анімації
+    Spring dockPop{ 1.f, 0.f }, dockGrow[5] = { { 1 }, { 1 }, { 1 }, { 1 }, { 1 } }; int dockFocus = -1, dockMove = -1; float dockMoveT = 0;   // док: рамка, ріст значків, чий рух триває
     Spring ringPop{ 1.f, 0.f }; int ringFor = -1;      // «підскок» рамки при зміні вибраної гри (ряд і бібліотека)
     void askCloseGame();
     float drawStatus(float right, float cy, bool interactive, bool withClock);
@@ -835,7 +840,7 @@ private:
     // --- малювання ---
     void draw(float dt);
     void drawTop(float dt);
-    void drawDock();                                      // пігулка значків по центру внизу
+    void drawDock(float dt);                              // пігулка значків по центру внизу
     void backing(float x, float y, float w, float h, float r, int alpha = 110);   // підкладка капсул (лівий «острів» — темніший)
     float tabsA = 0, tabsShowAt = -10;                    // вкладки видно, поки ними користуються (L/R, стік на них), далі ховаються
     float drawPlaying(float x, float cy, float labelA);   // «Грає» біля аватара: обкладинка запущеної гри; дотик — назад у гру

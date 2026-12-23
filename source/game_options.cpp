@@ -205,15 +205,15 @@ void App::saveList() {
     m.sub=saveProfile.game+" · "+saveProfile.user;
     m.opts.push_back({T("Створити резервну копію"),"",false,[this]{saveJob(SaveAction::Backup);}});
     for (auto& copy:saveCopies) {
-        m.opts.push_back({copy.date,T("Відновити"),false,[this,copy] { confirmRestore(copy,[this]{saveList();}); }});
+        m.opts.push_back({whenText(copy.date),T("Відновити"),false,[this,copy] { confirmRestore(copy,[this]{saveList();}); }});
     }
     openModal(std::move(m));
 }
 
-void App::confirmRestore(const saves::Copy& copy,std::function<void()> back) {
+void App::confirmRestore(const saves::Found& copy,std::function<void()> back) {
     Modal ask;
     ask.title=T("Замінити збереження резервною копією?");
-    ask.sub=saveProfile.game+" · "+saveProfile.user+" · "+copy.date+" · "+T("Поточний прогрес спершу буде збережено окремо.");
+    ask.sub=saveProfile.game+" · "+saveProfile.user+" · "+whenText(copy.date)+" · "+T("Поточний прогрес спершу буде збережено окремо.");
     ask.pair=true; ask.focus=0;
     ask.opts={{T("Скасувати"),"",false,std::move(back)},
         {T("Відновити"),"",true,[this,copy]{saveJob(SaveAction::Restore,copy.path);}}};
@@ -230,9 +230,11 @@ void App::finishContent() {
         if (zone==ZModal) closeModal();
         if (action!=SaveAction::List) invalidateCopies();
         if (zone==ZSet) buildSettings();
-        if (action!=SaveAction::List)
+        if (action!=SaveAction::List) {
+            sys::log("save %s %016lX: %s",action==SaveAction::Restore ? "restore" : "copy",saveProfile.id,contentResult==Status::Done ? "ok" : "FAILED");
             notify(contentResult!=Status::Done ? T("Помилка збереження") :
                 action==SaveAction::Restore ? T("Збереження відновлено") : T("Резервну копію створено"));
+        }
         return;
     }
     invalidateSizes();

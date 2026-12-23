@@ -138,28 +138,56 @@ void App::backing(float x, float y, float w, float h, float r, int alpha) {
     fillRound(x, y, w, h, r, own ? rgb(own) : rgb(0x000000, Uint8(alpha)));
 }
 
+// Рух значка доку, коли на нього прийшов фокус, як у стоковому HOME; t — секунди від початку. Завжди згасає до спокою.
+constexpr float DOCK_MOVE = 1.5f;
+struct Motion { float rot = 0, dy = 0, scale = 1; };
+static Motion dockMotion(int icon, float t) {
+    const auto hop = [t](float len) { return std::sin(std::min(t / len, 1.f) * NVG_PI); };   // один плавний горбик
+    switch (icon) {
+    case icons::Album:    return { -.22f * std::exp(-7 * t) * std::cos(14 * t), 0, 1 + .08f * std::exp(-6 * t) };   // нахил і вирівнювання
+    case icons::Kefir: case icons::Homebrew: return { 0, -6 * hop(.32f), 1 + .06f * std::exp(-6 * t) };             // підстрибує
+    case icons::Search:   return { .35f * std::exp(-5 * t) * std::sin(18 * t) };                                    // лупа погойдується
+    case icons::Settings: { const float u = std::min(t / .55f, 1.f) - 1; return { NVG_PI / 4 * u * u * (2.70158f * u + 1.70158f) }; }   // на зубець (45°) з перельотом
+    case icons::Power:    return { 0, 4 * hop(.3f) };                                                              // «кивок» униз
+    }
+    return {};
+}
+
 // Док — пігулка по центру під сіткою (кнопки як на класичному Switch, але однією капсулою, як решта меню). Стіком: ↓ з нижнього ряду (окремим натисканням) —
-// на кнопку під вибраною плиткою, ↑ — назад у сітку.
-void App::drawDock() {
+// на кнопку під вибраною плиткою, ↑ — назад у сітку. Рамка не їде між кнопками, а вистрибує на новій і пружинисто сідає.
+void App::drawDock(float dt) {
     constexpr float B = 72, P = 8, H = 64, Y = 624;          // над підказками (центр 688) з проміжком 20
-    int items[5], ico[5]; const char* keys[5]; int n = 0;
-    auto add = [&](int item, int ic, const char* key) { if (topShown(item)) { items[n] = item; ico[n] = ic; keys[n] = key; n++; } };
-    add(TopAlbum, icons::Album, "topalbum");
-    add(TopKefir, kefir ? icons::Kefir : icons::Homebrew, "topkefir");
-    add(TopSearch, icons::Search, "topsearch");
-    add(TopSettings, icons::Settings, "topset");
-    add(TopPower, icons::Power, "toppower");
-    const float w = n * B + 2 * P, x0 = 640 - w / 2;
-    backing(x0, Y - H / 2, w, H, H / 2);
-    for (int k = 0; k < n; k++) {
-        const float cx = x0 + P + k * B + B / 2;
-        dockX[items[k]] = cx;
-        icon(ico[k], cx, Y, 32 * pressScale(keys[k]), INK);
-        if (topOn(items[k])) {
-            const float fr = H / 2 - 4 + FOCUS_W;
+    struct Button { int item, icon; const char* key; };
+    const Button buttons[] = { { TopAlbum, icons::Album, "topalbum" }, { TopKefir, kefir ? icons::Kefir : icons::Homebrew, "topkefir" },
+                               { TopSearch, icons::Search, "topsearch" }, { TopSettings, icons::Settings, "topset" }, { TopPower, icons::Power, "toppower" } };
+    int n = 0;
+    for (const auto& b : buttons) n += topShown(b.item);
+    const float w = n * B + 2 * P;
+    float cx = 640 - w / 2 + P + B / 2;
+    backing(640 - w / 2, Y - H / 2, w, H, H / 2);
+
+    const int focus = zone == ZTop && topSel >= TopAlbum ? topSel : -1;
+    if (focus != dockFocus && focus >= 0) { dockPop = { 1.28f, 0.f }; dockMove = focus; dockMoveT = 0; }
+    dockFocus = focus;
+    dockPop.step(1.f, dt, 6.f, .42f);
+    dockMoveT = std::min(dockMoveT + dt, DOCK_MOVE);
+    for (int k = 0; k < int(std::size(buttons)); k++) {
+        const Button& b = buttons[k];
+        if (!topShown(b.item)) continue;
+        const bool on = b.item == focus;
+        dockGrow[k].step(on ? 1.06f : 1.f, dt, 6.5f, .4f);
+        const float ps = pressScale(b.key);
+        const Motion m = b.item == dockMove && dockMoveT < DOCK_MOVE ? dockMotion(b.icon, dockMoveT) : Motion{};
+        if (m.rot != 0) { nvgSave(vg); nvgTranslate(vg, cx, Y); nvgRotate(vg, m.rot); nvgTranslate(vg, -cx, -Y); }
+        icon(b.icon, cx, Y + m.dy, 32 * ps * dockGrow[k].x * m.scale, INK);
+        if (m.rot != 0) nvgRestore(vg);
+        if (on) {
+            const float fr = (H / 2 - 4 + FOCUS_W) * dockPop.x * ps;
             shimmerStroke(1.f, cx - fr, Y - fr, 2 * fr, 2 * fr, fr);
         }
-        hits.push_back({ { cx - B / 2, Y - H / 2, B, H }, HTopItem, items[k], 0 });
+        dockX[b.item] = cx;
+        hits.push_back({ { cx - B / 2, Y - H / 2, B, H }, HTopItem, b.item, 0 });
+        cx += B;
     }
 }
 
@@ -806,7 +834,7 @@ void App::draw(float dt) {
     drawLibrary(dt);
     drawTop(dt);
     drawHints();
-    drawDock();
+    drawDock(dt);
 
     modalA = approach(modalA, zone == ZModal ? 1.f : 0.f, dt, 20);
     drawSettings(dt);
