@@ -260,9 +260,11 @@ void App::startGame(int idx) {
         return;
     }   // що відкриє onyxloader у слоті гри
     writeLockBg();
+    stopCopies();                                         // гра не відкриє збереження, поки його копіюють
     int r = sys::game::start(gid, g.startupUser, uid);
     resuming = r > 0;
     if (r > 0) {                                          // гру створено: закриваємось, і ядро її стартує
+        markSaveDue(gid);                                 // записано на SD: копія буде й після вимкнення посеред гри
         if (gid != sys::kAppSlotId) touchLaunch(gameKey(gid));   // .nro запам'ятовує openNro
         else {
             runningNro = appNro;
@@ -426,6 +428,7 @@ void App::powerScreen(bool off) {
 // і відповідаємо на прохання закритися; якщо послідовність застрягла — пряме bpc.
 void App::powerDown(bool off) {
     if (contentWorker.joinable()) { notify(T("Не вимикай консоль і не виймай SD-карту.")); return; }
+    stopCopies();
     cfg.save();
     powerScreen(off);
     if (!sys::powerSequence(off)) return;
@@ -695,7 +698,7 @@ void App::press(u64 k) {
     if (zone == ZSet) {
         const int ns = int(sets.size()), ni = int(sets[si].items.size());
         navFollow = true;
-        auto pickSection = [&](int n) { if (n == si) return; updatePage = false; si = n; sj = 0; setScroll = 0; buildSettings(); };
+        auto pickSection = [&](int n) { if (n == si) return; updatePage = false; copyGame = 0; si = n; sj = 0; setScroll = 0; buildSettings(); };
         if (!setInItems) {
             if (k & HidNpadButton_AnyUp) { if (si == 0) snd::play(snd::Limit); pickSection(std::max(0, si - 1)); }
             if (k & HidNpadButton_AnyDown) { if (si == ns - 1) snd::play(snd::Limit); pickSection(std::min(ns - 1, si + 1)); }
@@ -713,7 +716,7 @@ void App::press(u64 k) {
             pressFx("set" + std::to_string(sj), act);
             if (act) later([this] { settingsChange(0); }); else settingsChange(0);
         }
-        if (k & HidNpadButton_B) { snd::play(snd::Back); if (updatePage) closeUpdatePage(); else setInItems = false; }
+        if (k & HidNpadButton_B) { snd::play(snd::Back); if (updatePage) closeUpdatePage(); else if (copyGame) closeGameCopies(); else setInItems = false; }
         return;
     }
     if (k & HidNpadButton_Minus) {
@@ -1073,6 +1076,7 @@ void App::loadState() {
     sys::syncLockScreen(cfg.lockScreen);
     loadLaunchTimes();
     loadCollections();
+    if (cfg.saveCopies) savesDue = saves::due();
     rebuildTabOrder();                                       // файлу колекцій може й не бути
     applyLibraryLayout();
     mainTab = tabFromKey(cfg.mainTab); libTab = mainTab;
@@ -1123,6 +1127,7 @@ static u64 shownTick = 0;
 // Усе, що чіпає звук і відеокарту, — до parkUntilShown(): після нього екран переходить до гри, і меню тієї миті не робить нічого.
 void App::park() {
     const u64 from = armGetSystemTick();
+    copyStop = true;                                          // поки згасає звук, копія встигне зупинитись
     snd::fadeForClose();
     if (resuming) fadeToBlack(.13f);                         // стільки ж проявляється чорна заслінка оверлея
     writeLockCard();
@@ -1131,6 +1136,9 @@ void App::park() {
     modal = {}; modalA = 0; pending = nullptr;
     stopAudioScan();
     bridge::finishSave(true);
+    stopCopies();
+    invalidateCopies();                                       // поки меню не видно, копії може змінити Kefir Hub
+    if (scanWorker.joinable()) scanWorker.join();
     if (dirty) { cfg.save(); dirty = false; }
     pauseNet();
     bg::pause();
@@ -1298,6 +1306,7 @@ int App::run() {
         }
         sys::stage("content");
         if (contentReady) finishContent();
+        copiesTick(dt);
         sys::stage("library");
         if (!contentWorker.joinable()) updateLibrary(dt);
         statusTimer -= dt;

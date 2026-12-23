@@ -208,6 +208,7 @@ bool App::bridgeTools(const std::string& op) {
             if (!restore && verb!="save backup "+titleId(game.id)) continue;
             const auto msg=restore?T("Замінити збереження резервною копією?"):T("Створити резервну копію збереження?");
             return confirm(std::string(msg)+" "+game.name+" · "+name,[this,uid,id=game.id,restore]{
+                stopCopies();
                 if (bridge::startSave(id,uid,restore)) {
                     bridgeResult="busy";
                     notify(T("Обробка збереження…"));

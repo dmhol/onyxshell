@@ -21,6 +21,8 @@ struct Config {
     bool haptics = true;
     bool sounds = true;
     bool lockScreen = true;     // екран блокування після ввімкнення і сну (як «Блокування HOME-меню» у стоку)
+    bool saveCopies = false;    // копія збереження після закриття гри, якщо воно змінилося
+    int saveDays = 3;           // скільки останніх днів гри тримати: 1, 3 чи 7
     bool developer = false;
     bool bridgeEnabled = false;
     bool bridgeTrust = false;       // сполучений ПК пише файли, ставить збірки й перезавантажує без згоди на консолі
@@ -61,6 +63,8 @@ struct Config {
         else if (k == "haptics") haptics = v == "1";
         else if (k == "sounds") sounds = v == "1";
         else if (k == "lock") lockScreen = v == "1";
+        else if (k == "savecopies") saveCopies = v == "1";
+        else if (k == "savedays") { const int d = atoi(v.c_str()); saveDays = d == 1 || d == 7 ? d : 3; }
         else if (k == "developer") developer = v == "1";
         else if (k == "bridge") bridgeEnabled = v == "1";
         else if (k == "bridgetrust") bridgeTrust = v == "1";
@@ -100,6 +104,7 @@ struct Config {
         num("haptics", haptics); num("sounds", sounds); num("lock", lockScreen); num("lang", lang);
         put("maintab", mainTab); num("libhoriz", libHoriz); num("librows", libRows); num("libsize", libSize);
         num("qmusic", quickMusic); num("qbt", quickBt);
+        num("savecopies", saveCopies); num("savedays", saveDays);
         for (const auto& [tab, code] : looks) put("look", std::to_string(code) + "|" + tab);
         for (const auto& [tab, id] : tabBgs) put("tabbg", id + "|" + tab);
         for (const auto& tab : tabOrder) put("taborder", tab);

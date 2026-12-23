@@ -186,6 +186,7 @@ void App::chooseSaves() {
 
 void App::saveJob(SaveAction action,std::string path) {
     if (busy(saveProfile.id) || contentWorker.joinable()) { notify(T("Спочатку закрий гру")); return; }
+    stopCopies();
     saveAction=action;
     Modal wait;
     wait.title=T("Обробка збереження…");
@@ -204,17 +205,19 @@ void App::saveList() {
     m.sub=saveProfile.game+" · "+saveProfile.user;
     m.opts.push_back({T("Створити резервну копію"),"",false,[this]{saveJob(SaveAction::Backup);}});
     for (auto& copy:saveCopies) {
-        m.opts.push_back({copy.date,T("Відновити"),false,[this,copy] {
-            Modal ask;
-            ask.title=T("Замінити збереження резервною копією?");
-            ask.sub=saveProfile.game+" · "+saveProfile.user+" · "+copy.date+" · "+T("Поточний прогрес спершу буде збережено окремо.");
-            ask.pair=true; ask.focus=0;
-            ask.opts={{T("Скасувати"),"",false,[this]{saveList();}},
-                {T("Відновити"),"",true,[this,copy]{saveJob(SaveAction::Restore,copy.path);}}};
-            openModal(std::move(ask));
-        }});
+        m.opts.push_back({copy.date,T("Відновити"),false,[this,copy] { confirmRestore(copy,[this]{saveList();}); }});
     }
     openModal(std::move(m));
+}
+
+void App::confirmRestore(const saves::Copy& copy,std::function<void()> back) {
+    Modal ask;
+    ask.title=T("Замінити збереження резервною копією?");
+    ask.sub=saveProfile.game+" · "+saveProfile.user+" · "+copy.date+" · "+T("Поточний прогрес спершу буде збережено окремо.");
+    ask.pair=true; ask.focus=0;
+    ask.opts={{T("Скасувати"),"",false,std::move(back)},
+        {T("Відновити"),"",true,[this,copy]{saveJob(SaveAction::Restore,copy.path);}}};
+    openModal(std::move(ask));
 }
 
 void App::finishContent() {
@@ -225,6 +228,8 @@ void App::finishContent() {
         saveAction=SaveAction::None;
         if (action==SaveAction::List && zone==ZModal) { saveList(); return; }
         if (zone==ZModal) closeModal();
+        if (action!=SaveAction::List) invalidateCopies();
+        if (zone==ZSet) buildSettings();
         if (action!=SaveAction::List)
             notify(contentResult!=Status::Done ? T("Помилка збереження") :
                 action==SaveAction::Restore ? T("Збереження відновлено") : T("Резервну копію створено"));

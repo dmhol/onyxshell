@@ -123,6 +123,7 @@ struct SetItem {
     std::function<void()> open;                 // A відкриває власний екран замість списку (вибір фону)
     int glyph = -1;                             // дія: значок праворуч замість стрілки (icons::Id)
     std::vector<std::string> subWrap;           // sub, перенесений по словах (рахується при першому малюванні)
+    uint64_t game = 0;                          // ліворуч — обкладинка цієї гри
     std::string above;                          // заголовок над карткою, яку починає цей пункт
     bool cardEnd = false;                       // останній пункт своєї картки: далі — нова картка
 };
@@ -170,6 +171,34 @@ private:
     std::vector<saves::Copy> saveCopies;
     void chooseSaves();
     void saveJob(SaveAction action,std::string path={});
+    void confirmRestore(const saves::Copy& copy,std::function<void()> back);
+
+    // --- резервні копії збережень (backups.cpp) ---
+    std::set<u64> savesDue;                                  // у ці ігри грали, а копії ще немає
+    std::thread copyWorker, scanWorker;                      // робить копії; збирає список копій для розділу
+    std::atomic<bool> copyStop{false}, copyDone{false}, copySpace{false}, scanStop{false}, scanDone{false};
+    std::atomic<int> copyAt{0}, copyMade{0};
+    int copyTotal=0, copyShown=0;
+    bool copyEvery=false, copiesValid=false;                 // copyEvery — на прохання, для всіх ігор
+    float copyIdle=0;
+    std::string copyFailed;                                  // ці два пише лише потік, читають після join
+    std::vector<u64> copyPaid;
+    std::vector<saves::Found> copies, scanResult;
+    u64 copyGame=0; int copyRow=0;                           // відкрита сторінка гри й пункт, з якого її відкрили
+    void startCopies(const std::set<u64>& ids,bool every);
+    void stopCopies();
+    void finishCopies();
+    void markSaveDue(u64 id);
+    void copiesTick(float dt);
+    bool onCopiesPage() const;
+    void invalidateCopies();
+    void scanCopies();
+    void copiesItems(SetSection& s);
+    void gameCopiesItems(SetSection& s);
+    void openGameCopies(u64 id);
+    void closeGameCopies();
+    void openCopy(const saves::Found& f);
+    void confirmDropCopies(const std::string& title,const std::string& sub,std::vector<std::string> paths);
     void saveList();
     void cancelPart();
     void finishNro();
@@ -331,7 +360,7 @@ private:
     bool touching = false; float tx0 = 0, ty0 = 0, tx = 0, ty = 0;
     enum Drag { DNone, DLib, DLibBar, DSettings, DSettingsList, DSetNav, DBgStrip } drag = DNone;
     int sectionAt(float x, float y) const { for (auto& q : hits) if (q.kind == HSetSec && x >= q.r.x && x < q.r.x + q.r.w && y >= q.r.y && y < q.r.y + q.r.h) return q.idx; return -1; }
-    void openSection(int i) { if (i != si || updatePage) { updatePage = false; si = i; sj = 0; setScroll = 0; buildSettings(); snd::play(snd::Touch); } setInItems = false; navFollow = true; }
+    void openSection(int i) { if (i != si || updatePage || copyGame) { updatePage = false; copyGame = 0; si = i; sj = 0; setScroll = 0; buildSettings(); snd::play(snd::Touch); } setInItems = false; navFollow = true; }
     struct SwipeList {
         Rect area{};
         float limit = 0, start = 0;
@@ -522,6 +551,7 @@ private:
         // Як стандартне меню й uMenu (uLaunch): меню живе весь сон. Нове меню після пробудження діставало контролер лише
         // через ~2,7 с (журнал: «pad connected»), тож перезапускати його через сон не можна. Звук на час сну закритий,
         // після пробудження відкривається наново (як у uMenu: інакше після сну audout заїкається), блокування — меню саме.
+        stopCopies();
         soundsReady();
         snd::suspend();
         pauseNet();

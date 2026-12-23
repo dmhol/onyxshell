@@ -416,7 +416,8 @@ void App::buildSettings() {
 void App::openSettings() {
     if (bgOpen) closeBgPicker(false);
     settingsSwipe = navSwipe = {}; navBar = setBar = {}; navScroll = -1; navFollow = true;
-    versionTaps = 0; updatePage = false;
+    versionTaps = 0; updatePage = false; copyGame = 0;
+    invalidateCopies();                                   // картку могли змінити по мережі
     // нові файли в папці фонів підхоплюються при кожному відкритті
     refreshBgs();
     buildSettings();
@@ -602,8 +603,14 @@ void App::drawSettings(float dt) {
         const float ps = f ? pressScale("set" + std::to_string(i)) : 1.f;
         const float dw = RW * (1 - ps) / 2, dh = h * (1 - ps) / 2;
         if (f) { fillRound(RX + dw, y + dh, RW - 2 * dw, h - 2 * dh, rr, rgb(C_ROW_HI)); if (zone == ZSet) focusRect(RX + dw, y + dh, RW - 2 * dw, h - 2 * dh, rr); }
-        const float lx = RX + 22, rx = RX + RW - 22;
+        const float lx = RX + 22 + (it.game ? 60 : 0), rx = RX + RW - 22;
         if (it.kind == SStatus) { drawUpdateStatus(it, lx, y + h / 2); continue; }
+        if (it.game) {
+            const Tile* t = tileOf(it.game);
+            if (t) wantCover(*const_cast<Tile*>(t));
+            if (t && t->icon) image(t->icon, RX + 22, y + h / 2 - 22, 44, 44, 8);
+            else { fillRound(RX + 22, y + h / 2 - 22, 44, 44, 8, rgb(C_ROW_HI)); textMid(firstLetter(it.label), 20, Semi, RX + 44, y + h / 2, INK2, Center); }
+        }
         const auto& wrap = subLines(it);
         if (it.kind == SNews) {
             fillCircle(lx + 5, y + 29, 3, accent());

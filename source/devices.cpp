@@ -37,6 +37,7 @@ void App::deviceSettings() {
     section(T("Bluetooth-аудіо"), icons::Bluetooth, &App::audioItems);
     sets.back().groupStart = true;
     section(T("Пам’ять"), icons::Storage, &App::storageItems);
+    section(T("Резервні копії"), icons::Backup, &App::copiesItems);
     section(T("Дата й час"), icons::Clock, &App::clockItems);
     section(T("Телевізор"), icons::Screen, &App::tvItems);
     section(T("Сповіщення"), icons::History, &App::historyItems);
@@ -237,7 +238,8 @@ void App::tvItems(SetSection& s) {
 
 std::string spaceLabel(u64 size) {
     char buf[48];
-    if (size >= (1ULL<<30)) snprintf(buf,sizeof buf,"%.2f GB",double(size)/(1ULL<<30));
+    if (size && size < (1ULL<<20)) snprintf(buf,sizeof buf,"%llu KB",(unsigned long long)((size+1023)>>10));
+    else if (size >= (1ULL<<30)) snprintf(buf,sizeof buf,"%.2f GB",double(size)/(1ULL<<30));
     else snprintf(buf,sizeof buf,"%.1f MB",double(size)/(1ULL<<20));
     return buf;
 }
@@ -327,6 +329,7 @@ void App::removeProfile(AccountUid uid,std::string name) {
             auto current=sys::users();
             bool found=std::any_of(current.begin(),current.end(),[&](const auto& u){return sameUser(u.uid,uid) && u.name==name;});
             if (!found || current.size()<2 || sys::game::active()) { notify(T("Не вдалося видалити профіль")); return; }
+            stopCopies();
             if (!sys::deleteProfile(uid)) { notify(T("Не вдалося видалити профіль")); return; }
             modalA=0;
             reloadUsers();
