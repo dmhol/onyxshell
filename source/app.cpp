@@ -1332,7 +1332,7 @@ int App::run() {
         if (!bridge::saveBusy() && !resuming) input(dt);
         if (bridge::active() && running && !asleep && (zone != ZLock || cfg.bridgeTrust) && !contentWorker.joinable()) bridgeInput(dt);
         sys::vibrateUpdate();
-        if (int us = update::status() * 1000 + update::progress(); us != updateState) { if (updatePage && us / 1000 != updateState / 1000) updateNews = update::news(i18n::get() == i18n::Uk ? "uk" : "en"); updateState = us; updateReady = update::readyVersion(); if (zone == ZSet) buildSettings(); }
+        updateTick();
 
         if (!running || sys::quitRequested()) continue;       // закриваємось (гра, Альбом, вимкнення) — без зайвого кадру
         sys::stage("prepare");

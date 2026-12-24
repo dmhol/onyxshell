@@ -279,6 +279,7 @@ bool fetchRelease(const std::string& body, const std::string& tag) {
 
 void run(void* arg) {
     const bool manual = arg != nullptr;
+    sys::onCore(1);                                      // завантаження й SHA-256 — не на ядрі меню
     // після старту інтернет може з'явитися не одразу: чекаємо до 10 хвилин; ручна перевірка — не чекає
     for (int i = 0; i < 600 && !manual && !hurry && !quit && !sys::net().connected; i++) svcSleepThread(1'000'000'000ULL);
     State result = Failed;

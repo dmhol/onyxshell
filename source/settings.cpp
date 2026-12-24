@@ -118,6 +118,36 @@ void App::buildUpdatePage(SetSection& s) {
     if (s.items.size() > first) s.items[first].above = i18n::fmt("Що нового в %s", updateNews.version.c_str());
 }
 
+std::string App::updateValue() const {                       // рядок «Перевірити оновлення» в «Оболонці»
+    if (!updateReady.empty()) return T("Є оновлення");
+    switch (update::status()) {
+    case update::Downloading: return std::to_string(update::progress()) + "%";
+    case update::Checking: return T("Перевірка…");
+    case update::DownloadFailed: return T("Не вдалося завантажити");
+    case update::Latest: return T("Найновіша версія");
+    case update::Failed: return T("Не вдалося перевірити");
+    default: return "";
+    }
+}
+
+// Стан оновлення змінився. Відсоток міняється до ста разів за завантаження, тож усі налаштування заново не збираємо:
+// це десятки запитів до системи, і список під час гортання смикався. Міняємо лише те, що показує стан.
+void App::updateTick() {
+    const int now = update::status() * 1000 + update::progress();
+    if (now == updateState) return;
+    const bool sameStep = now / 1000 == updateState / 1000;
+    updateState = now;
+    updateReady = update::readyVersion();
+    if (sets.empty() || !(zone == ZSet || (zone == ZModal && beforeModal == ZSet))) return;
+    if (!updatePage) { sets[0].items.back().value = updateValue(); return; }   // «Оболонка» — перша, цей рядок у ній останній
+    auto& items = sets[si].items;
+    if (sameStep) { if (items[0].pct >= 0) items[0].pct = update::progress(); return; }
+    updateNews = update::news(newsLang());
+    buildUpdatePage(sets[si]);
+    sj = std::clamp(sj, firstItem(), std::max(firstItem(), int(items.size()) - 1));
+    setKnob.assign(items.size(), 0.f);
+}
+
 // Край списку, за яким є ще пункти, розчиняється у фоні: видно, що список можна гортати, і тоді, коли смуги вже немає
 void App::fadeEdges(Color bg, float x, float w, float top, float view, float limit, float offset) {
     constexpr float H = 44, OUT = 10;                        // OUT — на стільки список малюється за своїми межами (рамка фокуса)
@@ -183,13 +213,7 @@ void App::buildSettings() {
         s.items.back().sub = T("Файл: sd:/config/onyxshell/settings.onyx. На іншій консолі поклади його туди ж — застосується сам");
         endCard(s);
         {   // сама перевіряє раз на добу й завантажує у фоні; A — сторінка зі станом і новинками
-            const auto st = update::status();
-            const std::string val = !updateReady.empty() ? std::string(T("Є оновлення"))
-                : st == update::Downloading ? std::to_string(update::progress()) + "%"
-                : st == update::Checking ? std::string(T("Перевірка…"))
-                : st == update::DownloadFailed ? std::string(T("Не вдалося завантажити"))
-                : st == update::Latest ? std::string(T("Найновіша версія")) : st == update::Failed ? std::string(T("Не вдалося перевірити")) : std::string();
-            s.items.push_back(action(T("Перевірити оновлення"), val, [this](int) { openUpdatePage(); }));
+            s.items.push_back(action(T("Перевірити оновлення"), updateValue(), [this](int) { openUpdatePage(); }));
             s.items.back().sub = T("Сама — раз на добу, коли є інтернет");
         }
         sets.push_back(std::move(s));

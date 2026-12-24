@@ -831,6 +831,8 @@ private:
     void openUpdatePage();
     void closeUpdatePage();
     void buildUpdatePage(SetSection& s);
+    std::string updateValue() const;
+    void updateTick();
     void drawUpdateStatus(const SetItem& it, float x, float cy);
     void installUpdate();
     void drawSettings(float dt);
