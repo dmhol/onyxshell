@@ -56,7 +56,7 @@ Keep the shell unlocked and in the foreground. Finish any open dialog or touch g
 | `onyx_profiles` | List local profile indices and the active user. |
 | `onyx_config` | Read preferences and available backgrounds. |
 | `onyx_logs` | Read up to 200 recent lines from shell, loader or overlay logs. |
-| `onyx_view` | Open home, games, homebrew or settings. |
+| `onyx_view` | Open home, games, homebrew, settings or the controller test. |
 | `onyx_key` | Navigate menus with the D-pad, A, B, L or R. Remote input cannot approve dialogs. |
 | `onyx_scroll` | Position the library scrollbar from 0 to 100 percent. |
 | `onyx_card` | Open options, change HOME visibility or request launch, applet mode or close. |

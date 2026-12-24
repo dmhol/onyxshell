@@ -695,6 +695,7 @@ void App::press(u64 k) {
         return;
     }
     if (zone == ZBg) { bgPickerPress(k); return; }
+    if (zone == ZTest) { if (k & HidNpadButton_B) closeTest(); return; }   // лише Onyx Bridge: справжні кнопки читає testInput
     if (zone == ZMove) {
         if (k & (HidNpadButton_A | HidNpadButton_B)) { snd::play((k & HidNpadButton_A) ? snd::Decide : snd::Back); endTabMove(k & HidNpadButton_A); zone = ZLib; }
         else if (k & (HidNpadButton_L | HidNpadButton_AnyLeft)) moveTab(-1);
@@ -814,6 +815,7 @@ void App::press(u64 k) {
 }
 
 void App::input(float dt) {
+    if (calBusy() && zone != ZTest) stopCal();                // вийшли через HOME
     if (waitRelease) {
         padUpdate(&pad);
         if (padGetButtons(&pad) & 0xFFFF) return;             // 16–23 — відхилення стіків, їх не чекаємо
@@ -857,6 +859,7 @@ void App::input(float dt) {
     stickPrev = stickHeld;
     held = (held & ~STICK_PSEUDO) | stickHeld;
     down = (down & ~STICK_PSEUDO) | stickDown;
+    if (zone == ZTest) { testInput(dt, held); return; }      // після фільтра: стік, нахилений на виході, — не нове натискання в налаштуваннях
     // повтор напрямків при утриманні
     const u64 dirs = HidNpadButton_AnyLeft | HidNpadButton_AnyRight | HidNpadButton_AnyUp | HidNpadButton_AnyDown;
     // хтось набирає комбінацію оверлею (Ultrahand/Tesla): кнопки комбінації меню не обробляє
@@ -1142,6 +1145,7 @@ void App::park() {
     if (zone == ZModal) closeModal();
     modal = {}; modalA = 0; pending = nullptr;
     stopAudioScan();
+    stopCal();
     bridge::finishSave(true);
     stopCopies();
     invalidateCopies();                                       // поки меню не видно, копії може змінити Kefir Hub
@@ -1341,7 +1345,7 @@ int App::run() {
         lookThumbPoll();
         bgSync();
         sys::stage("begin frame");
-        hideUnderlay(setA > .99f && (zone == ZSet || zone == ZModal));   // та сама умова, що в draw(): налаштування закривають усе
+        hideUnderlay(testOpen() || (setA > .99f && (zone == ZSet || zone == ZModal)));   // та сама умова, що в draw(): налаштування закривають усе
         const auto msSince = [](u64 t) { return float(armTicksToNs(armGetSystemTick() - t)) / 1e6f; };
         const u64 tBegin = armGetSystemTick();
         if (firstFrame) sys::startupMark("first loop");       // перший прохід циклу: списки, стан, ввід

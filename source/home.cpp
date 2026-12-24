@@ -132,6 +132,16 @@ void App::drawTop(float dt) {
     tabsR = drawStatus(1280 - EDGE, TOP_Y, true, true) - 24;   // статус без підкладки; поле справа — як зліва до аватара
 }
 
+// Повідомлення там, де верхнього рядка з «островом» немає: налаштування й сторінки перевірки
+void App::drawNotice(float dt) {
+    if (islandT <= 0) return;
+    islandT -= dt;
+    const std::string s = ellipsize(islandMsg, 18, Medium, 1040);
+    const float a = std::min(1.f, islandT * 4), w = textWidth(s, 18, Medium) + 48;
+    fillRound(640 - w / 2, 630, w, 44, 22, withA(rgb(C_DIALOG_HI), a));
+    textMid(s, 18, Medium, 640, 652, withA(INK, a), Center);
+}
+
 // Підкладка капсул (аватар, вкладки, док): скрізь однакова — напівпрозора чорна або колір, який задає сам фон
 void App::backing(float x, float y, float w, float h, float r, int alpha) {
     const uint32_t own = bgs.empty() ? 0 : bgs[bgIndex].capsule;
@@ -257,7 +267,7 @@ void App::drawHints() {
             add("A", active ? T("Продовжити") : T("Запустити"));
         } else if (collOf(libTab) >= 0) add("A",T("Змінити склад"));
         break;
-    case ZLock: break;
+    case ZLock: case ZTest: break;
     case ZBg:
         add("B", T("Назад"));
         if (bgAlbum) { if (!albumShots.empty()) add("A", T("Зробити фоном")); }
@@ -811,10 +821,19 @@ void App::draw(float dt) {
     if (!moveFrom.empty() && zone != ZMove && zone != ZModal) endTabMove(false);   // переміщення перервали (HOME, сон, гра) — порядок як був
     updateAccent(dt);
     if (drawBgScreen(dt)) return;                             // вибір фону (bg_picker.cpp)
+    if (testOpen()) {
+        drawTest();
+        drawNotice(dt);
+        if (zone == ZModal) drawHints();
+        modalA = approach(modalA, zone == ZModal ? 1.f : 0.f, dt, 20);
+        drawModal(dt);
+        return;
+    }
     if (setA > .99f && (zone == ZSet || zone == ZModal)) {   // налаштування закривають усе — ні ряду, ні фону не малюємо
         // (живий фон тут малювався під непрозорим сірим фоном налаштувань — шейдер на весь екран без жодного видимого пікселя)
         drawSettings(dt);
         drawHints();
+        drawNotice(dt);
         modalA = approach(modalA, zone == ZModal ? 1.f : 0.f, dt, 20);
         drawModal(dt);
         char sig[64]; snprintf(sig, sizeof sig, "s%d:%d:%d:%d:%d", int(zone), si, sj, int(setInItems), mi);
