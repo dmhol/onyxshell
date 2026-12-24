@@ -291,6 +291,21 @@ void App::buildSettings() {
             if (R_FAILED(rc)) notify(sys::operationError("Помилка сполучення",rc));
         }));
         s.items.push_back(action(T("Оновити контролери"), "", [](int) { sys::updateControllers(); }));
+        endCard(s);
+        s.items.push_back(action(T("Перевірка кнопок і стіків"), "", [this](int) { openTest(); }));
+        s.items.push_back(action(T("Перевірка екрана"), "", [this](int) { openPaint(); }));
+        if (hosversionAtLeast(5, 0, 0)) {
+            s.items.push_back(action(T("Калібрування стіків"), "", [this](int) { calibrate(); }));
+            s.items.push_back(action(T("Скинути калібрування стіка"), "", [this](int) { resetStick(); }));
+        }
+        SetSysTouchScreenMode touch{};
+        if (hosversionAtLeast(9, 0, 0) && R_SUCCEEDED(setsysGetTouchScreenMode(&touch))) {
+            endCard(s);
+            const bool pen = touch == SetSysTouchScreenMode_Stylus;
+            s.items.push_back(choice(T("Чутливість екрана"), pen ? T("Стилус") : T("Стандартна"), [this, pen](int d) {
+                if (d % 2 && R_FAILED(setsysSetTouchScreenMode(pen ? SetSysTouchScreenMode_Standard : SetSysTouchScreenMode_Stylus))) notify(T("Не вдалося змінити налаштування"));
+            }, { T("Стандартна"), T("Стилус") }, pen ? 1 : 0));
+        }
         sets.push_back(std::move(s));
     }
     // amiibo

@@ -13,6 +13,7 @@
 using namespace style;
 #include <strings.h>
 #include <unordered_map>
+#include <bitset>
 #include "homeipc.hpp"
 #include "bg.hpp"
 #include "library_scroll.hpp"
@@ -105,7 +106,7 @@ struct Modal {
     std::vector<std::vector<std::string>> news;               // що нового в оновленні: пункти, вже перенесені по словах
     float fromX = 0, fromY = 0, fromW = 0;                    // вікно виростає з плитки (екранний квадрат), fromW 0 — з центру   // backToOptions: B — назад до опцій гри
 };
-enum Zone { ZTop, ZModal, ZLock, ZSet, ZLib, ZBg, ZMove };   // ZMove — переміщення вкладки бібліотеки
+enum Zone { ZTop, ZModal, ZLock, ZSet, ZLib, ZBg, ZMove, ZTest };   // ZMove — переміщення вкладки бібліотеки, ZTest — перевірка контролера (padtest.cpp)
 enum HitKind { HTopItem, HOpt, HShade, HBlock, HSetSec, HSetItem, HTopIcon, HLib, HLibTab, HBgCard, HBgInfo };
 
 // Вікно оновлення: ширина, рядок тексту, поля пункту, відступ тексту зліва
@@ -132,6 +133,12 @@ struct SetItem {
 struct SetSection { std::string name, note; std::vector<SetItem> items; int icon = -1; bool groupStart = false; std::string title; };   // title — заголовок праворуч, якщо інший, ніж name; groupStart: над розділом — лінія, що відділяє групу
 struct Rect { float x, y, w, h; };
 struct Hit { Rect r; HitKind kind; int idx, sub; };
+// Калібрування одного стіка (padtest.cpp): wait — чекає черги, on — калібрується, begun — система вже почала; show — на екрані (і вже готовий чи failed).
+// held — скільки секунд стік на краю, away — скільки минуло, як його відпустили; again — система не зарахувала крок
+struct CalStick {
+    bool show = false, wait = false, on = false, begun = false, refused = false, failed = false, again = false;
+    HidNpadIdType npad{}; HidsysUniquePadId pad{}; u64 side = 0, ring = 0; u32 stage = 0; int laps = 0; float at = 0, held = 0, away = 0, peak = 0; HidAnalogStickState pos{}; std::string name;   // peak — найбільше відхилення за крок, для логу
+};
 
 // Дії доку під іграми (dockAction): Альбом, Kefir Hub / hbmenu, пошук, налаштування; контролери — індикатор унизу ліворуч.
 // Живлення — лише в оверлеї.
@@ -483,7 +490,7 @@ private:
     struct Playing { std::string name; const Image* icon = nullptr; Color tint{}; };
     Playing playing();
     std::string nroTitle(const std::string& path) const;
-    void closeModal() { zone = beforeModal; }
+    void closeModal() { zone = beforeModal; if (zone == ZTest) waitRelease = true; }   // B, що закрила вікно, — не «утримуйте, щоб вийти»
     void openQS();
     void launch(int idx);
     void startGame(int idx);
@@ -751,6 +758,30 @@ private:
     static constexpr int SetNetwork = 2;                  // розділи налаштувань: 0 Оболонка, 1 Бібліотека, 2 Інтернет…
     void openSettingsAt(int section) { openSettings(); si = section; sj = 0; buildSettings(); }
     void buildSettings();
+    // Перевірка контролера й екрана, калібрування стіків (padtest.cpp)
+    // Три сторінки: кнопки зі стіками, малювання пальцем (paint), калібрування двох стіків (cal.show). exit — скільки вже тримають B
+    struct {
+        u64 held = 0, seen = 0; float exit = 0; HidAnalogStickState stick[2]{};
+        HidTouchScreenState ts{}; HidTouchState from[16]{}, tapFrom{}, tapAt{}; bool tap = false;   // from — де торкнувся кожен палець; tap — один щойно відпустили
+        bool paint = false; std::bitset<32 * 18> cells;
+        struct Trail { u32 finger; std::vector<float> xy; }; std::vector<Trail> trails; int points = 0;
+    } test;
+    struct { bool show = false, reset = false; CalStick stick[2]; } cal;   // стіки — за місцем на екрані: лівий, правий
+    bool calBusy() const { for (const auto& c : cal.stick) if (c.on || c.wait) return true; return false; }
+    bool testOpen() const { return zone == ZTest || (zone == ZModal && beforeModal == ZTest); }
+    void openTest();
+    void openPaint();
+    void testTouch();
+    bool tapped(const Rect& r) const;
+    bool pressing(const Rect& r) const;
+    void closeTest();
+    void testInput(float dt, u64 held);
+    void drawTest();
+    void resetStick();
+    void calibrate();                                     // обидва стіки контролера, на якому натиснули A
+    void startCal(const std::vector<CalStick>& sticks, bool reset);
+    void calStep(CalStick& c, float dt);
+    void stopCal();
     void deviceSettings();
     void settingsTick();
     void removeProfile(AccountUid uid, std::string name);
@@ -845,6 +876,7 @@ private:
     // --- малювання ---
     void draw(float dt);
     void drawTop(float dt);
+    void drawNotice(float dt);
     void drawDock(float dt);                              // пігулка значків по центру внизу
     void backing(float x, float y, float w, float h, float r, int alpha = 110);   // підкладка капсул (лівий «острів» — темніший)
     float tabsA = 0, tabsShowAt = -10;                    // вкладки видно, поки ними користуються (L/R, стік на них), далі ховаються
