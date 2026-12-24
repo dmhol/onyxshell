@@ -746,6 +746,7 @@ void App::press(u64 k) {
         int& cur = cursorFor(libTab);
         const int cnt = libraryCount();
         const int last = cnt - 1, prev = cur;
+        if ((k & HidNpadButton_X) && !(cnt > 0 && libraryActive())) { toDock(); return; }   // X — одразу в док; на запущеному — закрити
         const auto toTop = [&] { zone = ZTop; topSel = TopTabs; snd::play(snd::AccFocus); };   // ↑ із сітки — на вкладки, вони найближчі
         if (cnt <= 0) {
             if (k & HidNpadButton_AnyUp) toTop();
@@ -781,7 +782,7 @@ void App::press(u64 k) {
         if (cur != prev) libBarTime = 1.15f;
         if ((k & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight | HidNpadButton_AnyUp | HidNpadButton_AnyDown)) && cur == prev) snd::play(snd::Limit);
         if (k & HidNpadButton_Plus) { libraryOptions(); return; }
-        if (k & HidNpadButton_X) { if (libraryActive()) askCloseGame(); return; }
+        if (k & HidNpadButton_X) { askCloseGame(); return; }
         if (k & HidNpadButton_A) {
             if (!homebrewSelected()) {
                 pressFx("lib" + std::to_string(li)); const int g = lv(li);
@@ -805,10 +806,13 @@ void App::press(u64 k) {
         const int dir = (k & HidNpadButton_AnyRight) ? 1 : (k & HidNpadButton_AnyLeft) ? -1 : 0;
         if (dir && topSel == TopTabs && nextTab(dir) >= 0) { setLibTab(nextTab(dir)); snd::play(snd::AccFocus); }   // на вкладках ← → їх перемикають
         else if (dir) topMove(dir);
-        else if ((k & HidNpadButton_AnyUp) && !inDock) snd::play(snd::Limit);
-        else if ((k & HidNpadButton_AnyDown) && inDock) snd::play(snd::Limit);
+        else if ((k & HidNpadButton_AnyUp) && !inDock) { if (!repeatPress) toDock(); }       // по колу: згори — у док, з доку — на вкладки;
+        else if ((k & HidNpadButton_AnyDown) && inDock) {                                    // лише окремим натисканням, не утриманням
+            if (!repeatPress) { topSel = TopTabs; snd::play(snd::AccFocus); }
+        }
         else if (k & (HidNpadButton_AnyDown | HidNpadButton_AnyUp | HidNpadButton_B)) zone = ZLib;
         else if ((k & HidNpadButton_X) && (topSel == TopPlaying || (topSel == TopKefir && kefirRunning()))) askCloseGame();
+        else if (k & HidNpadButton_X) { if (inDock) zone = ZLib; else toDock(); }            // X ще раз — назад у сітку
         else if (k & HidNpadButton_A) topAction(topSel);
     }
 }
