@@ -250,8 +250,9 @@ std::vector<App::CardRef> App::everyCard() const {
 namespace {
 constexpr auto allFile = "sdmc:/config/onyxshell/allgames.txt";      // .nro, додані в «Усі ігри»
 constexpr auto timesFile = "sdmc:/config/onyxshell/nrotimes.txt";    // коли що запускали з меню
+constexpr auto pinsFile = "sdmc:/config/onyxshell/pins.txt";         // закріплені ігри
 
-// Обидва файли — рядки «час ключ»
+// Усі три файли — рядки «час ключ»
 template<class F> void readTimes(const char* path, F&& add) {
     FILE* f = fopen(path, "r");
     if (!f) return;
@@ -295,6 +296,28 @@ u64 App::launchTime(const std::string& key) const {
 
 void App::loadLaunchTimes() {
     readTimes(timesFile, [&](std::string key, u64 t) { launchTimes[std::move(key)] = t; });
+    readTimes(pinsFile, [&](std::string key, u64 t) { gamePins[std::move(key)] = t; });
+}
+
+// Закріпити чи відкріпити картку; курсор їде за нею на нове місце
+void App::togglePin(const std::string& key) {
+    if (key == gameKey(sys::kAppSlotId)) return;
+    bool on = true;
+    if (key[0] == 'N') {
+        const auto n = std::find_if(nros.begin(), nros.end(), [&](const auto& e) { return "N " + e.path == key; });
+        if (n == nros.end()) return;
+        on = !n->star;
+        if (!sys::starNro(*n, on)) { snd::play(snd::Error); notify(T("Не вдалося змінити налаштування")); return; }
+    } else {
+        if (gamePins.erase(key)) on = false; else gamePins[key] = u64(::time(nullptr));
+        writeTimes(pinsFile, gamePins);
+    }
+    startMorph();
+    refreshCollections();
+    for (int k = 0; k < libraryCount(); k++) if (cardKey(cardAt(libTab, k)) == key) { cursorFor(libTab) = k; break; }
+    syncSelection();
+    snd::play(snd::Decide);
+    notify(on ? T("Закріплено") : T("Відкріплено"));
 }
 
 void App::touchLaunch(const std::string& key) {
@@ -335,14 +358,15 @@ void App::buildAllCards() {
     // «Останній запуск» (і «Час у грі», якого для homebrew немає): час запуску з меню, а ще не запущені — за датою файлу
     const auto recent = [&](int k) { const u64 t = launchTime(nros[k].path); return t ? t : nros[k].mtime; };
     if (cfg.sort) std::stable_sort(hbOrd.begin(), hbOrd.end(), [&](int a, int b) { return recent(a) > recent(b); });
+    std::stable_partition(hbOrd.begin(), hbOrd.end(), [&](int k) { return pinned({ true, k }); });
     const std::string keep = allCur >= 0 && allCur < int(allKeys.size()) ? allKeys[allCur] : "";
     allCards.clear();
     const std::string q = lowerAscii(query);
     // Kefir Hub — інструмент, його місце в доці; форвардер Kefir щоразу ставить наново, тож ховаємо плитку, а не програму.
-    // Без hbmenu.nro кнопки в доці немає — плитка лишається. Пошук і колекції його бачать.
+    // Без hbmenu.nro кнопки в доці немає — плитка лишається. Закріплену не ховаємо. Пошук і колекції його бачать.
     const bool hideKefir = hasHb && q.empty();
     for (int k = 0; k < int(libOrd.size()); k++)
-        if (!hideKefir || !isKefirForwarder(tiles[view[libOrd[k]]].g)) allCards.push_back({ false, k });
+        if (!hideKefir || !isKefirForwarder(tiles[view[libOrd[k]]].g) || pinned({ false, k })) allCards.push_back({ false, k });
     std::vector<std::pair<int,u64>> hb;                  // індекс у nros, час
     for (int k = 0; k < int(nros.size()); k++)
         for (const auto& e : allHb)
@@ -359,6 +383,7 @@ void App::buildAllCards() {
         if (cfg.sort == 1 && !a.hb && !b.hb) return a.index < b.index;
         return strcasecmp(cardName(a).c_str(), cardName(b).c_str()) < 0;
     });
+    std::stable_partition(allCards.begin(), allCards.end(), [&](CardRef r) { return pinned(r); });   // закріплені — першими
     std::vector<std::string> keys;
     keys.reserve(allCards.size());
     for (const auto& r : allCards) keys.push_back(cardKey(r));
@@ -440,6 +465,7 @@ void App::refreshCollections() {
             if (it != all.end()) c.cards.push_back(it->second);
         }
         std::sort(c.cards.begin(),c.cards.end(),[this](CardRef a, CardRef b) {
+            if (const bool p = pinned(a); p != pinned(b)) return p;
             if (cfg.sort && !a.hb && !b.hb) return a.index < b.index;
             if (cfg.sort && a.hb != b.hb) return !a.hb;
             return strcasecmp(cardName(a).c_str(),cardName(b).c_str()) < 0;

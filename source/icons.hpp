@@ -9,7 +9,7 @@
 namespace icons {
 
 enum Id { Album, Search, Controller, Settings, Homebrew, Power, Wifi, Bluetooth, Plane, Speaker, Sun, Moon, Restart, Kefir,
-          Joycons, Person, Amiibo, HomeScreen, LibGames, LibHomebrew, LibLayout, Clock, Screen, Storage, History, Card, Developer, Backup, ChevronRight, ChevronDown, COUNT };
+          Joycons, Person, Amiibo, HomeScreen, LibGames, LibHomebrew, LibLayout, Clock, Screen, Storage, History, Card, Developer, Backup, ChevronRight, ChevronDown, Star, COUNT };
 
 constexpr float W = 2.4f;                 // товщина лінії в сітці 24×24
 
@@ -221,6 +221,15 @@ inline void draw(Pen& pen, Id id, float cx, float cy, float size) {
         float pts[6];
         const float scale = size / 24.f;
         pen.poly(pts, svgPath(id == ChevronRight ? path : down,cx-12*scale,cy-12*scale,scale,pts,6), 2.4f*scale,false);
+        break;
+    }
+    case Star: {                           // закріплене: суцільна п'ятикутна зірка
+        float v[20];
+        for (int i = 0; i < 10; i++) {
+            const float a = (i * 36 - 90) * float(M_PI) / 180, r = i & 1 ? 4.6f : 10.5f;
+            v[2 * i] = t.X(12 + r * std::cos(a)); v[2 * i + 1] = t.Y(12 + r * std::sin(a));
+        }
+        pen.fill(v, 10);
         break;
     }
     case Developer:

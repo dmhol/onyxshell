@@ -661,6 +661,11 @@ private:
     static std::string gameKey(u64 id) { char b[20]; snprintf(b, sizeof b, "G %016llX", (unsigned long long)id); return b; }
     // коли гру востаннє запускали: статистика системи чи запуск з меню — що пізніше
     u64 playedAt(const sys::Game& g) const { return std::max(g.lastPlayed, launchTime(gameKey(g.id))); }
+    // Закріплене — перше у вкладці, а між собою — за вибраним порядком. Homebrew — зірочка поруч із .nro (спільна з hbmenu
+    // і Kefir Hub), ігри — pins.txt: рядки «час G <id>»
+    std::unordered_map<std::string,u64> gamePins;
+    bool pinned(CardRef c) const { return c.hb ? nros[c.index].star : gamePins.count(gameKey(tiles[view[lv(c.index)]].g.id)) > 0; }
+    void togglePin(const std::string& key);               // закріпити чи відкріпити картку за її ключем
     void cycleSort();                                     // Y: за назвою → останній запуск → час у грі → …
     void pickHomebrew();                                  // список .nro: додати в «Усі ігри» чи прибрати
     std::vector<CardRef> everyCard() const;               // кожна гра й кожна .nro — по разу (для колекцій)

@@ -525,6 +525,10 @@ void App::drawCard(int tab, int pos, float tx, float ty, float w, float a, bool 
         fillRound(tx+6, ty+6, 26, 26, 7, withA(rgb(0x121212), a*.82f));
         icon(icons::Card, tx+19, ty+19, 19, withA(INK,a));
     }
+    if (pinned(card)) {                                       // закріплена: зірочка навпроти картриджа
+        fillRound(tx+w-32, ty+6, 26, 26, 7, withA(rgb(0x121212), a*.82f));
+        icon(icons::Star, tx+w-19, ty+19, 19, withA(INK,a));
+    }
     if (card.hb ? activeNro(nros[card.index].path) : isActive(lv(card.index))) {   // запущена — чорна плашка «Грає» знизу, як на Switch 2
         const float k = std::clamp(w / 216.f, .6f, 1.2f), fs = 15 * k, ph = 30 * k;
         const std::string label = T("Грає");

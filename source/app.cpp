@@ -500,6 +500,7 @@ void App::libraryOptions() {
             notify(added ? T("Прибрано з Усіх ігор") : T("Додано в Усі ігри"));
         } });
     }
+    m.opts.push_back({ pinned({hb, hb ? hi : li}) ? T("Відкріпити") : T("Закріпити"), "", false, [this,key] { closeModal(); togglePin(key); } });
     m.opts.push_back({ T("Додати до колекції"), "", false, [this,key] { chooseCollection(key); } });
     if (collOf(libTab) >= 0) m.opts.push_back({ T("Прибрати з колекції"), "", false, [this,key] {
         closeModal(); toggleMember(collOf(libTab),key);
@@ -780,6 +781,7 @@ void App::press(u64 k) {
         syncSelection();
         if (cur != prev) libBarTime = 1.15f;
         if ((k & (HidNpadButton_AnyLeft | HidNpadButton_AnyRight | HidNpadButton_AnyUp | HidNpadButton_AnyDown)) && cur == prev) snd::play(snd::Limit);
+        if (k & HidNpadButton_StickL) { togglePin(cardKey(cardAt(libTab, cur))); return; }   // L3 — закріпити, як зірочка в Kefir Hub
         if (k & HidNpadButton_Plus) { libraryOptions(); return; }
         if (k & HidNpadButton_X) { if (libraryActive()) askCloseGame(); return; }
         if (k & HidNpadButton_A) {
