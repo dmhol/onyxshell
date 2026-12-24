@@ -304,6 +304,12 @@ static const char* const EN[][2] = {
     { "Додати", "Add" }, { "Пропускати вибір користувача", "Skip user selection" },
     // бібліотека
     { "Як аплет", "As applet" }, { "Onyx Box недоступний. Виберіть «Як аплет».", "Onyx Box unavailable. Choose As applet." },
+    // акумулятор
+    { "Акумулятор", "Battery" }, { "Заряд", "Charge" }, { "Живлення", "Power supply" }, { "До розрядження", "Time to empty" }, { "Стан акумулятора", "Battery health" },
+    { "Залишок", "Remaining" }, { "Повна місткість", "Full capacity" }, { "Заводська місткість", "Design capacity" }, { "Цикли зарядки", "Charge cycles" },
+    { "Струм", "Current" }, { "Плюс — заряджається, мінус — розряджається", "Plus: charging, minus: discharging" }, { "Напруга", "Voltage" }, { "Температура", "Temperature" },
+    { "Не під'єднано", "Not connected" }, { "Звичайна зарядка", "Standard charger" }, { "Слабка зарядка", "Low-power charger" }, { "Несумісна зарядка", "Unsupported charger" },
+    { "%d год %d хв", "%d h %d min" }, { "%d хв", "%d min" }, { "%.0f мА·год", "%.0f mAh" }, { "%+.0f мА", "%+.0f mA" }, { "%.2f В", "%.2f V" },
 };
 
 static const std::unordered_map<std::string_view, const char*>& table() {
