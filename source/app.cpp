@@ -1,5 +1,6 @@
 // Інтерфейс Onyx Shell: головний цикл, повідомлення ядра, кнопки й дотики, ігри та вікна-дії.
 #include "app.hpp"
+#include "overclock.hpp"
 #include "preset.hpp"
 #include "bridge.hpp"
 #include "update.hpp"
@@ -107,6 +108,11 @@ void App::applyGames(std::vector<sys::Game> games) {
 void App::updateStatus() {
     sys::stage("status: settings");
     settingsTick();
+    if (overclock::changed()) {                               // перемкнули в оверлеї — це тепер і наш вибір
+        const auto oc = overclock::state();
+        if ((oc == overclock::On || oc == overclock::Off) && cfg.overclock != (oc == overclock::On)) { cfg.overclock = !cfg.overclock; markDirty(); }
+        if (zone == ZSet && si < int(sets.size()) && sets[si].icon == icons::Settings) buildSettings();
+    }
     sys::stage("status: game card");
     sys::CardChange card;
     if (sys::pollLibrary(card)) rescanIn = .45f;
@@ -1074,6 +1080,7 @@ void App::loadState() {
     if (!cfg.load()) { cfg.save(); markDirty(); }            // перший запуск: створити файл і теку фонів
     pickPreset();
     sys::syncLockScreen(cfg.lockScreen);
+    overclock::start(cfg.overclock);
     loadLaunchTimes();
     loadCollections();
     if (cfg.saveCopies) savesDue = saves::due();

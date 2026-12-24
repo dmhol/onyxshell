@@ -1,5 +1,6 @@
 #include "save_zip.hpp"
 #include "save_index.hpp"
+#include "sys.hpp"
 #include <minizip/zip.h>
 #include <minizip/unzip.h>
 #include <algorithm>
@@ -84,13 +85,19 @@ std::string gameFolder(const Profile& p) {
     while (!name.empty() && name.back()==' ') name.pop_back();
     return name.empty() ? titleId(p.id) : name;
 }
+u8 typeOf(const Profile& p) { return p.shared() ? FsSaveDataType_Device : FsSaveDataType_Account; }
+Result openSave(FsFileSystem& fs,const Profile& p,bool write) {
+    FsSaveDataAttribute a{};
+    a.application_id=p.id; a.uid=p.uid; a.save_data_type=typeOf(p);
+    return write ? fsOpenSaveDataFileSystem(&fs,FsSaveDataSpaceId_User,&a) : fsOpenReadOnlySaveDataFileSystem(&fs,FsSaveDataSpaceId_User,&a);
+}
 bool matches(const Profile& p,const FsSaveDataAttribute& a) {
-    return a.application_id==p.id && a.save_data_type==FsSaveDataType_Account &&
+    return a.application_id==p.id && a.save_data_type==typeOf(p) &&
         !a.save_data_index && !a.save_data_rank && !memcmp(&p.uid,&a.uid,sizeof p.uid);
 }
 bool metadata(const Profile& p,FsSaveDataExtraData& extra) {
     u64 save=p.save;
-    if (!save) for (const auto& s:accountSaves()) if (s.game==p.id && !memcmp(&s.user,&p.uid,sizeof p.uid)) save=s.save;
+    if (!save) for (const auto& s:consoleSaves()) if (s.game==p.id && !memcmp(&s.user,&p.uid,sizeof p.uid)) save=s.save;
     if (!save || R_FAILED(fsReadSaveDataFileSystemExtraDataBySaveDataSpaceId(&extra,sizeof extra,FsSaveDataSpaceId_User,save))) return false;
     memset(extra.unused,0,sizeof extra.unused);
     return matches(p,extra.attr) && extra.data_size>0;
@@ -119,15 +126,84 @@ bool safe(const std::string& name) {
     }
     return false;
 }
-bool folder(FsFileSystem* fs,const std::string& path) {
-    FsDirEntryType type{};
-    return R_SUCCEEDED(fsFsCreateDirectory(fs,path.c_str())) ||
-        (R_SUCCEEDED(fsFsGetEntryType(fs,path.c_str(),&type)) && type==FsDirEntryType_Dir);
+// Вміст теки збереження, пачками: кожен запит до fs коштує часу
+Result listDir(FsFileSystem& fs,const std::string& path,u32 options,std::vector<FsDirectoryEntry>& out) {
+    FsDir d{};
+    Result rc=fsFsOpenDirectory(&fs,path.c_str(),FsDirOpenMode_ReadDirs|FsDirOpenMode_ReadFiles|options,&d);
+    if (R_FAILED(rc)) return rc;
+    constexpr size_t batch=32;
+    for (;;) {
+        const size_t had=out.size();
+        s64 n=0;
+        out.resize(had+batch);
+        rc=fsDirRead(&d,&n,batch,out.data()+had);
+        out.resize(had+(R_SUCCEEDED(rc) ? n : 0));
+        if (R_FAILED(rc) || !n || out.size()>8190) break;
+    }
+    fsDirClose(&d);
+    return rc;
 }
 
-// Pass one validates every path, size, profile and CRC. Pass two stages data
-// in the mounted save. Only the caller may commit the transaction.
-bool unpack(unzFile z,const Profile& p,u64 capacity,FsFileSystem* destination,Stop stop=nullptr) {
+// Збереження журнальоване: непідтверджені зміни не можуть перевищити розмір журналу (у Hades 6 МБ на 58 МБ даних),
+// а підтвердити можна, лише коли жоден файл не відкрито на запис. Тож пишемо частинами.
+class Target {
+    static constexpr s64 entryCost=32768;                     // запис у таблиці файлів і заокруглення до блока
+    FsFileSystem& fs;
+    s64 limit,pending=0;
+    std::set<std::string> folders;                            // уже створені: по кожен файл не питаємо знову
+    bool room(s64 bytes) const { return pending+bytes<=limit; }
+    bool entry() { if (!room(entryCost) && !commit()) return false; pending+=entryCost; return true; }
+public:
+    Target(FsFileSystem& f,s64 journal):fs(f),limit(std::max<s64>(journal/2,entryCost+block)) {}
+    static bool step(const char* what,const std::string& path,Result rc) {
+        if (R_FAILED(rc)) sys::log("save write: %s %s 0x%X",what,path.c_str(),rc);
+        return R_SUCCEEDED(rc);
+    }
+    bool commit() { pending=0; return step("commit","/",fsFsCommit(&fs)); }
+
+    // Теки на шляху; остання — теж, якщо шлях закінчується на «/»
+    bool makeFolders(const std::string& path) {
+        for (auto i=path.find('/',1);i!=path.npos;i=path.find('/',i+1)) {
+            const auto dir=path.substr(0,i);
+            if (!folders.insert(dir).second) continue;
+            if (!entry() || !step("folder",dir,fsFsCreateDirectory(&fs,dir.c_str()))) return false;
+        }
+        return true;
+    }
+    // Один файл архіву (уже відкритий)
+    bool writeFile(unzFile z,const std::string& path,u64 size,std::vector<u8>& buffer) {
+        if (!entry() || !step("create",path,fsFsCreateFile(&fs,path.c_str(),size,0))) return false;
+        for (u64 offset=0;offset<size;) {
+            if (!room(block) && !commit()) return false;
+            FsFile file{};
+            if (!step("open",path,fsFsOpenFile(&fs,path.c_str(),FsOpenMode_Write,&file))) return false;
+            bool ok=true;
+            while (ok && offset<size && room(block)) {
+                const int n=unzReadCurrentFile(z,buffer.data(),std::min<u64>(block,size-offset));
+                ok=n>0 && step("write",path,fsFileWrite(&file,offset,buffer.data(),n,0));
+                if (ok) { offset+=n; pending+=block; }
+            }
+            if (ok) ok=step("flush",path,fsFileFlush(&file));
+            fsFileClose(&file);
+            if (!ok) return false;
+        }
+        return true;
+    }
+    // Спорожнити збереження: корінь видалити не можна, лише те, що в ньому
+    bool clear() {
+        std::vector<FsDirectoryEntry> list;
+        if (!step("list","/",listDir(fs,"/",FsDirOpenMode_NoFileSize,list))) return false;
+        for (const auto& e:list) {
+            const auto path=std::string("/")+e.name;
+            if (!step("delete",path,e.type==FsDirEntryType_Dir ? fsFsDeleteDirectoryRecursively(&fs,path.c_str()) : fsFsDeleteFile(&fs,path.c_str()))) return false;
+        }
+        return commit();
+    }
+};
+
+// Pass one validates every path, size, profile and CRC. Pass two writes the
+// files into the mounted save.
+bool unpack(unzFile z,const Profile& p,u64 capacity,Target* destination,Stop stop=nullptr) {
     if (!owner(z,p) || unzGoToFirstFile(z)!=UNZ_OK) return false;
     std::vector<u8> buffer(block);
     std::set<std::string> seen;
@@ -147,28 +223,15 @@ bool unpack(unzFile z,const Profile& p,u64 capacity,FsFileSystem* destination,St
             if (name==".nx_save_meta.bin" || entry.uncompressed_size>capacity || (dir && entry.uncompressed_size)) return false;
             capacity-=entry.uncompressed_size;
             std::string path="/"+name;
-            if (destination) {
-                for (auto i=path.find('/',1);i!=path.npos;i=path.find('/',i+1))
-                    if (!folder(destination,path.substr(0,i))) return false;
-                if (dir && !folder(destination,path)) return false;
-            }
+            if (destination && !destination->makeFolders(dir ? path+"/" : path)) return false;
             if (!dir) {
                 if (unzOpenCurrentFile(z)!=UNZ_OK) return false;
-                FsFile file{};
-                bool opened=destination && R_SUCCEEDED(fsFsCreateFile(destination,path.c_str(),entry.uncompressed_size,0)) &&
-                    R_SUCCEEDED(fsFsOpenFile(destination,path.c_str(),FsOpenMode_Write,&file));
-                bool ok=!destination || opened;
-                u64 offset=0;
-                while (ok && offset<entry.uncompressed_size) {
-                    if (stopped(stop)) { ok=false; break; }
-                    int n=unzReadCurrentFile(z,buffer.data(),std::min<u64>(block,entry.uncompressed_size-offset));
-                    if (n<=0) { ok=false; break; }
-                    if (opened) ok=R_SUCCEEDED(fsFileWrite(&file,offset,buffer.data(),n,0));
-                    offset+=n;
-                }
-                if (opened) {
-                    if (R_FAILED(fsFileFlush(&file))) ok=false;
-                    fsFileClose(&file);
+                bool ok=true;
+                if (destination) ok=destination->writeFile(z,path,entry.uncompressed_size,buffer);
+                else for (u64 offset=0;ok && offset<entry.uncompressed_size;) {
+                    const int n=stopped(stop) ? 0 : unzReadCurrentFile(z,buffer.data(),std::min<u64>(block,entry.uncompressed_size-offset));
+                    ok=n>0;
+                    offset+=std::max(n,0);
                 }
                 if (unzCloseCurrentFile(z)!=UNZ_OK || !ok) return false;
                 ++files;
@@ -194,27 +257,22 @@ bool pack(zipFile z,FsFileSystem& fs,int& files,Stop stop) {
     while (!dirs.empty()) {
         std::string dir=dirs.back();
         dirs.pop_back();
-        FsDir d{};
-        if (R_FAILED(fsFsOpenDirectory(&fs,dir.c_str(),FsDirOpenMode_ReadDirs|FsDirOpenMode_ReadFiles,&d))) return false;
-        bool ok=true;
-        while (ok) {
-            FsDirectoryEntry e{};
-            s64 count=0;
-            if (stopped(stop) || R_FAILED(fsDirRead(&d,&count,1,&e))) { ok=false; break; }
-            if (!count) break;
+        std::vector<FsDirectoryEntry> list;
+        if (R_FAILED(listDir(fs,dir,0,list))) return false;
+        for (const auto& e:list) {
             auto path=dir+e.name;
-            if (++entries>8190 || !safe(path.substr(1)) || path.substr(1)==extraName ||
-                path.substr(1)==infoName || path.substr(1)==".nx_save_meta.bin") { ok=false; break; }
+            if (stopped(stop) || ++entries>8190 || !safe(path.substr(1)) || path.substr(1)==extraName ||
+                path.substr(1)==infoName || path.substr(1)==".nx_save_meta.bin") return false;
             if (e.type==FsDirEntryType_Dir) {
                 dirs.push_back(path+"/");
-                ok=put(z,dirs.back().c_str(),nullptr,0);
+                if (!put(z,dirs.back().c_str(),nullptr,0)) return false;
                 continue;
             }
             FsFile file{};
             if (e.file_size<0 || e.file_size>=0xffffffffLL ||
-                R_FAILED(fsFsOpenFile(&fs,path.c_str(),FsOpenMode_Read,&file))) { ok=false; break; }
+                R_FAILED(fsFsOpenFile(&fs,path.c_str(),FsOpenMode_Read,&file))) return false;
             ++files;
-            ok=begin(z,path.c_str());
+            bool ok=begin(z,path.c_str());
             for (s64 off=0;ok && off<e.file_size;) {
                 u64 got=0,n=std::min<s64>(block,e.file_size-off);
                 ok=!stopped(stop) && R_SUCCEEDED(fsFileRead(&file,off,buffer.data(),n,0,&got)) && got==n &&
@@ -222,16 +280,22 @@ bool pack(zipFile z,FsFileSystem& fs,int& files,Stop stop) {
                 off+=n;
             }
             fsFileClose(&file);
-            if (zipCloseFileInZip(z)!=ZIP_OK) ok=false;
+            if (zipCloseFileInZip(z)!=ZIP_OK || !ok) return false;
         }
-        fsDirClose(&d);
-        if (!ok) return false;
     }
     return true;
 }
 
+// Архів цілий і належить цьому збереженню
+bool intact(const Profile& p,const FsSaveDataExtraData& extra,const std::string& path,Stop stop=nullptr) {
+    auto z=unzOpen(path.c_str());
+    const bool ok=z && unpack(z,p,extra.data_size,nullptr,stop);
+    if (z) unzClose(z);
+    return ok;
+}
+
 // keepDays > 0 — автокопія. Невдала не лишає по собі нічого, зокрема порожніх тек.
-Made backup(FsFileSystem& fs,const Profile& p,const FsSaveDataExtraData& extra,int keepDays=0,Stop stop=nullptr) {
+Made writeCopy(FsFileSystem& fs,const Profile& p,const FsSaveDataExtraData& extra,int keepDays,Stop stop,std::string* file) {
     time_t now=time(nullptr);
     std::string dest,stamp;
     auto base=std::string(root)+"/"+gameFolder(p);
@@ -245,7 +309,7 @@ Made backup(FsFileSystem& fs,const Profile& p,const FsSaveDataExtraData& extra,i
         strftime(timecode,sizeof timecode,"%Y%m%d%H%M%S",&local);
         auto day=base+"/"+date;
         mkdir(day.c_str(),0777);
-        dest=day+"/"+titleId(p.id)+"_A_"+timecode+"_0.zip";
+        dest=day+"/"+titleId(p.id)+(p.shared() ? "_D_" : "_A_")+timecode+"_0.zip";
         if (access(dest.c_str(),F_OK)==0) continue;
         strftime(date,sizeof date,"%Y-%m-%d %H:%M:%S",&local);
         stamp=date;
@@ -256,20 +320,17 @@ Made backup(FsFileSystem& fs,const Profile& p,const FsSaveDataExtraData& extra,i
     auto z=zipOpen(tmp.c_str(),APPEND_STATUS_CREATE);
     if (!z) { dropFile(tmp); return Made::Failed; }
     std::string info="TitleId="+titleId(p.id)+"\nTitleName="+p.game+"\nBackupDate="+stamp+
-        "\nAccount="+p.user+"\nSpace=User";
+        "\nAccount="+(p.shared() ? "Device" : p.user)+"\nSpace=User";
     int files=0;
     bool ok=pack(z,fs,files,stop) && put(z,infoName,info.data(),info.size()) && put(z,extraName,&extra,sizeof extra);
     const bool empty=ok && !files;                    // гра ще нічого не зберегла
     if (zipClose(z,nullptr)!=ZIP_OK) ok=false;
-    if (ok && !empty) {
-        auto check=unzOpen(tmp.c_str());
-        ok=check && unpack(check,p,extra.data_size,nullptr,stop);
-        if (check) unzClose(check);
-    }
+    if (ok && !empty) ok=intact(p,extra,tmp,stop);
     if (!ok || empty || stopped(stop) || access(dest.c_str(),F_OK)==0 || rename(tmp.c_str(),dest.c_str())) {
         dropFile(tmp);
         return stopped(stop) ? Made::Stopped : empty ? Made::NoSave : Made::Failed;
     }
+    if (file) *file=dest;
     changeIndex([&](saveindex::Index& x) {
         const auto key=keyOf(p);
         std::erase_if(x.files,[](const auto& f) { return access(f.path.c_str(),F_OK)!=0; });   // прибрані іншими програмами
@@ -280,58 +341,104 @@ Made backup(FsFileSystem& fs,const Profile& p,const FsSaveDataExtraData& extra,i
     });
     return Made::Copied;
 }
+Made backup(const Profile& p,const FsSaveDataExtraData& extra,int keepDays=0,Stop stop=nullptr,std::string* file=nullptr) {
+    FsFileSystem fs{};
+    if (const Result rc=openSave(fs,p,false); R_FAILED(rc)) { sys::log("save copy %016lX: open 0x%X",p.id,rc); return Made::Failed; }
+    const auto made=writeCopy(fs,p,extra,keepDays,stop,file);
+    fsFsClose(&fs);
+    return made;
+}
 } // namespace
 
-std::vector<SaveRef> accountSaves() {
+std::vector<SaveRef> consoleSaves() {
     std::vector<SaveRef> out;
     FsSaveDataInfoReader reader{};
     if (R_FAILED(fsOpenSaveDataInfoReader(&reader,FsSaveDataSpaceId_User))) return out;
     std::vector<FsSaveDataInfo> info(32);
     for (s64 n=0;R_SUCCEEDED(fsSaveDataInfoReaderRead(&reader,info.data(),info.size(),&n)) && n>0;)
-        for (s64 i=0;i<n;++i)
-            if (info[i].save_data_type==FsSaveDataType_Account && !info[i].save_data_index && !info[i].save_data_rank)
-                out.push_back({info[i].application_id,info[i].save_data_id,info[i].uid});
+        for (s64 i=0;i<n;++i) {
+            const auto& s=info[i];
+            const bool shared=!accountUidIsValid(&s.uid);
+            if (s.save_data_type==(shared ? FsSaveDataType_Device : FsSaveDataType_Account) && !s.save_data_index && !s.save_data_rank)
+                out.push_back({s.application_id,s.save_data_id,s.uid});
+        }
     fsSaveDataInfoReaderClose(&reader);
     return out;
 }
 
-bool run(const Profile& p,const std::string& path) {
+bool backupGame(const Profile& p) {
+    bool made=false,failed=false;
+    for (const auto& r:consoleSaves()) {
+        const bool shared=!accountUidIsValid(&r.user);
+        if (r.game!=p.id || (!shared && memcmp(&r.user,&p.uid,sizeof p.uid))) continue;
+        const Profile one{p.id,r.user,p.game,shared ? "" : p.user,r.save};
+        FsSaveDataExtraData extra{};
+        const auto result=metadata(one,extra) ? backup(one,extra) : Made::Failed;
+        if (result==Made::Copied) made=true;
+        else if (result!=Made::NoSave) failed=true;              // порожнє збереження — не помилка, якщо є друге
+    }
+    return made && !failed;
+}
+
+namespace {
+// Копія, у якій уже є саме цей стан збереження; порожньо — такої немає
+std::string copyOf(const Profile& p,const FsSaveDataExtraData& extra) {
+    std::lock_guard lock(indexLock);
+    const auto& last=index().last;
+    const auto it=last.find(keyOf(p));
+    return it!=last.end() && it->second.commit==extra.commit_id && access(it->second.path.c_str(),F_OK)==0 ? it->second.path : "";
+}
+void remember(const Profile& p,const std::string& path) {     // збереження тепер таке, як у цій копії
     FsSaveDataExtraData extra{};
-    if (!p.id || !accountUidIsValid(&p.uid) || !metadata(p,extra)) return false;
+    if (metadata(p,extra)) changeIndex([&](saveindex::Index& x) { x.last[keyOf(p)]={extra.commit_id,path}; });
+}
+// Замінити вміст збереження архівом; порожній шлях — лише спорожнити. touched — збереження вже змінено.
+bool replace(const Profile& p,const FsSaveDataExtraData& extra,const std::string& path,bool& touched) {
+    if (!path.empty() && !intact(p,extra,path)) return false;  // спершу цілий архів, і лише тоді чіпаємо збереження
     FsFileSystem fs{};
-    bool restore=!path.empty();
-    if (R_FAILED(restore ? fsOpen_SaveData(&fs,p.id,p.uid) : fsOpen_SaveDataReadOnly(&fs,p.id,p.uid))) return false;
-    bool ok=false;
-    if (!restore) ok=backup(fs,p,extra)==Made::Copied;
-    else if (auto z=unzOpen(path.c_str())) {
-        ok=unpack(z,p,extra.data_size,nullptr) && backup(fs,p,extra)==Made::Copied &&
-           R_SUCCEEDED(fsFsCleanDirectoryRecursively(&fs,"/")) && unpack(z,p,extra.data_size,&fs) &&
-           R_SUCCEEDED(fsFsCommit(&fs));
-        unzClose(z);
+    if (!Target::step("mount",path,openSave(fs,p,true))) return false;
+    Target t(fs,extra.journal_size);
+    touched=true;
+    bool ok=t.clear();
+    if (ok && !path.empty()) {
+        auto z=unzOpen(path.c_str());
+        ok=z && unpack(z,p,extra.data_size,&t) && t.commit();
+        if (z) unzClose(z);
     }
     fsFsClose(&fs);
     return ok;
+}
+}
+
+bool restore(const Profile& p,const std::string& path) {
+    FsSaveDataExtraData extra{};
+    if (!p.id || path.empty() || !metadata(p,extra)) return false;
+    std::string safety=copyOf(p,extra);                       // копія поточного прогресу; порожня — гра ще нічого не зберегла
+    if (safety.empty() || !intact(p,extra,safety)) {          // така вже є й ціла — другої однакової не робимо
+        safety.clear();
+        const auto made=backup(p,extra,0,nullptr,&safety);
+        if (made!=Made::Copied && made!=Made::NoSave) { sys::log("save restore: no safety copy"); return false; }
+    }
+    bool touched=false;
+    if (replace(p,extra,path,touched)) { remember(p,path); return true; }
+    if (touched) {
+        const bool back=replace(p,extra,safety,touched);
+        if (back && !safety.empty()) remember(p,safety);
+        sys::log("save restore: previous save %s (%s)",back ? "is back" : "NOT RETURNED",safety.empty() ? "empty" : safety.c_str());
+    }
+    return false;
 }
 
 Made copy(const Profile& p,int keepDays,const std::atomic<bool>& stop) {
     if (stop) return Made::Stopped;
     FsSaveDataExtraData extra{};
-    if (!p.id || !accountUidIsValid(&p.uid) || !metadata(p,extra)) return Made::NoSave;
-    {
-        std::lock_guard lock(indexLock);
-        const auto& x=index();
-        const auto it=x.last.find(keyOf(p));
-        if (it!=x.last.end() && it->second.commit==extra.commit_id && access(it->second.path.c_str(),F_OK)==0) return Made::Unchanged;
-    }
+    if (!p.id || !metadata(p,extra)) return Made::NoSave;
+    if (!copyOf(p,extra).empty()) return Made::Unchanged;
     s64 available=0;
     if (auto* sd=fsdevGetDeviceFileSystem("sdmc"); !sd || R_FAILED(fsFsGetFreeSpace(sd,"/",&available)) ||
         available<minFree+extra.data_size) return Made::Space;
     if (stop) return Made::Stopped;
-    FsFileSystem fs{};
-    if (R_FAILED(fsOpen_SaveDataReadOnly(&fs,p.id,p.uid))) return Made::Failed;
-    const auto made=backup(fs,p,extra,keepDays,&stop);
-    fsFsClose(&fs);
-    return made;
+    return backup(p,extra,keepDays,&stop);
 }
 
 namespace {
@@ -353,10 +460,11 @@ void walk(const std::string& dir,int depth,Source source,const std::atomic<bool>
         const auto day=path.rfind('/'), game=path.rfind('/',day-1);           // <гра>/<день>/<файл>
         if (const auto from=path.rfind('/',game-1); from!=path.npos) f.folder=path.substr(from+1,game-from-1);
         if (const auto it=known.find(path); it!=known.end() && it->second->size==f.size) {
-            f.user=it->second->user; f.broken=it->second->broken;
+            f.user=it->second->user; f.known=it->second->known; f.broken=it->second->broken;
         } else if (auto z=unzOpen(path.c_str())) {
             FsSaveDataExtraData extra{};
-            if (readExtra(z,extra) && extra.attr.application_id==f.game && extra.attr.save_data_type==FsSaveDataType_Account) f.user=extra.attr.uid;
+            if (readExtra(z,extra)) f.known=matches({f.game,extra.attr.uid,{},{}},extra.attr) && f.type==(accountUidIsValid(&extra.attr.uid) ? 'A' : 'D');
+            if (f.known) f.user=extra.attr.uid;
             unzClose(z);
         } else f.broken=true;
         out.push_back(std::move(f));
@@ -388,7 +496,7 @@ std::vector<Found> all(const std::atomic<bool>& stop,const std::vector<Found>& b
 std::vector<Found> list(const Profile& p) {
     std::vector<Found> out;
     walk(std::string(root)+"/"+gameFolder(p),2,Source::Other,false,{},out);
-    std::erase_if(out,[&](const Found& f) { return f.game!=p.id || f.type!='A' || memcmp(&f.user,&p.uid,sizeof p.uid); });
+    std::erase_if(out,[&](const Found& f) { return f.game!=p.id || !f.known || (!f.shared() && memcmp(&f.user,&p.uid,sizeof p.uid)); });
     newestFirst(out);
     return out;
 }

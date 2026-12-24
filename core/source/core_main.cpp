@@ -70,16 +70,10 @@ void __appExit(void) {
 }
 }
 
-static const char* kLog = "sdmc:/config/onyxshell/shell.log";
 static const char* kGuard = "sdmc:/config/onyxshell/boot_guard";
 
 static void log(const char* fmt, ...) {
-    FILE* f = fopen(kLog, "a");
-    if (!f) return;
-    fprintf(f, "[%8lu] core: ", (unsigned long)(armTicksToNs(armGetSystemTick()) / 1000000ULL));
-    va_list ap; va_start(ap, fmt); vfprintf(f, fmt, ap); va_end(ap);
-    fputc('\n', f);
-    fclose(f);
+    va_list ap; va_start(ap, fmt); logLine("core: ", fmt, ap); va_end(ap);
 }
 
 // Сторож (діагностика): якщо головний цикл стоїть понад 2 с, окремий потік пише, на якому кроці. Мовчить і він — зависла вся система.

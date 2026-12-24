@@ -46,7 +46,7 @@ void App::startCopies(const std::set<u64>& ids,bool every) {
     std::vector<std::pair<u64,std::string>> games;
     for (const u64 id:ids) {
         if (sys::game::active() && sys::game::id()==id) continue;
-        if (const Tile* t=tileOf(id); t && !t->g.name.empty() && !isKefirForwarder(t->g)) games.push_back({id,t->g.name});
+        if (const Tile* t=tileOf(id); isRealGame(t)) games.push_back({id,t->g.name});
     }
     if (games.empty()) return;
     std::vector<std::pair<AccountUid,std::string>> people;
@@ -62,10 +62,12 @@ void App::startCopies(const std::set<u64>& ids,bool every) {
 
 void App::copyGames(const std::vector<std::pair<u64,std::string>>& games,const std::vector<std::pair<AccountUid,std::string>>& people,int days) {
     std::vector<std::vector<saves::Profile>> jobs(games.size());              // за грою: лише збереження, які справді є
-    const auto refs=saves::accountSaves();
+    const auto refs=saves::consoleSaves();
     for (size_t i=0;i<games.size();++i)
-        for (const auto& r:refs) if (r.game==games[i].first)
+        for (const auto& r:refs) if (r.game==games[i].first) {
+            if (!accountUidIsValid(&r.user)) { jobs[i].push_back({r.game,{},games[i].second,"",r.save}); copyTotal++; }
             for (const auto& [uid,name]:people) if (sameUser(uid,r.user)) { jobs[i].push_back({r.game,uid,games[i].second,name,r.save}); copyTotal++; }
+        }
     for (size_t i=0;i<games.size();++i) {
         for (const auto& p:jobs[i]) {
             const auto made=saves::copy(p,days,copyStop);
@@ -109,9 +111,9 @@ void App::copiesTick(float dt) {
     const bool page=onCopiesPage();
     if (copyWorker.joinable()) {
         if (copyDone) { finishCopies(); if (page) buildSettings(); }
-        else if (page && copyEvery && !copyGame && copyAt!=copyShown) {      // лише число в рядку, без перебудови сторінки
+        else if (page && copyEvery && copyButton>=0 && copyAt!=copyShown) {      // лише число в рядку, без перебудови сторінки
             copyShown=copyAt;
-            sets[si].items[cfg.saveCopies ? 2 : 1].value=copyProgress();
+            sets[si].items[copyButton].value=copyProgress();
         }
     } else if (cfg.saveCopies && !savesDue.empty() && !sys::game::active() && !contentWorker.joinable() && !bridge::saveBusy() && !resuming) {
         if ((copyIdle+=dt)>3) { copyIdle=0; startCopies(savesDue,false); }   // одразу після гри часто запускають іншу
@@ -119,7 +121,7 @@ void App::copiesTick(float dt) {
 
     if (scanWorker.joinable() && scanDone) {
         scanWorker.join();
-        if (!scanStop) { copies=std::move(scanResult); copiesValid=true; }
+        if (!scanStop) { copies=std::move(scanResult); savedGames=std::move(scanGames); copiesValid=true; }
         if (page) { buildSettings(); hits.clear(); }
     }
 }
@@ -136,13 +138,32 @@ void App::invalidateCopies() {
 void App::scanCopies() {
     if (copiesValid || scanWorker.joinable()) return;
     scanStop=scanDone=false;
-    scanWorker=std::thread([this,before=copies] { sys::onCore(1); scanResult=saves::all(scanStop,before); scanDone=true; });
+    scanWorker=std::thread([this,before=copies] {
+        sys::onCore(1);
+        scanGames.clear();
+        for (const auto& r:saves::consoleSaves()) scanGames.insert(r.game);
+        scanResult=saves::all(scanStop,before);
+        scanDone=true;
+    });
 }
 
 // ---------- розділ ----------
 
+// Кнопка «зробити копію»: усім іграм на головній сторінці, одній — на її власній. Поки копіює — зупиняє.
+void App::copyNowItem(SetSection& s,const char* label,std::set<u64> ids) {
+    const bool working=copyWorker.joinable() && copyEvery;
+    copyButton=int(s.items.size());
+    s.items.push_back(item(SAction,working ? T("Зупинити копіювання") : label,working ? copyProgress() : "",[this,ids=std::move(ids)](int) {
+        if (copyWorker.joinable() && copyEvery) { stopCopies(); return; }
+        if (sys::game::active() && ids.size()==1 && ids.count(sys::game::id())) { notify(T("Спочатку закрий гру")); return; }
+        stopCopies();                                        // автокопія поступається: зроблять її пізніше
+        startCopies(ids,true);
+    }));
+}
+
 void App::copiesItems(SetSection& s) {
     scanCopies();
+    copyButton=-1;
     if (copyGame) { gameCopiesItems(s); return; }
 
     auto on=item(SToggle,T("Автокопії збережень"),"",[this](int) {
@@ -162,15 +183,9 @@ void App::copiesItems(SetSection& s) {
         days.sub=T("Останні дні, коли в неї грали: по копії на день");
         s.items.push_back(std::move(days));
     }
-    const bool working=copyWorker.joinable() && copyEvery;
-    s.items.push_back(item(SAction,working ? T("Зупинити копіювання") : T("Зробити копії зараз"),
-        working ? copyProgress() : "",[this](int) {
-            if (copyWorker.joinable() && copyEvery) { stopCopies(); return; }
-            stopCopies();                                    // автокопія поступається: ця робота охопить і її
-            std::set<u64> ids;
-            for (const auto& t:tiles) if (t.g.id!=sys::kAppSlotId) ids.insert(t.g.id);
-            startCopies(ids,true);
-        }));
+    std::set<u64> all;
+    for (const auto& t:tiles) if (t.g.id!=sys::kAppSlotId) all.insert(t.g.id);
+    copyNowItem(s,T("Зробити копії зараз"),all);
     s.items.back().cardEnd=true;
 
     struct Group { u64 id=0, size=0; int n=0; std::string folder; };
@@ -189,13 +204,16 @@ void App::copiesItems(SetSection& s) {
     s.items.push_back(item(SInfo,T("Kefir Hub і DBI"),size(other)));
     s.items.back().cardEnd=true;
 
+    for (const u64 id:savedGames)                            // ще без копій: щоб зробити першу
+        if (const Tile* t=tileOf(id); isRealGame(t) &&
+            std::none_of(games.begin(),games.end(),[&](const Group& g){return g.id==id;})) games.push_back({id,0,0,t->g.name});
     if (games.empty()) { if (copiesValid) s.items.push_back(item(SInfo,T("Копій ще немає"),"")); return; }
-    std::sort(games.begin(),games.end(),[](const Group& a,const Group& b){return a.size>b.size;});
+    std::stable_sort(games.begin(),games.end(),[](const Group& a,const Group& b){return a.size>b.size;});
     const size_t first=s.items.size();
     for (const auto& g:games) {
         const Tile* t=tileOf(g.id);
-        auto it=item(SAction,t && !t->g.name.empty() ? t->g.name : g.folder,spaceLabel(g.size),[this,id=g.id](int) { openGameCopies(id); });
-        it.sub=copiesText(g.n);
+        auto it=item(SAction,t && !t->g.name.empty() ? t->g.name : g.folder,g.n ? spaceLabel(g.size) : "",[this,id=g.id](int) { openGameCopies(id); });
+        it.sub=g.n ? copiesText(g.n) : std::string(T("Копій ще немає"));
         it.game=g.id;
         s.items.push_back(std::move(it));
     }
@@ -205,8 +223,10 @@ void App::copiesItems(SetSection& s) {
 void App::openGameCopies(u64 id) {
     copyGame=id; copyRow=sj;
     settingsSwipe={}; setBar={}; setScroll=0;
-    sj=cfg.saveCopies ? 2 : 1;                                // перша копія
     buildSettings();
+    const auto& items=sets[si].items;                         // кнопка копії, а в гри, якої вже немає, — перша копія
+    sj=int(std::find_if(items.begin(),items.end(),[](const SetItem& i){return i.kind==SAction;})-items.begin());
+    if (sj==int(items.size())) sj=0;
 }
 
 void App::closeGameCopies() {
@@ -233,6 +253,7 @@ void App::gameCopiesItems(SetSection& s) {
         on.on=!saves::excluded(id);
         s.items.push_back(std::move(on));
     }
+    if (isRealGame(t) && savedGames.count(id)) copyNowItem(s,T("Зробити копію"),{id});
     s.items.push_back(item(SInfo,T("Усього"),mine.empty() ? "—" : spaceLabel(total)+" · "+copiesText(int(mine.size()))));
     s.items.back().cardEnd=true;
     if (mine.empty()) return;
@@ -240,7 +261,8 @@ void App::gameCopiesItems(SetSection& s) {
     for (const auto* f:mine) {
         auto it=item(SAction,whenText(f->date),spaceLabel(f->size),[this,f=*f](int) { openCopy(f); });
         it.sub=sourceText(*f);
-        if (users.size()>1) for (const auto& u:users) if (sameUser(u.uid,f->user)) it.sub+=" · "+u.name;
+        if (f->shared()) it.sub+=std::string(" · ")+T("спільна");
+        else if (users.size()>1) for (const auto& u:users) if (sameUser(u.uid,f->user)) it.sub+=" · "+u.name;
         s.items.push_back(std::move(it));
     }
     s.items[first].above=T("Копії");
@@ -259,14 +281,14 @@ void App::openCopy(const saves::Found& f) {
     m.sub=sourceText(f)+" · "+spaceLabel(f.size);
     const sys::User* owner=nullptr;
     for (const auto& u:users) if (sameUser(u.uid,f.user)) owner=&u;
-    if (owner && !f.broken) {
-        saves::Profile p{f.game,f.user,sets[si].title,owner->name};
+    const bool shared=f.shared() && f.known;
+    if ((owner || shared) && !f.broken) {
+        saves::Profile p{f.game,f.user,sets[si].title,shared ? T("Спільне збереження") : owner->name};
         m.opts.push_back({T("Відновити"),"",false,[this,p,f] {
             if (sys::game::active() && sys::game::id()==p.id) { closeModal(); notify(T("Спочатку закрий гру")); return; }
-            saveProfile=p;
-            confirmRestore(f,[this]{closeModal();});
+            confirmRestore(p,f,[this]{closeModal();});
         }});
-    } else if (!f.broken) m.sub+=". "+std::string(accountUidIsValid(&f.user) ? T("Профілю цієї копії немає на консолі") : T("Відновити її можна в Kefir Hub"));
+    } else if (!f.broken) m.sub+=". "+std::string(f.known ? T("Профілю цієї копії немає на консолі") : T("Відновити її можна в Kefir Hub"));
     m.opts.push_back({T("Видалити"),"",true,[this,f] {
         confirmDropCopies(T("Видалити копію?"),whenText(f.date)+" · "+spaceLabel(f.size),{f.path});
     }});

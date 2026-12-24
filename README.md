@@ -21,7 +21,7 @@ Onyx Shell replaces the Switch HOME menu. It looks calm: true black for OLED scr
 - **Panel over your game.** Hold HOME for volume, brightness, Wi-Fi and headphones. The game doesn't pause.
 - **Bluetooth audio.** Hold HOME and open Bluetooth to find and connect headphones or speakers. Press Y on a saved device and confirm with A to forget it. After sleep, Onyx Shell tries to reconnect the last active device.
 - **Music while you play.** MP3s in `sd:/music`, with their own volume. The game keeps its sound.
-- **Save backups.** Settings → Backups shows every copy and its size, and can back up games automatically after you close them (off by default). For one game: + on a closed game → Actions → Save data. Same format as DBI and Kefir Hub.
+- **Save backups.** Settings → Backups shows every copy and its size, backs up one game or all of them, and can back up games automatically after you close them (off by default). For one game: + on a closed game → Actions → Save data. Same format as DBI and Kefir Hub.
 - **Move games between memory and SD card**, manage updates and DLC, set a language per game. Also behind +.
 - **Background from a screenshot.** Any Album shot, your own picture or an animated WebP.
 - **1080p on a TV**, with volume bars and notifications in the same style.

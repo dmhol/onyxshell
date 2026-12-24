@@ -172,20 +172,21 @@ private:
     saves::Profile saveProfile{};
     std::vector<saves::Found> saveCopies;
     void chooseSaves();
-    void saveJob(SaveAction action,std::string path={});
-    void confirmRestore(const saves::Found& copy,std::function<void()> back);
+    void saveJob(SaveAction action,saves::Profile p,std::string path={});
+    void confirmRestore(const saves::Profile& p,const saves::Found& copy,std::function<void()> back);
 
     // --- резервні копії збережень (backups.cpp) ---
     std::set<u64> savesDue;                                  // у ці ігри грали, а копії ще немає
     std::thread copyWorker, scanWorker;                      // робить копії; збирає список копій для розділу
     std::atomic<bool> copyStop{false}, copyDone{false}, copySpace{false}, scanStop{false}, scanDone{false};
     std::atomic<int> copyAt{0}, copyTotal{0}, copyMade{0};
-    int copyShown=0;
-    bool copyEvery=false, copiesValid=false;                 // copyEvery — на прохання, для всіх ігор
+    int copyShown=0, copyButton=0;                           // показане число; рядок кнопки на відкритій сторінці, -1 — немає
+    bool copyEvery=false, copiesValid=false;                 // copyEvery — на прохання, а не автокопія
     float copyIdle=0;
     std::string copyFailed;                                  // ці два пише лише потік, читають після join
     std::vector<u64> copyPaid;
     std::vector<saves::Found> copies, scanResult;
+    std::set<u64> savedGames, scanGames;                     // ігри, що мають збереження на консолі
     u64 copyGame=0; int copyRow=0;                           // відкрита сторінка гри й пункт, з якого її відкрили
     void startCopies(const std::set<u64>& ids,bool every);
     void copyGames(const std::vector<std::pair<u64,std::string>>& games,const std::vector<std::pair<AccountUid,std::string>>& people,int days);   // у потоці
@@ -199,6 +200,8 @@ private:
     void scanCopies();
     void copiesItems(SetSection& s);
     void gameCopiesItems(SetSection& s);
+    bool isRealGame(const Tile* t) const { return t && !t->g.name.empty() && !isKefirForwarder(t->g); }   // а не ярлик Kefir
+    void copyNowItem(SetSection& s,const char* label,std::set<u64> ids);
     void openGameCopies(u64 id);
     void closeGameCopies();
     void openCopy(const saves::Found& f);

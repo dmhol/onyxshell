@@ -22,6 +22,7 @@ struct Config {
     bool sounds = true;
     bool lockScreen = true;     // екран блокування після ввімкнення і сну (як «Блокування HOME-меню» у стоку)
     bool saveCopies = false;    // копія збереження після закриття гри, якщо воно змінилося
+    bool overclock = true;      // sys-clk з Kefir; вимкнений стан повторюємо після кожного ввімкнення консолі
     int saveDays = 3;           // скільки останніх днів гри тримати: 1, 3 чи 7
     bool developer = false;
     bool bridgeEnabled = false;
@@ -50,7 +51,7 @@ struct Config {
     }
 
     // Лише для цієї консолі: у файл експорту не потрапляє, а з чужого файлу не береться (зокрема доступ Onyx Bridge)
-    static bool personal(const std::string& k) { return k == "developer" || k == "bridge" || k == "bridgetrust" || k == "user" || k == "preset"; }
+    static bool personal(const std::string& k) { return k == "developer" || k == "bridge" || k == "bridgetrust" || k == "user" || k == "preset" || k == "overclock"; }
 
     void set(const std::string& k, const std::string& v) {
         if (k == "accent") accent = std::clamp(atoi(v.c_str()), 0, ACCENT_MAX);
@@ -65,6 +66,7 @@ struct Config {
         else if (k == "lock") lockScreen = v == "1";
         else if (k == "savecopies") saveCopies = v == "1";
         else if (k == "savedays") { const int d = atoi(v.c_str()); saveDays = d == 1 || d == 7 ? d : 3; }
+        else if (k == "overclock") overclock = v != "0";
         else if (k == "developer") developer = v == "1";
         else if (k == "bridge") bridgeEnabled = v == "1";
         else if (k == "bridgetrust") bridgeTrust = v == "1";
@@ -109,6 +111,7 @@ struct Config {
         for (const auto& [tab, id] : tabBgs) put("tabbg", id + "|" + tab);
         for (const auto& tab : tabOrder) put("taborder", tab);
         if (!own) return s;
+        if (!overclock) num("overclock", 0);
         if (developer) num("developer", 1);
         if (developer && bridgeEnabled) num("bridge", 1);
         if (developer && bridgeTrust) num("bridgetrust", 1);

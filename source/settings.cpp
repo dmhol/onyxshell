@@ -1,5 +1,6 @@
 // Налаштування: розділи, пункти, зміни, малювання.
 #include "app.hpp"
+#include "overclock.hpp"
 #include "bridge.hpp"
 #include "nvg_pen.hpp"
 #include "update.hpp"
@@ -326,6 +327,14 @@ void App::buildSettings() {
             s.items.back().sub = T("Коли їх від'єднано, динамік не вмикається сам");
         }
         endCard(s);
+        if (const auto oc = overclock::state(); oc == overclock::On || oc == overclock::Off) {
+            s.items.push_back(toggle(T("Розгін"), oc == overclock::On, [this, on = oc != overclock::On](int) { overclock::set(on); cfg.overclock = on; markDirty(); }));
+            s.items.back().sub = T("Частоти — в оверлеї sys-clk");
+            endCard(s);
+        } else if (oc == overclock::Removed) {
+            s.items.push_back(info(T("Розгін"), T("Вимкнено в Kefir Hub")));
+            endCard(s);
+        }
         s.items.push_back(toggle(T("Автооновлення ігор"), au, [au](int) { sys::setAutoUpdate(!au); }));
         s.items.push_back(toggle(T("Автозавантаження куплених ігор"), ad, [ad](int) { sys::setAutoDownload(!ad); }));
         s.items.push_back(toggle(T("Надсилати дані про консоль"), up, [up](int) { sys::setInfoUpload(!up); }));
@@ -418,6 +427,7 @@ void App::openSettings() {
     settingsSwipe = navSwipe = {}; navBar = setBar = {}; navScroll = -1; navFollow = true;
     versionTaps = 0; updatePage = false; copyGame = 0;
     invalidateCopies();                                   // картку могли змінити по мережі
+    overclock::refresh();
     // нові файли в папці фонів підхоплюються при кожному відкритті
     refreshBgs();
     buildSettings();
