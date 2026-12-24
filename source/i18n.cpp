@@ -167,7 +167,7 @@ static const char* const EN[][2] = {
     { "Закрити «%s»?", "Close “%s”?" },
     { "Щоб запустити іншу гру, цю треба закрити. Незбережений прогрес буде втрачено.",
       "To start another game, this one has to be closed. Unsaved progress will be lost." },
-    { "Скасувати", "Cancel" }, { "Закрити", "Close" },
+    { "Скасувати", "Cancel" }, { "Закрити", "Close" }, { "Нижня панель", "Dock" },
     { "Не вдалося запустити «%s»", "Couldn't start “%s”" },
     { "«%s» завершилась з помилкою", "“%s” closed with an error" },
     { "Програму відкрито як аплет. Відкрий hbmenu через будь-яку гру з утриманням R — тоді ігри запускатимуться.",
