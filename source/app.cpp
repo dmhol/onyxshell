@@ -673,6 +673,7 @@ void App::topAction(int item) {
 void App::press(u64 k) {
     if (dragMoved && (drag == DSettings || drag == DSettingsList)) return;
     flingT = 0;                                               // кнопка перебиває інерцію свайпа
+    const int page = (k & HidNpadButton_ZR) ? 5 : (k & HidNpadButton_ZL) ? -5 : 0;   // ZL / ZR у списках налаштувань і вікон — на п'ять рядків
     if (zone == ZModal) {
         if (modal.lookSheet) { lookSheetPress(k); return; }
         if (modal.partConfirm && (k & HidNpadButton_B)) { cancelPart(); return; }
@@ -689,6 +690,7 @@ void App::press(u64 k) {
         const u64 prev = row ? HidNpadButton_AnyLeft : HidNpadButton_AnyUp, next = row ? HidNpadButton_AnyRight : HidNpadButton_AnyDown;
         if (k & prev) { if (mi == 0) snd::play(snd::Limit); mi = std::max(0, mi - 1); }
         if (k & next) { if (mi == n - 1) snd::play(snd::Limit); mi = std::min(n - 1, mi + 1); }
+        if (page && !row && n) { const int to = std::clamp(mi + page, 0, n - 1); if (to == mi) snd::play(snd::Limit); mi = to; }
         for (int i = 0; i < n; i++)                          // кнопка з власною літерою (X — hbmenu у підказці Альбому)
             if (modal.opts[i].glyph == "X" && (k & HidNpadButton_X)) { mi = i; k |= HidNpadButton_A; }
         if ((k & HidNpadButton_A) && n) { auto fn = modal.opts[mi].fn; pressFx("opt" + std::to_string(mi)); if (fn) later(fn, .1f); }
@@ -708,12 +710,14 @@ void App::press(u64 k) {
         if (!setInItems) {
             if (k & HidNpadButton_AnyUp) { if (si == 0) snd::play(snd::Limit); pickSection(std::max(0, si - 1)); }
             if (k & HidNpadButton_AnyDown) { if (si == ns - 1) snd::play(snd::Limit); pickSection(std::min(ns - 1, si + 1)); }
+            if (page) { const int to = std::clamp(si + page, 0, ns - 1); if (to == si) snd::play(snd::Limit); pickSection(to); return; }
             if ((k & (HidNpadButton_AnyRight | HidNpadButton_A)) && ni) { setInItems = true; sj = firstItem(); }
             if (k & HidNpadButton_B) { snd::play(snd::Back); zone = ZTop; topSel = TopSettings; }   // назад — на шестерню, звідки прийшли
             return;
         }
         if (k & HidNpadButton_AnyUp) sj = std::max(firstItem(), sj - 1);
         if (k & HidNpadButton_AnyDown) sj = std::min(ni - 1, sj + 1);
+        if (page) { const int to = std::clamp(sj + page, firstItem(), std::max(firstItem(), ni - 1)); if (to == sj) snd::play(snd::Limit); sj = to; return; }
         const auto it = sets[si].items[sj].kind;
         if (k & HidNpadButton_AnyLeft) { if (it == SChoice) { pressFx("set" + std::to_string(sj), false); settingsChange(-1); } else setInItems = false; }
         if ((k & HidNpadButton_AnyRight) && it == SChoice) { pressFx("set" + std::to_string(sj), false); settingsChange(1); }
