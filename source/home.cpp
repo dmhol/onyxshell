@@ -241,8 +241,9 @@ void App::drawHints() {
         if (!setInItems) { add("B", T("Назад")); add("A", T("Вибрати")); }
         else {
             SetKind kd = sets[si].items[sj].kind;
+            if (sliding()) { add("B", T("Готово")); add("← →", T("Змінити")); break; }
             add("B", T("Назад"));
-            if (kd == SChoice) add("← →", T("Змінити"));
+            if (kd == SChoice) add("A", T("Змінити"));
             else if (kd != SInfo && kd != SVersion && kd != SNews && kd != SStatus) add("A", kd == SToggle ? T("Змінити") : "OK");
         }
         break;
