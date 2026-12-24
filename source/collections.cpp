@@ -250,8 +250,9 @@ std::vector<App::CardRef> App::everyCard() const {
 namespace {
 constexpr auto allFile = "sdmc:/config/onyxshell/allgames.txt";      // .nro, додані в «Усі ігри»
 constexpr auto timesFile = "sdmc:/config/onyxshell/nrotimes.txt";    // коли що запускали з меню
+constexpr auto playFile = "sdmc:/config/onyxshell/nroplay.txt";      // хвилини в .nro
 
-// Обидва файли — рядки «час ключ»
+// Усі файли — рядки «число ключ»
 template<class F> void readTimes(const char* path, F&& add) {
     FILE* f = fopen(path, "r");
     if (!f) return;
@@ -295,6 +296,19 @@ u64 App::launchTime(const std::string& key) const {
 
 void App::loadLaunchTimes() {
     readTimes(timesFile, [&](std::string key, u64 t) { launchTimes[std::move(key)] = t; });
+    readTimes(playFile, [&](std::string key, u64 t) { nroPlay.minutes[std::move(key)] = t; });
+}
+
+void App::countNro(const std::string& next) {
+    std::vector<sys::Game> box(1);
+    box[0].id = sys::kAppSlotId;
+    sys::refreshStats(box, {});
+    bool changed = false;
+    const std::string path = nroPlay.settle(box[0].playMinutes, box[0].launches > 0, next, changed);
+    if (changed) { writeTimes(playFile, nroPlay.minutes); sys::log("onyx box: %lu min, %lu min in %s", (unsigned long)box[0].playMinutes, (unsigned long)nroPlay.of(path), path.c_str()); }
+    // «Коли відкривали» система й іграм ставить на останній вихід, тож і тут кінець, а не старт: інакше програма, яку закрили
+    // заради цього .nro, лишалася б новішою за нього
+    if (!path.empty() && box[0].lastPlayed > launchTime(path)) { launchTimes[path] = box[0].lastPlayed; writeTimes(timesFile, launchTimes); }
 }
 
 void App::touchLaunch(const std::string& key) {
@@ -308,7 +322,7 @@ void App::touchInAll(const std::string& path) {
     buildAllCards();
 }
 
-// Y — наступний порядок; діє на всі вкладки. Homebrew не має часу в грі, тож там «Час у грі» — як «Останній запуск».
+// Y — наступний порядок; діє на всі вкладки.
 void App::cycleSort() {
     static const char* names[] = { "За назвою", "Останній запуск", "Час у грі" };
     cfg.sort = (cfg.sort + 1) % 3;
@@ -323,8 +337,7 @@ void App::cycleSort() {
     if (libraryCount()) sys::log("sort: %d, first «%s»", cfg.sort, cardName(cardAt(libTab, 0)).c_str());
 }
 
-// Склад «Усіх ігор»: ігри в порядку libOrd і додані .nro. «Нещодавні» — разом за часом; за назвою — разом за назвою;
-// за часом у грі — homebrew після ігор (його система не рахує).
+// Склад «Усіх ігор»: ігри в порядку libOrd і додані .nro. Порядок спільний: за часом, за назвою чи за часом у грі.
 void App::buildAllCards() {
     if (!allHbLoaded) {
         allHbLoaded = true;
@@ -332,9 +345,10 @@ void App::buildAllCards() {
     }
     hbOrd.resize(nros.size());                            // Homebrew: nros уже за назвою; інакше — останні запущені першими
     for (int k = 0; k < int(nros.size()); k++) hbOrd[k] = k;
-    // «Останній запуск» (і «Час у грі», якого для homebrew немає): час запуску з меню, а ще не запущені — за датою файлу
+    // «Останній запуск»: час запуску з меню, а ще не запущені — за датою файлу. «Час у грі» — так само, де хвилин порівну
     const auto recent = [&](int k) { const u64 t = launchTime(nros[k].path); return t ? t : nros[k].mtime; };
     if (cfg.sort) std::stable_sort(hbOrd.begin(), hbOrd.end(), [&](int a, int b) { return recent(a) > recent(b); });
+    if (cfg.sort == 2) std::stable_sort(hbOrd.begin(), hbOrd.end(), [&](int a, int b) { return nroPlay.of(nros[a].path) > nroPlay.of(nros[b].path); });
     const std::string keep = allCur >= 0 && allCur < int(allKeys.size()) ? allKeys[allCur] : "";
     allCards.clear();
     const std::string q = lowerAscii(query);
@@ -349,12 +363,13 @@ void App::buildAllCards() {
             if (e.first == nros[k].path && (q.empty() || lowerAscii(nros[k].name).find(q) != std::string::npos)) { hb.push_back({ k, e.second }); break; }
     const auto when = [&](CardRef r) -> u64 {
         if (!r.hb) return playedAt(tiles[view[lv(r.index)]].g);
-        for (const auto& [k, t] : hb) if (k == r.index) return t;
+        for (const auto& [k, t] : hb) if (k == r.index) return std::max(t, launchTime(nros[k].path));
         return 0;
     };
+    const auto played = [&](CardRef r) -> u64 { return r.hb ? nroPlay.of(nros[r.index].path) : tiles[view[lv(r.index)]].g.playMinutes; };
     for (const auto& [k, t] : hb) allCards.push_back({ true, k });
     if (!hb.empty()) std::stable_sort(allCards.begin(), allCards.end(), [&](CardRef a, CardRef b) {
-        if (cfg.sort == 2) { if (a.hb != b.hb) return !a.hb; if (!a.hb) return a.index < b.index; return when(a) > when(b); }
+        if (cfg.sort == 2) { if (played(a) != played(b)) return played(a) > played(b); if (a.hb != b.hb) return !a.hb; if (!a.hb) return a.index < b.index; return when(a) > when(b); }
         if (cfg.sort == 1 && when(a) != when(b)) return when(a) > when(b);
         if (cfg.sort == 1 && !a.hb && !b.hb) return a.index < b.index;
         return strcasecmp(cardName(a).c_str(), cardName(b).c_str()) < 0;
