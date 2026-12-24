@@ -472,6 +472,7 @@ void App::drawLibrary(float dt) {
         drawLibGrid(libPrevTab, -libSwitchDir * 140 * outE, 1 - outE, false, dt);
     }
     drawLibGrid(libTab, libSwitchDir * 140 * (1 - e), e * (1 - .65f * tabMoveA), true, dt);   // вкладку рухають — сітка тьмяніє
+    drawPageStrip(e * (1 - .65f * tabMoveA));
     nvgRestore(vg);
     snapLibrary = false;                                      // перший кадр після показу вже на місці
 }
@@ -682,6 +683,21 @@ void App::drawLibGrid(int tab, float dx, float alpha, bool live, float dt) {
             const CardRef c = cardAt(tab,pos);
             if (c.hb) wantNroCover(c.index); else wantCover(tiles[view[lv(c.index)]]);
         }
+}
+
+// Смужка під доком: скільки екранів має вкладка вбік і котрий зараз видно. Довша частка їде разом із гортанням
+void App::drawPageStrip(float a) {
+    const LibraryScroll bar(libraryCount());
+    if (!LibraryScroll::horizontal || bar.limit <= 0 || a < .01f) return;
+    constexpr float Y = 666, H = 5, GAP = 6, SEG = 22, ON = 22, MAX = 376;   // не ширша за док
+    const int pages = bar.pages(), n = std::min(pages, 32);   // більше часток злилися б у лінію — далі кожна означає кілька екранів
+    const float at = bar.pageAt(libScroll) * (n - 1) / (pages - 1), w = std::min(SEG, (MAX - ON) / n - GAP);
+    float x = 640 - (n * (w + GAP) - GAP + ON) / 2;
+    for (int i = 0; i < n; i++) {
+        const float on = std::max(0.f, 1 - std::fabs(at - i)), sw = w + ON * on;
+        fillRound(x, Y - H / 2, sw, H, H / 2, withA(mix(INK, accent(), on), a * (.32f + .68f * on)));
+        x += sw + GAP;
+    }
 }
 
 void App::wantCover(Tile& t) {

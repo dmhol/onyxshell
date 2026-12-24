@@ -231,8 +231,9 @@ void App::buildSettings() {
             if (d % 2) { cfg.libHoriz = !cfg.libHoriz; relayout(); } }, { T("Вертикальна"), T("Горизонтальна") }, cfg.libHoriz ? 1 : 0));
         endCard(s);
         if (cfg.libHoriz)
-            s.items.push_back(choice(T("Рядки"), std::to_string(cfg.libRows), [this, relayout](int d) {
-                cfg.libRows = (cfg.libRows - 1 + d + 3) % 3 + 1; relayout(); }, { "1", "2", "3" }, cfg.libRows - 1));
+            s.items.push_back(choice(T("Рядки"), cfg.libRows == 6 ? T("Сітка") : std::to_string(cfg.libRows), [this, relayout](int d) {
+                const int i = cfg.libRows == 6 ? 3 : cfg.libRows - 1, j = (i + d + 4) % 4;
+                cfg.libRows = j == 3 ? 6 : j + 1; relayout(); }, { "1", "2", "3", T("Сітка") }, cfg.libRows == 6 ? 3 : cfg.libRows - 1));
         if (cfg.libHoriz) endCard(s);
         const char* sizes[3] = { T("Малі"), T("Звичайні"), T("Великі") };
         s.items.push_back(choice(T("Розмір плиток"), sizes[cfg.libSize], [this, relayout](int d) {

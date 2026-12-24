@@ -16,11 +16,23 @@ struct LibraryScroll {
     static inline bool horizontal = false;
     static inline int columns = 6, rows = 1, pageCols = 1;   // pageCols — стовпців на екрані (горизонтальна)
     static inline float tile = 168, gap = 24, step = 216, first = 172;   // step — крок рядка (вертикально) чи стовпця (горизонтально)
+    static inline float rowStep = 208;                  // горизонтально: крок рядка на екрані
     static constexpr float rowGrow = 256.f / 216.f;     // один рядок: вибрана більша, як на колишньому головному екрані
 
+    // nRows: горизонтально 1–3 — рядки, 6 — сітка на всю ширину; вертикально nRows не важить — 8 / 6 / 5 у ряд
     static void configure(bool horiz, int nRows, int size) {
         horizontal = horiz;
         size = std::clamp(size, 0, 2);
+        if (horiz && nRows == 6) {                         // сітка: 8 / 6 / 5 плиток у ряд, 3 / 2 / 2 ряди, назва під вибраною — цілком на екрані
+            static constexpr int cols[3] = { 8, 6, 5 }, lines[3] = { 3, 2, 2 };
+            constexpr float from = top + 12, name = 44;  // name — місце під назву вибраної
+            pageCols = cols[size]; rows = lines[size]; columns = 0;
+            tile = std::min((right - left - 24 * (pageCols - 1)) / pageCols, (bottom - from) / rows - name);
+            gap = (right - left - pageCols * tile) / (pageCols - 1);
+            step = tile + gap; rowStep = tile + name;
+            first = from + (bottom - from - rows * rowStep) / 2;
+            return;
+        }
         if (!horiz) {                                      // 8 / 6 / 5 у ряд на всю ширину між полями
             static constexpr int cols[3] = { 8, 6, 5 };
             static constexpr float gaps[3] = { 18, 24, 28 };
@@ -35,8 +47,13 @@ struct LibraryScroll {
             gap = rows == 1 ? 28 : 20;
             step = tile + gap;
             pageCols = rows == 1 ? 1 : std::max(1, int((right - left + gap) / step));
+            if (rows > 1) {                                // стовпці — на всю ширину: інакше праворуч видно цілий стовпець сусіднього екрана
+                gap = (right - left - pageCols * tile) / (pageCols - 1);
+                step = tile + gap;
+            }
+            rowStep = tile + 40;
             // блок рядків — по центру видимої зони; в одному рядку плитка стоїть ближче до низу, назва — над нею
-            const float rowH = tile + 40, block = rows * rowH - 40 + 30;
+            const float block = rows * rowStep - 40 + 30;
             // один ряд: блок «назва + збільшена вибрана плитка» — рівно посередині між верхнім рядком і доком
             const float rowBlock = tile * rowGrow + 62, rowBottom = (barBottom + bottom) / 2 + rowBlock / 2;
             first = rows == 1 ? rowBottom - tile : barBottom + std::max(14.f, (bottom - barBottom - block) / 2);   // 2–3 ряди — теж рівно між верхнім рядком і доком
@@ -51,7 +68,7 @@ struct LibraryScroll {
     static int at(int col, int row) { return col / pageCols * perPage() + row * pageCols + col % pageCols; }   // може бути ≥ count
     static float pageX(int i) { return pageOf(i) * pageCols * step; }      // прокрутка, з якою екран картки стоїть від лівого поля
     static float cellX(int i) { return horizontal ? left + colOf(i) * step : left + (i % columns) * (tile + gap); }
-    static float cellY(int i) { return horizontal ? first + rowOf(i) * (tile + 40) : first + (i / columns) * step; }
+    static float cellY(int i) { return horizontal ? first + rowOf(i) * rowStep : first + (i / columns) * step; }
     static int lineOf(int i) { return horizontal ? colOf(i) : i / columns; }   // номер стовпця / рядка вздовж прокрутки
 
     int count;
@@ -67,6 +84,9 @@ struct LibraryScroll {
         }
         thumb = std::max(48.f, track * track / (track + limit));
     }
+    // Горизонтально: скільки екранів і на якому з них прокрутка (дробове — між двома). Один рядок їде по плитці, екран у ньому — скільки їх видно
+    int pages() const { return rows == 1 ? limit > 0 ? 1 + int(std::ceil(limit / (right - left))) : 1 : count > 0 ? pageOf(count - 1) + 1 : 1; }
+    float pageAt(float offset) const { return limit > 0 ? std::clamp(offset / limit, 0.f, 1.f) * (pages() - 1) : 0.f; }
     bool hit(float px, float py) const {
         // Повзунок — лише у вертикальній прокрутці, поза картками і смугою системного жесту (останні 24 px).
         return !horizontal && limit > 0 && std::fabs(px - x) <= 22 && py >= top && py <= top + track;
