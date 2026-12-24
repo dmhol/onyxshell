@@ -116,7 +116,7 @@ void App::tabLookMenu() {
     for (int k = 0; k < 4; k++)
         m.opts.push_back({ "", "", false, [this, tab, k] {
             const int size = lookCode(tab) % 10;
-            setLook(tab, (k < 3 ? 100 + (k + 1) * 10 : 10) + size); lookRow = 1;
+            setLook(tab, (k < 3 ? 100 + (k + 1) * 10 : lookCode(tab) / 10 == 16 ? 160 : 10) + size); lookRow = 1;   // «Сітка» — униз; сітка вбік, якщо вона вже стоїть, лишається
         } });
     for (int k = 0; k < 3; k++)
         m.opts.push_back({ "", "", false, [this, tab, k] { setLook(tab, lookCode(tab) / 10 * 10 + k); lookRow = 2; } });
@@ -142,7 +142,7 @@ void App::lookSheetPress(u64 k) {
     }
     if (!dir) return;
     if (lookRow == 1) {
-        const int cur = c / 100 ? c / 10 % 10 - 1 : 3, next = cur + dir;
+        const int cur = c / 100 ? std::min(3, c / 10 % 10 - 1) : 3, next = cur + dir;   // 6 — сітка на всю ширину, на місці «Сітка»
         if (next < 0 || next > 3) { snd::play(snd::Limit); return; }
         modal.opts[1 + next].fn();
     } else {
@@ -190,7 +190,7 @@ void App::drawLookSheet(float a) {
         }
         if (lookRow == row) shimmerStroke(1.f, sx - 5, cy - SEG / 2 - 5, sw + 10, SEG + 10, SEG / 2 + 5);
     };
-    seg(1, y0 + 100, "Розкладка", { "1 ряд", "2 ряди", "3 ряди", "Сітка" }, c / 100 ? c / 10 % 10 - 1 : 3, 1);
+    seg(1, y0 + 100, "Розкладка", { "1 ряд", "2 ряди", "3 ряди", "Сітка" }, c / 100 ? std::min(3, c / 10 % 10 - 1) : 3, 1);
     seg(2, y0 + 164, "Плитки", { "Малі", "Звичайні", "Великі" }, c % 10, 5);
     if (!bgs.empty()) {                                       // фон: мініатюра й назва; свій — з кнопкою повернути спільний
         const float cy = y0 + 228, sx = X + PAD + LBL, sw = W - 2 * PAD - LBL, g = 6, th = SEG - 2 * g, tw = th * 16 / 9;

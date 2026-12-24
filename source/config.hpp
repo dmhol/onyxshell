@@ -30,7 +30,7 @@ struct Config {
     // Бібліотека (вона ж головний екран)
     std::string mainTab = "all";    // головна вкладка: all / homebrew / c:<назва колекції>
     bool libHoriz = true;           // прокрутка: горизонтальна (типово — один ряд, як колишній головний) чи вертикальна
-    int libRows = 1;                // рядків у горизонтальній прокрутці: 1–3
+    int libRows = 1;                // рядків у горизонтальній прокрутці: 1–3; 6 — сітка на всю ширину
     int libSize = 2;                // розмір плиток: 0 — малі, 1 — звичайні, 2 — великі (типово)
     // свій вигляд вкладки (ключ як у mainTab): код = горизонтальна·100 + рядки·10 + розмір; немає запису — як вище
     std::vector<std::pair<std::string,int>> looks;
@@ -73,11 +73,11 @@ struct Config {
         else if (k == "lang") lang = std::clamp(atoi(v.c_str()), 0, 1);
         else if (k == "maintab") mainTab = v;
         else if (k == "libhoriz") libHoriz = v == "1";
-        else if (k == "librows") libRows = std::clamp(atoi(v.c_str()), 1, 3);
+        else if (k == "librows") libRows = atoi(v.c_str()) == 6 ? 6 : std::clamp(atoi(v.c_str()), 1, 3);
         else if (k == "libsize") libSize = std::clamp(atoi(v.c_str()), 0, 2);
         else if (k == "look") {                       // look=код|вкладка
             const size_t bar = v.find('|');
-            if (bar != std::string::npos) { const int c = atoi(v.c_str()); looks.push_back({ v.substr(bar + 1), (c >= 100 ? 100 : 0) + std::clamp(c / 10 % 10, 1, 3) * 10 + std::clamp(c % 10, 0, 2) }); }
+            if (bar != std::string::npos) { const int c = atoi(v.c_str()); looks.push_back({ v.substr(bar + 1), (c >= 100 ? 100 : 0) + (c / 10 % 10 == 6 ? 60 : std::clamp(c / 10 % 10, 1, 3) * 10) + std::clamp(c % 10, 0, 2) }); }
         }
         else if (k == "tabbg") {                      // tabbg=фон|вкладка (у назві файла «|» бути не може)
             const size_t bar = v.find('|');
