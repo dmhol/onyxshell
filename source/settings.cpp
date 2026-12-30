@@ -222,9 +222,24 @@ void App::buildSettings() {
     // Бібліотека (вона ж головний екран): з якої вкладки відкриватись і як лежить сітка; видно одразу, позаду
     {
         SetSection s{ T("Бібліотека"), "", {}, icons::LibLayout };
-        std::vector<std::string> tabs; for (const int t : tabOrder) tabs.push_back(tabName(t));
-        s.items.push_back(choice(T("Головна вкладка"), tabName(mainTab), [this](int d) {
-            mainTab = tabOrder[(tabPos(mainTab) + d + tabCount() * 4) % tabCount()]; cfg.mainTab = tabKey(mainTab); markDirty(); }, tabs, tabPos(mainTab)));
+        std::vector<int> tabs;
+        std::vector<std::string> names;
+        for (const int t : tabOrder) if (tabEnabled(t)) {
+            tabs.push_back(t);
+            names.push_back(tabName(t));
+        }
+        const int selected = int(std::find(tabs.begin(), tabs.end(), mainTab) - tabs.begin());
+        s.items.push_back(choice(T("Головна вкладка"), tabName(mainTab), [this, tabs = std::move(tabs), selected](int d) {
+            const int count = int(tabs.size());
+            mainTab = tabs[(selected + d + count) % count];
+            cfg.mainTab = tabKey(mainTab);
+            markDirty();
+        }, std::move(names), selected));
+        s.items.push_back(toggle(T("Показувати вкладку Homebrew"), cfg.showHomebrewTab, [this](int) {
+            cfg.showHomebrewTab = !cfg.showHomebrewTab;
+            syncMainTab();
+            markDirty();
+        }));
         endCard(s);
         const auto relayout = [this] { markDirty(); applyLibraryLayout(); };
         s.items.push_back(choice(T("Прокрутка"), cfg.libHoriz ? T("Горизонтальна") : T("Вертикальна"), [this, relayout](int d) {
@@ -237,6 +252,11 @@ void App::buildSettings() {
         const char* sizes[3] = { T("Малі"), T("Звичайні"), T("Великі") };
         s.items.push_back(choice(T("Розмір плиток"), sizes[cfg.libSize], [this, relayout](int d) {
             cfg.libSize = (cfg.libSize + d + 3) % 3; relayout(); }, { sizes[0], sizes[1], sizes[2] }, cfg.libSize));
+        endCard(s);
+        s.items.push_back(toggle(T("Заокруглені кути плиток"), cfg.roundedTiles, [this](int) {
+            cfg.roundedTiles = !cfg.roundedTiles;
+            markDirty();
+        }));
         sets.push_back(std::move(s));
     }
     // Інтернет

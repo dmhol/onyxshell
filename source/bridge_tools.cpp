@@ -107,8 +107,10 @@ bool App::bridgeTools(const std::string& op) {
     if (op.starts_with("view ")) {
         if (op=="view home") goMainTab(false);
         else if (op=="view games" || op=="view homebrew") {
+            const int tab = op=="view games" ? TabAll : TabHb;
+            if (!tabEnabled(tab)) return reject("Enable Show Homebrew tab in Library settings");
             zone=ZLib;
-            setLibTab(op=="view games"?TabAll:TabHb);
+            setLibTab(tab);
         } else if (op=="view settings") openSettingsAt(0);
         else return reject("Unknown view");
         hits.clear();hintHits.clear();

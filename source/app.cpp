@@ -1086,7 +1086,7 @@ void App::loadState() {
     if (cfg.saveCopies) savesDue = saves::due();
     rebuildTabOrder();                                       // файлу колекцій може й не бути
     applyLibraryLayout();
-    mainTab = tabFromKey(cfg.mainTab); libTab = mainTab;
+    syncMainTab(); libTab = mainTab;
     sys::setAppRequest("");                                // меню стартує раз, з консоллю: запит homebrew міг лишитись лише від минулого ввімкнення
     i18n::set(cfg.lang);
     users = sys::users();
@@ -1172,7 +1172,7 @@ void App::park() {
         sys::syncLockScreen(cfg.lockScreen);
         rebuildTabOrder();
         applyLibraryLayout();
-        mainTab = tabFromKey(cfg.mainTab);
+        syncMainTab();
         refreshBgs();                                         // показаний фон змінить bgSync
     }
     rebuildView();

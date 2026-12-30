@@ -12,8 +12,8 @@
 struct Config {
     static constexpr int ACCENT_MAX = 7;                     // останній номер у ui::ACCENTS
     int accent = 5;        // 5 — від гри (як на Xbox)
-    bool wheel = false;    // рамка фокуса різнокольорова (style::Wheel), а не з акценту
-    std::string background = "topo";
+    bool wheel = true;     // різнокольорова рамка фокуса (style::Wheel)
+    std::string background = "gray";
     int dim = 50;          // затемнення фону, %
     int sort = 1;          // бібліотека (Y): 0 — за назвою, 1 — останній запуск (типово: важливе попереду), 2 — час у грі
     bool quickMusic = true;     // вкладки швидкого меню (довге утримання HOME): «Музика» і «Bluetooth»; оверлей читає це сам
@@ -29,9 +29,11 @@ struct Config {
     bool bridgeTrust = false;       // сполучений ПК пише файли, ставить збірки й перезавантажує без згоди на консолі
     // Бібліотека (вона ж головний екран)
     std::string mainTab = "all";    // головна вкладка: all / homebrew / c:<назва колекції>
+    bool showHomebrewTab = false;
     bool libHoriz = true;           // прокрутка: горизонтальна (типово — один ряд, як колишній головний) чи вертикальна
     int libRows = 1;                // рядків у горизонтальній прокрутці: 1–3
     int libSize = 2;                // розмір плиток: 0 — малі, 1 — звичайні, 2 — великі (типово)
+    bool roundedTiles = true;
     // свій вигляд вкладки (ключ як у mainTab): код = горизонтальна·100 + рядки·10 + розмір; немає запису — як вище
     std::vector<std::pair<std::string,int>> looks;
     std::vector<std::pair<std::string,std::string>> tabBgs;   // свій фон вкладки: ключ вкладки — id фону; немає запису — background
@@ -72,9 +74,11 @@ struct Config {
         else if (k == "bridgetrust") bridgeTrust = v == "1";
         else if (k == "lang") lang = std::clamp(atoi(v.c_str()), 0, 1);
         else if (k == "maintab") mainTab = v;
+        else if (k == "homebrewtab") showHomebrewTab = v == "1";
         else if (k == "libhoriz") libHoriz = v == "1";
         else if (k == "librows") libRows = std::clamp(atoi(v.c_str()), 1, 3);
         else if (k == "libsize") libSize = std::clamp(atoi(v.c_str()), 0, 2);
+        else if (k == "roundedtiles") roundedTiles = v != "0";
         else if (k == "look") {                       // look=код|вкладка
             const size_t bar = v.find('|');
             if (bar != std::string::npos) { const int c = atoi(v.c_str()); looks.push_back({ v.substr(bar + 1), (c >= 100 ? 100 : 0) + std::clamp(c / 10 % 10, 1, 3) * 10 + std::clamp(c % 10, 0, 2) }); }
@@ -104,7 +108,9 @@ struct Config {
         auto num = [&put](const char* k, int v) { put(k, std::to_string(v)); };
         num("accent", accent); num("wheel", wheel); put("background", background); num("dim", dim); num("sort", sort);
         num("haptics", haptics); num("sounds", sounds); num("lock", lockScreen); num("lang", lang);
-        put("maintab", mainTab); num("libhoriz", libHoriz); num("librows", libRows); num("libsize", libSize);
+        put("maintab", mainTab); num("homebrewtab", showHomebrewTab);
+        num("libhoriz", libHoriz); num("librows", libRows); num("libsize", libSize);
+        num("roundedtiles", roundedTiles);
         num("qmusic", quickMusic); num("qbt", quickBt);
         num("savecopies", saveCopies); num("savedays", saveDays);
         for (const auto& [tab, code] : looks) put("look", std::to_string(code) + "|" + tab);

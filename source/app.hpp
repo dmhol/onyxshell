@@ -251,6 +251,7 @@ private:
         constexpr float SPAN = 1.35f;
         auto nc = [](Color c, float a) { return nvgRGBA(c.r, c.g, c.b, Uint8(255 * std::clamp(a, 0.f, 1.f))); };
         const float cx = x + w / 2, cy = y + h / 2, t = FOCUS_W;
+        if (rad == 0) { nvgSave(vg); nvgLineJoin(vg, NVG_MITER); }
         auto pass = [&](const SoftColor& c0, const SoftColor& c1, float a, float angle) {
             const float gx = std::cos(angle) * 2 / w, gy = std::sin(angle) * 2 / h, k = SPAN / (gx * gx + gy * gy);
             nvgBeginPath(vg); nvgRoundedRect(vg, x + t / 2, y + t / 2, w - t, h - t, std::max(0.f, rad - t / 2));
@@ -261,18 +262,21 @@ private:
         const float an = time * .9f;
         pass(ringCur[0], ringCur[1], alpha, an);
         pass(ringCur[2], ringCur[3], alpha * style::SHIMMER_HA, an + NVG_PI / 2);
+        if (rad == 0) nvgRestore(vg);
     }
     // Колесо кольорів. NanoVG не має градієнта вздовж контуру, тож рамку складено з відрізків із лінійним градієнтом:
     // пряма сторона ділиться лише там, де на ній опора колеса (це точно), кут — на короткі дуги.
     void wheelStroke(float alpha, float x, float y, float w, float h, float rad) {
         const style::Wheel wheel(time);
         const float t = FOCUS_W / 2, cx = x + w / 2, cy = y + h / 2, ew = w / 2 - t, eh = h / 2 - t;   // ew, eh — осьова лінія рамки
-        const float r = std::clamp(rad - t, 1.f, std::max(1.f, std::min(ew, eh))), hw = ew - r, hh = eh - r;
+        const float r = rad == 0 ? 0.f : std::clamp(rad - t, 1.f, std::max(1.f, std::min(ew, eh)));
+        const float hw = ew - r, hh = eh - r;
         const Uint8 a8 = Uint8(255 * std::clamp(alpha, 0.f, 1.f));
         auto col = [&](float px, float py) {
             const auto c = wheel.at(style::Wheel::pos((px - cx) / ew, (py - cy) / eh));
             return nvgRGBA(Uint8(c.r), Uint8(c.g), Uint8(c.b), a8);
         };
+        if (r == 0) { nvgSave(vg); nvgLineCap(vg, NVG_BUTT); }
         nvgStrokeWidth(vg, FOCUS_W);
         auto stroke = [&](float ax, float ay, float bx, float by) {
             nvgStrokePaint(vg, nvgLinearGradient(vg, ax, ay, bx, by, col(ax, ay), col(bx, by)));
@@ -281,15 +285,23 @@ private:
         const int arcs = std::clamp(int(std::ceil(r * NVG_PI / 2 / 8)), 3, 6);
         for (int k = 0; k < 4; k++) {                          // чверть: сторона за годинниковою стрілкою (верх, право, низ, ліво), тоді кут
             const float nx = k == 1 ? 1.f : k == 3 ? -1.f : 0.f, ny = k == 0 ? -1.f : k == 2 ? 1.f : 0.f, dx = -ny, dy = nx;
-            const float half = k % 2 ? hh : hw, ox = cx + nx * ew, oy = cy + ny * eh;
+            const bool vertical = k % 2 != 0;
+            // У прямокутній рамці горизонтальні сторони закривають кути, а вертикальні доходять до них.
+            const float half = (vertical ? hh : hw) + (r == 0 ? (vertical ? -t : t) : 0.f);
+            const float ox = cx + nx * ew, oy = cy + ny * eh;
             auto side = [&](float a, float b) {
                 if (b - a < .5f) return;
-                nvgBeginPath(vg);                              // нахлист пів пікселя — щоб між відрізками не було щілин
-                nvgMoveTo(vg, ox + dx * (a - .5f), oy + dy * (a - .5f)); nvgLineTo(vg, ox + dx * (b + .5f), oy + dy * (b + .5f));
+                // Нахлист пів пікселя на стиках градієнта; прямокутні краї лишаються на своїх координатах.
+                const float start = r > 0 || a > -half ? a - .5f : a;
+                const float end = r > 0 || b < half ? b + .5f : b;
+                nvgBeginPath(vg);
+                nvgMoveTo(vg, ox + dx * start, oy + dy * start); nvgLineTo(vg, ox + dx * end, oy + dy * end);
                 stroke(ox + dx * a, oy + dy * a, ox + dx * b, oy + dy * b);
             };
-            const float cut = std::clamp((2 * wheel.stop() - 1) * (half + r), -half, half);
+            const float stop = (2 * wheel.stop() - 1) * (vertical ? eh : ew);
+            const float cut = std::abs(stop) > half - .5f ? std::copysign(half, stop) : stop;
             side(-half, cut); side(cut, half);
+            if (r == 0) continue;
             const float qx = cx + (k < 2 ? hw : -hw), qy = cy + (k == 1 || k == 2 ? hh : -hh), a0 = NVG_PI / 2 * (k - 1), o = .5f / r;
             for (int i = 0; i < arcs; i++) {
                 const float a = a0 + NVG_PI / 2 * i / arcs, b = a0 + NVG_PI / 2 * (i + 1) / arcs;
@@ -297,6 +309,7 @@ private:
                 stroke(qx + r * std::cos(a), qy + r * std::sin(a), qx + r * std::cos(b), qy + r * std::sin(b));
             }
         }
+        if (r == 0) nvgRestore(vg);
     }
     void gameRing(float x, float y, float w, float h, float rad, float alpha, int key, float dt) {
         if (key != ringFor) { ringFor = key; ringPop = { 1.07f, 0.f }; }   // нова гра — рамка з'являється трохи більшою
@@ -304,7 +317,7 @@ private:
         const float g = 4, t = FOCUS_W;                      // зазор від плитки і товщина
         const float s = ringPop.x, ew = (w + 2 * (g + t)) * s, eh = (h + 2 * (g + t)) * s;
         const float ex = x + w / 2 - ew / 2, ey = y + h / 2 - eh / 2;
-        const float rr = rad + g + t;
+        const float rr = rad > 0 ? rad + g + t : 0.f;
         // відступ між плиткою і рамкою — суцільний темний (як фон теми на Switch), щоб не просвічувало світле тло
         nvgBeginPath(vg);
         nvgRoundedRect(vg, ex + t, ey + t, ew - 2 * t, eh - 2 * t, std::max(0.f, rr - t));
@@ -664,8 +677,9 @@ private:
     void cycleSort();                                     // Y: за назвою → останній запуск → час у грі → …
     void pickHomebrew();                                  // список .nro: додати в «Усі ігри» чи прибрати
     std::vector<CardRef> everyCard() const;               // кожна гра й кожна .nro — по разу (для колекцій)
+    bool tabEnabled(int t) const { return t != TabHb || cfg.showHomebrewTab; }
     // Порожні колекції не показуються (крім відкритої зараз — щоб її можна було наповнити)
-    bool tabShown(int t) const { return t == libTab || collOf(t) < 0 || countFor(t) > 0; }
+    bool tabShown(int t) const { return tabEnabled(t) && (t == libTab || collOf(t) < 0 || countFor(t) > 0); }
     // Порядок вкладок на екрані — окремо від їхніх номерів (TabAll, TabHb, колекції): номери лишаються, міняється лише місце.
     std::vector<int> tabOrder{ TabAll, TabHb };
     int tabPos(int t) const { return int(std::find(tabOrder.begin(), tabOrder.end(), t) - tabOrder.begin()); }
@@ -679,6 +693,7 @@ private:
     float tabMoveA = 0, tabMoveAt = -10; int tabMoveDir = 1; Spring tabNudge;
     std::string tabKey(int tab) const;                    // вкладка <-> рядок у config.ini (cfg.mainTab)
     int tabFromKey(const std::string& key) const;
+    void syncMainTab();
     void applyLibraryLayout();                            // розкладка сітки з налаштувань (прокрутка, рядки, розмір)
     int lookOf(int tab) const;                            // свій вигляд вкладки (код з cfg.looks) чи -1
     void useLayout(int tab);                              // геометрія сітки під вкладку: свій вигляд чи з налаштувань
@@ -717,7 +732,7 @@ private:
     int slowFrames = 0, allFrames = 0; float worstFrame = 0, framesAt = 0;
     FrameParts sumParts, worstParts;                      // за 5 с: сума (для середнього) і частини найповільнішого кадру
     void setLibTab(int t) {
-        if (t == libTab || t < 0 || t >= tabCount()) return;
+        if (t == libTab || t < 0 || t >= tabCount() || !tabEnabled(t)) return;
         libBarTime = 1.15f;
         libScrollTab[libTab] = libScroll; libPrevTab = libTab; libSwitchDir = tabPos(t) > tabPos(libTab) ? 1.f : -1.f; libSwitch = 0; tabsShowAt = time;
         libTab = t; useLayout(t); syncSelection(); libScroll = libScrollTab[t];   // звук і вібрація — від зміни фокуса

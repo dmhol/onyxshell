@@ -508,7 +508,7 @@ void App::drawCard(int tab, int pos, float tx, float ty, float w, float a, bool 
         wantNroCover(card.index);
         im = &nroIcon[card.index]; tint = rgb(PLACEHOLDER[card.index % 6]); letter = firstLetter(nros[card.index].name);
     }
-    const float r = std::min(R_S, w * .09f);
+    const float r = cfg.roundedTiles ? std::min(R_S, w * .09f) : 0.f;
     if (lift > .01f) {                                        // плитка «піднімається»: м'яка тінь під нею
         NVGpaint sh = nvgBoxGradient(vg, tx, ty + 14 * lift, w, w, r, 30, nvgRGBA(0, 0, 0, Uint8(170 * lift * a)), nvgRGBA(0, 0, 0, 0));
         nvgBeginPath(vg); nvgRect(vg, tx - 40, ty - 20, w + 80, w + 80); nvgFillPaint(vg, sh); nvgFill(vg);

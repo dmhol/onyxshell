@@ -38,6 +38,12 @@ int App::tabFromKey(const std::string& key) const {
     return TabAll;
 }
 
+void App::syncMainTab() {
+    const int configured = tabFromKey(cfg.mainTab);
+    mainTab = tabEnabled(configured) ? configured : TabAll;
+    if (!tabEnabled(libTab)) setLibTab(mainTab);
+}
+
 void App::rebuildTabOrder() {
     if (!moveFrom.empty() && int(tabOrder.size()) == tabCount()) return;   // саме переставляють — порядок не чіпати
     moveFrom.clear();
@@ -429,7 +435,7 @@ void App::refreshCollections() {
     buildAllCards();
     libScrollTab.resize(tabCount());
     rebuildTabOrder();
-    mainTab = tabFromKey(cfg.mainTab);                    // колекцію видалили чи додали — номер головної міг змінитись
+    syncMainTab();                                       // колекцію видалили чи додали — номер головної міг змінитись
     if (collections.empty()) { syncSelection(); return; }
     std::unordered_map<std::string,CardRef> all;
     for (const auto r : everyCard()) all.emplace(cardKey(r),r);
